@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CopyPlus, FilePlus2, Info, Save, X } from 'lucide-react';
+import { CopyPlus, FilePlus2, FolderPlus, Info, Save, X } from 'lucide-react';
 import { api } from '../../api/client';
 import {
   ScenarioDetailDto,
@@ -574,6 +574,150 @@ export const ScenarioPropertiesModal: React.FC<ScenarioPropertiesModalProps> = (
             <button type="submit" className="studio-btn is-primary" disabled={busy}>
               <Save size={13} />
               {busy ? '저장 중...' : '저장'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+// =====================================================================
+// 4. Create / Rename Local Scenario Group Modal (#2)
+// =====================================================================
+
+interface ScenarioGroupModalProps {
+  tree: ScenarioTreeResponse | null;
+  initialSite?: ScenarioTreeSite;
+  editingGroup?: { site: ScenarioTreeSite; group: ScenarioTreeGroup } | null;
+  onSaved: (res: { site_code: number; group_code: number; group_name: string }) => void;
+  onClose: () => void;
+}
+
+export const ScenarioGroupModal: React.FC<ScenarioGroupModalProps> = ({
+  tree,
+  initialSite,
+  editingGroup = null,
+  onSaved,
+  onClose,
+}) => {
+  const defaultSite = editingGroup?.site || initialSite || tree?.sites[0];
+  const [siteCode, setSiteCode] = useState<number>(defaultSite?.site_code ?? 1);
+  const [groupName, setGroupName] = useState<string>(editingGroup?.group.group_name || '');
+  const [description, setDescription] = useState<string>(editingGroup?.group.description || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = groupName.trim();
+    if (!trimmed) {
+      setError('그룹 이름을 입력하세요.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      if (editingGroup) {
+        const res = await api.renameLocalGroup(
+          editingGroup.site.site_code,
+          editingGroup.group.group_code,
+          { group_name: trimmed, description: description.trim() }
+        );
+        onSaved(res);
+      } else {
+        const siteObj = tree?.sites.find((s) => s.site_code === siteCode);
+        const res = await api.createLocalGroup({
+          site_code: siteCode,
+          group_name: trimmed,
+          site_name: siteObj?.site_name || `사이트 ${siteCode}`,
+          description: description.trim(),
+        });
+        onSaved(res);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '그룹 저장 실패');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
+            <FolderPlus size={16} style={{ color: 'var(--primary)' }} />
+            {editingGroup ? '로컬 시나리오 그룹 수정' : '새 시나리오 그룹 생성'}
+          </div>
+          <button type="button" className="studio-btn is-icon" onClick={onClose}>
+            <X size={15} />
+          </button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                소속 사이트
+              </label>
+              <select
+                className="studio-select"
+                style={{ width: '100%' }}
+                disabled={Boolean(editingGroup)}
+                value={siteCode}
+                onChange={(e) => setSiteCode(Number(e.target.value))}
+              >
+                {(tree?.sites || []).map((s) => (
+                  <option key={s.site_code} value={s.site_code}>
+                    [{s.site_code}] {s.site_name}
+                  </option>
+                ))}
+                {(!tree || tree.sites.length === 0) && <option value={1}>[1] 기본 사이트</option>}
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                그룹 이름 *
+              </label>
+              <input
+                type="text"
+                className="studio-input"
+                style={{ width: '100%' }}
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                placeholder="예: 테스트 시나리오, 신규 캠페인"
+                autoFocus
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                설명 (선택)
+              </label>
+              <textarea
+                className="studio-input"
+                rows={2}
+                style={{ width: '100%', height: 'auto', padding: 8 }}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="그룹 용도 메모"
+              />
+            </div>
+
+            <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+              * 현재 읽기 전용 운영 안전 모드에서는 로컬 스튜디오 DB에 생성되며, 실서버 Oracle/DS에는 영향을 주지 않습니다.
+            </div>
+
+            {error && <div className="pill pill-err" style={{ borderRadius: 8 }}>{error}</div>}
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="studio-btn" onClick={onClose}>
+              취소
+            </button>
+            <button type="submit" className="studio-btn is-primary" disabled={busy}>
+              <FolderPlus size={13} />
+              {busy ? '저장 중...' : editingGroup ? '변경 저장' : '그룹 생성'}
             </button>
           </div>
         </form>

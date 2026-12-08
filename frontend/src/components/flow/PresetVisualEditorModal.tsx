@@ -3,7 +3,6 @@ import {
   Background,
   BackgroundVariant,
   Connection,
-  Controls,
   Edge,
   MarkerType,
   Node,
@@ -14,10 +13,11 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
-  Crosshair,
+  Maximize,
   MoveHorizontal,
   MoveVertical,
   Redo2,
@@ -25,6 +25,8 @@ import {
   Sparkles,
   Undo2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import {
@@ -119,7 +121,7 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
   onSaved,
   onClose,
 }) => {
-  const { fitView, screenToFlowPosition } = useReactFlow();
+  const { fitView, zoomIn, zoomOut, zoomTo, getViewport, setViewport, screenToFlowPosition } = useReactFlow();
 
   const syntheticDetail = useMemo(() => buildSyntheticDetail(preset), [preset]);
   const editor = useScenarioEditor(syntheticDetail, preset?.id ?? -1);
@@ -136,7 +138,7 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
   const [handleDir, setHandleDir] = useState<'lr' | 'tb'>('lr');
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
 
-  const rightDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const rightDownPosRef = useRef<{ x: number; y: number; viewport: Viewport } | null>(null);
   const isDraggingRef = useRef(false);
   const dragStartRef = useRef<Record<string, { modelX: number; modelY: number; flowX: number; flowY: number }>>({});
 
@@ -184,13 +186,18 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
         target: e.target,
         type: 'smoothstep',
         selected: isSel,
+        zIndex: isSel ? 100 : 1,
         label: e.label,
         animated: isSel,
-        style: { stroke, strokeWidth: isSel ? 2.6 : 1.8, opacity: e.enabled ? 0.94 : 0.35 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 15, height: 15 },
-        labelStyle: { fontWeight: 700, fontSize: 10.5 },
-        labelBgPadding: [6, 3] as [number, number],
-        labelBgBorderRadius: 6,
+        style: { stroke, strokeWidth: isSel ? 3 : 1.8, opacity: e.enabled ? 0.94 : 0.35 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: isSel ? 17 : 15, height: isSel ? 17 : 15 },
+        labelShowBg: true,
+        labelStyle: isSel ? { fontWeight: 800, fontSize: 12, fill: '#ffffff' } : { fontWeight: 700, fontSize: 10.5 },
+        labelBgStyle: isSel
+          ? { fill: 'var(--primary)', fillOpacity: 1, stroke: 'var(--surface)', strokeWidth: 2 }
+          : undefined,
+        labelBgPadding: isSel ? ([10, 5] as [number, number]) : ([6, 3] as [number, number]),
+        labelBgBorderRadius: isSel ? 8 : 6,
       };
     });
 
@@ -370,11 +377,29 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
     }
   };
 
+  const RIGHT_PAN_THRESHOLD_PX = 14;
+
+  const openPaneMenuAt = (clientX: number, clientY: number) => {
+    const fp = screenToFlowPosition({ x: clientX, y: clientY });
+    setContextMenu({
+      kind: 'pane',
+      clientX,
+      clientY,
+      flowPos: { x: Math.round(fp.x / SCALE_X), y: Math.round(fp.y / SCALE_Y) },
+    });
+  };
+
   const wasRightPanDrag = (clientX: number, clientY: number): boolean => {
     const down = rightDownPosRef.current;
     rightDownPosRef.current = null;
     if (!down) return false;
-    return Math.hypot(clientX - down.x, clientY - down.y) > 5;
+    const dist = Math.hypot(clientX - down.x, clientY - down.y);
+    if (dist > RIGHT_PAN_THRESHOLD_PX) return true;
+    if (dist > 0) {
+      setViewport(down.viewport, { duration: 0 });
+      window.requestAnimationFrame(() => setViewport(down.viewport, { duration: 0 }));
+    }
+    return false;
   };
 
   const selectedNode = graph && selectedNodeKey ? graph.nodes.find((n) => n.key === selectedNodeKey) || null : null;
@@ -471,9 +496,35 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
         <div
           style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden' }}
           onMouseDownCapture={(e) => {
-            if (e.button === 2) rightDownPosRef.current = { x: e.clientX, y: e.clientY };
+            if (e.button === 2) rightDownPosRef.current = { x: e.clientX, y: e.clientY, viewport: getViewport() };
           }}
-          onContextMenu={(e) => e.preventDefault()}
+          onMouseUpCapture={(e) => {
+            if (e.button === 2 && rightDownPosRef.current) {
+              const down = rightDownPosRef.current;
+              const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+              if (dist > 0 && dist <= RIGHT_PAN_THRESHOLD_PX) {
+                setViewport(down.viewport, { duration: 0 });
+                window.requestAnimationFrame(() => setViewport(down.viewport, { duration: 0 }));
+              }
+            }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            const down = rightDownPosRef.current;
+            if (!down) return;
+            const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+            rightDownPosRef.current = null;
+            if (dist <= RIGHT_PAN_THRESHOLD_PX) {
+              if (dist > 0) {
+                setViewport(down.viewport, { duration: 0 });
+                window.requestAnimationFrame(() => setViewport(down.viewport, { duration: 0 }));
+              }
+              const targetEl = e.target as HTMLElement | null;
+              if (targetEl?.closest('.react-flow__pane')) {
+                openPaneMenuAt(e.clientX, e.clientY);
+              }
+            }
+          }}
         >
           <ReactFlow
             nodes={nodes}
@@ -527,13 +578,7 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
             onPaneContextMenu={(e) => {
               e.preventDefault();
               if (wasRightPanDrag(e.clientX, e.clientY)) return;
-              const fp = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-              setContextMenu({
-                kind: 'pane',
-                clientX: e.clientX,
-                clientY: e.clientY,
-                flowPos: { x: Math.round(fp.x / SCALE_X), y: Math.round(fp.y / SCALE_Y) },
-              });
+              openPaneMenuAt(e.clientX, e.clientY);
             }}
             onNodeContextMenu={(e, rfNode) => {
               e.preventDefault();
@@ -559,7 +604,6 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={18} size={1.1} color="var(--border)" />
-            <Controls showInteractive={false} />
           </ReactFlow>
 
           {/* Inside-Popup Floating Controls (Left: Alignment, Center: Undo/Redo) */}
@@ -612,17 +656,6 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
               >
                 <MoveVertical size={13} />
               </button>
-              <div style={{ width: 1, height: 14, background: 'var(--border)', margin: '0 2px' }} />
-              <button
-                type="button"
-                className="studio-btn is-sm is-icon wise-icon-tooltip"
-                data-tip="전체 맞춤"
-                aria-label="전체 맞춤"
-                style={{ border: 'none', background: 'transparent', width: 24, height: 24 }}
-                onClick={() => fitView({ padding: 0.2, duration: 200 })}
-              >
-                <Crosshair size={12} />
-              </button>
             </div>
 
             <div style={{ justifySelf: 'center', pointerEvents: 'auto' }}>
@@ -665,6 +698,67 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
               </div>
             </div>
             <div />
+          </div>
+
+          {/* Bottom-Left Unified Viewport Controls inside Popup */}
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 12,
+              left: 12,
+              zIndex: 15,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 2,
+              padding: '3px 5px',
+              height: 30,
+              borderRadius: 9,
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            <button
+              type="button"
+              className="studio-btn is-sm is-icon wise-icon-tooltip is-top"
+              data-tip="확대"
+              aria-label="확대"
+              style={{ border: 'none', background: 'transparent', width: 24, height: 22 }}
+              onClick={() => zoomIn({ duration: 180 })}
+            >
+              <ZoomIn size={13} />
+            </button>
+            <button
+              type="button"
+              className="studio-btn is-sm is-icon wise-icon-tooltip is-top"
+              data-tip="축소"
+              aria-label="축소"
+              style={{ border: 'none', background: 'transparent', width: 24, height: 22 }}
+              onClick={() => zoomOut({ duration: 180 })}
+            >
+              <ZoomOut size={13} />
+            </button>
+            <div style={{ width: 1, height: 13, background: 'var(--border)', margin: '0 2px' }} />
+            <button
+              type="button"
+              className="studio-btn is-sm mono wise-icon-tooltip is-top"
+              data-tip="원본 크기 (100%)"
+              aria-label="원본 크기"
+              style={{ border: 'none', background: 'transparent', height: 22, padding: '0 6px', fontSize: 10.5, fontWeight: 700 }}
+              onClick={() => zoomTo(1, { duration: 200 })}
+            >
+              100%
+            </button>
+            <button
+              type="button"
+              className="studio-btn is-sm is-icon wise-icon-tooltip is-top"
+              data-tip="전체 맞춤"
+              aria-label="전체 맞춤"
+              style={{ border: 'none', background: 'transparent', width: 24, height: 22 }}
+              onClick={() => fitView({ padding: 0.2, duration: 200 })}
+            >
+              <Maximize size={12} />
+            </button>
           </div>
 
           {/* Empty-canvas guidance for new custom preset */}

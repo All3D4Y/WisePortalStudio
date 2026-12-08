@@ -11,6 +11,7 @@ import {
   FileCode2,
   FilePlus2,
   FolderOpen,
+  FolderPlus,
   GitCompare,
   History,
   Info,
@@ -36,21 +37,23 @@ import {
 } from '../components/flow/PresetModals';
 import {
   ExitEditConfirmModal,
-  SaveCompareModal,
   SaveDecisionModal,
 } from '../components/flow/SaveWorkflowModals';
 import { ScenarioCanvas } from '../components/flow/ScenarioCanvas';
 import {
   CopyScenarioModal,
   CreateScenarioModal,
+  ScenarioGroupModal,
   ScenarioPropertiesModal,
 } from '../components/flow/ScenarioLocalModals';
 import {
   ScenarioTreeContextMenu,
   TreeContextMenuTarget,
 } from '../components/flow/ScenarioTreeContextMenu';
+import { VisualCompareModal } from '../components/flow/VisualCompareModal';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
+import { useAuth } from '../context/AuthContext';
 import {
   AddEdgeCommand,
   AddNodeCommand,
@@ -155,6 +158,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   onPlayVoice,
 }) => {
   const toast = useToast();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
 
   // Tree & active scenario state
   const [tree, setTree] = useState<ScenarioTreeResponse | null>(null);
@@ -208,6 +213,11 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     site?: ScenarioTreeSite;
     group?: ScenarioTreeGroup;
   } | null>(null);
+  const [groupModalTarget, setGroupModalTarget] = useState<
+    | { mode: 'create'; site?: ScenarioTreeSite }
+    | { mode: 'edit'; site: ScenarioTreeSite; group: ScenarioTreeGroup }
+    | null
+  >(null);
   const [copyModalTarget, setCopyModalTarget] = useState<{
     site: ScenarioTreeSite;
     group: ScenarioTreeGroup;
@@ -999,6 +1009,18 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     }
   };
 
+  // Delete local scenario group (must be empty)
+  const handleDeleteLocalGroup = async (site: ScenarioTreeSite, group: ScenarioTreeGroup) => {
+    if (!window.confirm(`로컬 그룹 "${group.group_name}"을(를) 삭제할까요?`)) return;
+    try {
+      await api.deleteLocalGroup(site.site_code, group.group_code);
+      toast.push('ok', `로컬 그룹 "${group.group_name}" 삭제 완료`);
+      await loadTree(search);
+    } catch (err) {
+      toast.push('err', err instanceof Error ? err.message : '로컬 그룹 삭제 실패');
+    }
+  };
+
   // Delete local scenario or local draft
   const handleDeleteLocalScenario = async (item: ScenarioTreeItem) => {
     const label = item.is_local_draft
@@ -1265,26 +1287,28 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             프리셋
           </button>
 
-          <SegmentedTabs
-            value={viewMode}
-            onChange={(nextMode) => {
-              setViewMode(nextMode);
-              if (nextMode === 'code' && editor.isDirty && !previewResult) {
-                runPreviewCompile(false);
-                setCodeTab('edit-vxml-diff');
-              }
-            }}
-            items={[
-              { value: 'canvas', label: <><Network size={12} /> 캔버스</> },
-              { value: 'code', label: <><FileCode2 size={12} /> Diff</> },
-            ]}
-          />
+          {isAdmin && (
+            <SegmentedTabs
+              value={viewMode}
+              onChange={(nextMode) => {
+                setViewMode(nextMode);
+                if (nextMode === 'code' && editor.isDirty && !previewResult) {
+                  runPreviewCompile(false);
+                  setCodeTab('edit-vxml-diff');
+                }
+              }}
+              items={[
+                { value: 'canvas', label: <><Network size={12} /> 캔버스</> },
+                { value: 'code', label: <><FileCode2 size={12} /> Diff</> },
+              ]}
+            />
+          )}
 
           <button
             type="button"
             className="studio-btn is-sm"
             disabled={!graph || compilingPreview}
-            onClick={() => runPreviewCompile(true)}
+            onClick={() => runPreviewCompile(isAdmin)}
             title="현재 편집 내용을 메모리에서 XML 직렬화 + VXML 컴파일 검증 (서버 쓰기 없음)"
           >
             {previewResult?.valid ? (
@@ -1357,6 +1381,31 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                 >
                   <Sparkles size={13} />
                   프리셋 관리 · 편집 ({presets.length})
+                </button>
+
+                <button
+                  type="button"
+                  className="ctx-menu-item"
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 9px',
+                    border: 'none',
+                    borderRadius: 7,
+                    background: 'transparent',
+                    color: 'var(--text)',
+                    fontSize: 12.5,
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setGroupModalTarget({ mode: 'create', site: currentTreeLocation?.site || tree?.sites[0] });
+                  }}
+                >
+                  <FolderPlus size={13} />
+                  새 시나리오 그룹 생성
                 </button>
 
                 <button
@@ -1662,32 +1711,48 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               </form>
 
               {tree && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11, color: 'var(--muted)' }}>
-                  <span className="mono" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, fontSize: 11, color: 'var(--muted)' }}>
+                  <span className="mono" style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
                     {tree.site_count}사이트 · {tree.scenario_count}건
                   </span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
                     <button
                       type="button"
-                      onClick={() => setCreateModalTarget({ site: tree.sites[0] })}
-                      title="새 시나리오 생성"
+                      className="wise-icon-tooltip"
+                      data-tip="새 그룹"
+                      aria-label="새 그룹"
+                      onClick={() => setGroupModalTarget({ mode: 'create', site: tree.sites[0] })}
                       style={{
                         border: 'none',
                         background: 'transparent',
                         color: 'var(--primary)',
-                        fontSize: 11,
-                        fontWeight: 700,
                         cursor: 'pointer',
-                        padding: 0,
-                        whiteSpace: 'nowrap',
+                        padding: 2,
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: 2,
                       }}
                     >
-                      <FilePlus2 size={11} />
-                      생성
+                      <FolderPlus size={13} />
                     </button>
+                    <button
+                      type="button"
+                      className="wise-icon-tooltip"
+                      data-tip="새 시나리오"
+                      aria-label="새 시나리오"
+                      onClick={() => setCreateModalTarget({ site: tree.sites[0] })}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--primary)',
+                        cursor: 'pointer',
+                        padding: 2,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <FilePlus2 size={13} />
+                    </button>
+                    <div style={{ width: 1, height: 11, background: 'var(--border)' }} />
                     <button
                       type="button"
                       onClick={() => toggleAllSites(true)}
@@ -1760,9 +1825,25 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                               e.stopPropagation();
                               setTreeMenu({ kind: 'group', clientX: e.clientX, clientY: e.clientY, site, group: grp });
                             }}
-                            style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--muted)', padding: '3px 6px', cursor: 'context-menu' }}
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              color: 'var(--muted)',
+                              padding: '3px 6px',
+                              cursor: 'context-menu',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 5,
+                            }}
                           >
-                            {grp.group_name} ({grp.scenarios.length})
+                            <span>
+                              {grp.group_name} ({grp.scenarios.length})
+                            </span>
+                            {grp.is_local_group && (
+                              <span className="pill pill-warn" style={{ fontSize: 9, padding: '0 4px' }}>
+                                로컬
+                              </span>
+                            )}
                           </div>
                           {grp.scenarios.map((sc) => {
                             const active =
@@ -2082,6 +2163,9 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         <ScenarioTreeContextMenu
           target={treeMenu}
           onClose={() => setTreeMenu(null)}
+          onCreateGroup={(site) => setGroupModalTarget({ mode: 'create', site })}
+          onRenameGroup={(site, group) => setGroupModalTarget({ mode: 'edit', site, group })}
+          onDeleteGroup={handleDeleteLocalGroup}
           onCreateScenario={(site, group) => setCreateModalTarget({ site, group })}
           onOpenScenario={(item, enterEdit) => openScenario(item.site_code, item.scenario_code, false, null, serverCode, enterEdit)}
           onCopyScenario={(site, group, item) => setCopyModalTarget({ site, group, item })}
@@ -2153,22 +2237,47 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           saving={savingDraft}
           comparing={compilingPreview}
           onCompare={async () => {
-            const res = await runPreviewCompile(false);
-            if (res) setSaveModalPhase('compare');
+            await runPreviewCompile(false);
+            setSaveModalPhase('compare');
           }}
           onSave={handleSaveLocalDraft}
           onCancel={() => setSaveModalPhase('closed')}
         />
       )}
 
-      {/* Save Compare Diff Modal (#8): 저장 -> 바로 저장, 취소 -> 저장 알림창으로 복귀 */}
-      {saveModalPhase === 'compare' && detail && previewResult && (
-        <SaveCompareModal
+      {/* Visual Before/After Compare Modal (#4 & #8): Semantic Highlight + Detail + Admin-Only Code Diff */}
+      {saveModalPhase === 'compare' && detail && graph && (
+        <VisualCompareModal
           fileName={detail.file_name}
+          beforeGraph={editor.baseline || graph}
+          afterGraph={graph}
           preview={previewResult}
+          isAdmin={isAdmin}
           saving={savingDraft}
+          onPlayVoice={onPlayVoice}
           onSave={handleSaveLocalDraft}
           onBackToDecision={() => setSaveModalPhase('confirm')}
+        />
+      )}
+
+      {/* Create / Rename Local Scenario Group Modal (#2) */}
+      {groupModalTarget && (
+        <ScenarioGroupModal
+          tree={tree}
+          initialSite={groupModalTarget.mode === 'create' ? groupModalTarget.site : groupModalTarget.site}
+          editingGroup={
+            groupModalTarget.mode === 'edit'
+              ? { site: groupModalTarget.site, group: groupModalTarget.group }
+              : null
+          }
+          onSaved={async (res) => {
+            const wasEdit = groupModalTarget.mode === 'edit';
+            setGroupModalTarget(null);
+            setExpandedSites((prev) => ({ ...prev, [res.site_code]: true }));
+            await loadTree(search);
+            toast.push('ok', wasEdit ? `그룹 "${res.group_name}" 수정 완료` : `새 그룹 "${res.group_name}" 생성 완료`);
+          }}
+          onClose={() => setGroupModalTarget(null)}
         />
       )}
 

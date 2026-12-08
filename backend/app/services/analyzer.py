@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.db.local_db import LocalScenarioRecord, ScanReport, utcnow
+from app.db.local_db import LocalScenarioGroup, LocalScenarioRecord, ScanReport, utcnow
 from app.db.oracle_repo import OracleReadOnlyRepository, oracle_repo
 from app.services.ds_client import DsClient
 from app.services.vxml_compiler import compare_vxml_golden, compile_scenario_to_vxml
@@ -691,6 +691,118 @@ class ScenarioStudioService:
         db.commit()
         return {"ok": True, "was_local_draft": was_local}
 
+    def create_local_group(
+        self,
+        db: Session,
+        site_code: int,
+        group_name: str,
+        group_code: Optional[int] = None,
+        site_name: str = "",
+        description: str = "",
+        actor: str = "system",
+    ) -> Dict[str, Any]:
+        clean_name = group_name.strip()
+        if not clean_name:
+            raise ValueError("그룹 이름을 입력하세요.")
+
+        existing_codes: Set[int] = set()
+        if self.oracle.is_configured:
+            for row in self.oracle.get_scenarios():
+                if int(row.get("site_code") or 0) == site_code:
+                    existing_codes.add(int(row.get("scenario_group_code") or 0))
+                    if not site_name and row.get("site_name"):
+                        site_name = str(row["site_name"])
+        for g in db.query(LocalScenarioGroup).filter(LocalScenarioGroup.site_code == site_code).all():
+            existing_codes.add(int(g.group_code))
+            if g.group_name.strip().lower() == clean_name.lower():
+                raise ValueError(f"사이트 #{site_code}에 동일한 이름의 그룹('{clean_name}')이 이미 있습니다.")
+        for lr in db.query(LocalScenarioRecord).filter(LocalScenarioRecord.site_code == site_code).all():
+            existing_codes.add(int(lr.group_code or 0))
+
+        chosen_code = group_code if (group_code is not None and group_code > 0) else (max(existing_codes, default=0) + 1)
+        if chosen_code in existing_codes:
+            raise ValueError(f"그룹 코드 {chosen_code}는 이미 사용 중입니다.")
+
+        row = LocalScenarioGroup(
+            site_code=site_code,
+            group_code=chosen_code,
+            group_name=clean_name,
+            site_name=site_name or f"Site #{site_code}",
+            description=description.strip(),
+            created_by=actor,
+        )
+        db.add(row)
+        db.commit()
+        return {
+            "site_code": row.site_code,
+            "group_code": row.group_code,
+            "group_name": row.group_name,
+            "site_name": row.site_name,
+            "description": row.description,
+            "is_local_group": True,
+        }
+
+    def rename_local_group(
+        self,
+        db: Session,
+        site_code: int,
+        group_code: int,
+        group_name: str,
+        description: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        row = (
+            db.query(LocalScenarioGroup)
+            .filter(LocalScenarioGroup.site_code == site_code, LocalScenarioGroup.group_code == group_code)
+            .first()
+        )
+        if not row:
+            raise ValueError("수정할 로컬 그룹을 찾을 수 없습니다.")
+        clean_name = group_name.strip()
+        if not clean_name:
+            raise ValueError("그룹 이름을 입력하세요.")
+        row.group_name = clean_name
+        if description is not None:
+            row.description = description.strip()
+        # Keep local scenarios belonging to this group in sync with renamed group_name
+        for lr in (
+            db.query(LocalScenarioRecord)
+            .filter(LocalScenarioRecord.site_code == site_code, LocalScenarioRecord.group_code == group_code)
+            .all()
+        ):
+            lr.group_name = clean_name
+        db.commit()
+        return {
+            "site_code": row.site_code,
+            "group_code": row.group_code,
+            "group_name": row.group_name,
+            "description": row.description,
+            "is_local_group": True,
+        }
+
+    def delete_local_group(self, db: Session, site_code: int, group_code: int) -> Dict[str, Any]:
+        row = (
+            db.query(LocalScenarioGroup)
+            .filter(LocalScenarioGroup.site_code == site_code, LocalScenarioGroup.group_code == group_code)
+            .first()
+        )
+        if not row:
+            raise ValueError("삭제할 로컬 그룹이 없습니다.")
+        has_children = (
+            db.query(LocalScenarioRecord)
+            .filter(
+                LocalScenarioRecord.site_code == site_code,
+                LocalScenarioRecord.group_code == group_code,
+                LocalScenarioRecord.is_local_draft.is_(True),
+            )
+            .first()
+            is not None
+        )
+        if has_children:
+            raise ValueError("그룹 안에 로컬 시나리오가 남아 있습니다. 먼저 시나리오를 이동하거나 삭제하세요.")
+        db.delete(row)
+        db.commit()
+        return {"ok": True}
+
     def get_scenario_tree(self, search: str = "", db: Optional[Session] = None) -> Dict[str, Any]:
         """Return Site -> Group -> Scenario tree + optional deep search across cached XMLs."""
         q = search.strip().lower()
@@ -833,6 +945,32 @@ class ScenarioStudioService:
                         "match_reasons": reasons,
                     }
                 )
+
+        # Merge locally created scenario groups (including empty groups so users see them immediately!)
+        if db is not None:
+            for lg in db.query(LocalScenarioGroup).all():
+                sc_site = int(lg.site_code)
+                gcode = int(lg.group_code)
+                site_name = lg.site_name or sites_map.get(sc_site, {}).get("site_name") or f"Site #{sc_site}"
+                haystack = f"{sc_site} {site_name} {lg.group_name} {lg.description}".lower()
+                if q and q not in haystack:
+                    continue
+                site_obj = sites_map.setdefault(
+                    sc_site, {"site_code": sc_site, "site_name": site_name, "groups": {}}
+                )
+                grp_obj = site_obj["groups"].setdefault(
+                    gcode,
+                    {
+                        "group_code": gcode,
+                        "group_name": lg.group_name,
+                        "description": lg.description,
+                        "is_local_group": True,
+                        "scenarios": [],
+                    },
+                )
+                grp_obj["group_name"] = lg.group_name
+                grp_obj["description"] = lg.description
+                grp_obj["is_local_group"] = True
 
         # Merge locally created / copied draft scenarios
         for (sc_site, sc_code), lr in local_records.items():

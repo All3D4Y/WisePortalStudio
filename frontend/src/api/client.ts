@@ -221,6 +221,39 @@ export const api = {
     request<{ ok: boolean; was_local_draft: boolean }>(`/api/scenarios/local/${siteCode}/${scenarioCode}`, {
       method: 'DELETE',
     }),
+  createLocalGroup: (payload: {
+    site_code: number;
+    group_name: string;
+    group_code?: number;
+    site_name?: string;
+    description?: string;
+  }) =>
+    request<{
+      site_code: number;
+      group_code: number;
+      group_name: string;
+      site_name: string;
+      description: string;
+      is_local_group: boolean;
+    }>('/api/scenarios/local/groups', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  renameLocalGroup: (siteCode: number, groupCode: number, payload: { group_name: string; description?: string }) =>
+    request<{
+      site_code: number;
+      group_code: number;
+      group_name: string;
+      description: string;
+      is_local_group: boolean;
+    }>(`/api/scenarios/local/groups/${siteCode}/${groupCode}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteLocalGroup: (siteCode: number, groupCode: number) =>
+    request<{ ok: boolean }>(`/api/scenarios/local/groups/${siteCode}/${groupCode}`, {
+      method: 'DELETE',
+    }),
 
   // Presets (Local SQLite CRUD)
   presets: () => request<{ items: ScenarioPresetDto[] }>('/api/presets'),

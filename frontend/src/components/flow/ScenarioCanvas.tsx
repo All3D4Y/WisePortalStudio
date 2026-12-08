@@ -3,7 +3,6 @@ import {
   Background,
   BackgroundVariant,
   Connection,
-  Controls,
   Edge,
   MarkerType,
   MiniMap,
@@ -16,15 +15,15 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
-  Crosshair,
   Edit3,
   Eye,
   EyeOff,
   LogOut,
-  Maximize2,
+  Maximize,
   MoveHorizontal,
   MoveVertical,
   Redo2,
@@ -32,6 +31,8 @@ import {
   Search,
   Undo2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { EditorGraphState, findGroupForNode } from '../../editor/commandHistory';
@@ -241,7 +242,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   onRedo,
 }) => {
   const { isDark } = useTheme();
-  const { fitView, setCenter, zoomTo, screenToFlowPosition } = useReactFlow();
+  const { fitView, setCenter, zoomIn, zoomOut, zoomTo, getViewport, setViewport, screenToFlowPosition } = useReactFlow();
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [nodeQuery, setNodeQuery] = useState('');
@@ -252,7 +253,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   const [viewCollapseOverride, setViewCollapseOverride] = useState<Record<string, boolean>>({});
 
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const rightDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const rightDownPosRef = useRef<{ x: number; y: number; viewport: Viewport } | null>(null);
   const nodesRef = useRef<Node[]>([]);
   const isDraggingRef = useRef(false);
   const multiSelectedRef = useRef<string[]>([]);
@@ -605,18 +606,28 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         target: projDst,
         type: 'smoothstep',
         selected: isSel,
-        zIndex: isActive ? 10 : 1,
+        zIndex: isSel ? 100 : isFlow ? 20 : 1,
         label: grpHint,
         animated: isActive || (e.tag_type === 'A' && (e.tag_value === 'define' || e.tag_value === 'holiday')),
         style: {
           stroke,
-          strokeWidth: isActive ? 2.8 : e.tag_type === 'N' ? 1.5 : 1.9,
+          strokeWidth: isSel ? 3.2 : isFlow ? 2.8 : e.tag_type === 'N' ? 1.5 : 1.9,
           opacity: isActive ? 1 : hasFlowTrace ? 0.2 : e.enabled ? 0.94 : 0.32,
         },
-        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 15, height: 15 },
-        labelStyle: { fontWeight: 700, fontSize: 10.5, opacity: isActive ? 1 : hasFlowTrace ? 0.3 : 1 },
-        labelBgPadding: [6, 3] as [number, number],
-        labelBgBorderRadius: 6,
+        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: isSel ? 17 : 15, height: isSel ? 17 : 15 },
+        labelShowBg: true,
+        labelStyle: isSel
+          ? { fontWeight: 800, fontSize: 12, fill: '#ffffff' }
+          : isFlow
+          ? { fontWeight: 700, fontSize: 11, fill: 'var(--primary)' }
+          : { fontWeight: 700, fontSize: 10.5, opacity: hasFlowTrace ? 0.28 : 1 },
+        labelBgStyle: isSel
+          ? { fill: 'var(--primary)', fillOpacity: 1, stroke: 'var(--surface)', strokeWidth: 2 }
+          : isFlow
+          ? { fill: 'var(--chip-bg)', fillOpacity: 0.98, stroke: 'var(--primary)', strokeWidth: 1 }
+          : undefined,
+        labelBgPadding: isSel ? ([10, 5] as [number, number]) : ([6, 3] as [number, number]),
+        labelBgBorderRadius: isSel ? 8 : 6,
       });
     }
     return rawEdges;
@@ -1038,11 +1049,39 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     [finishDragTracking]
   );
 
+  const RIGHT_PAN_THRESHOLD_PX = 14;
+
+  const openPaneMenuAt = useCallback(
+    (clientX: number, clientY: number) => {
+      if (!isEditMode) return;
+      const selRegular = multiSelectedIds.filter((id) => !groupById.has(id));
+      if (selRegular.length >= 2) {
+        setContextMenu({ kind: 'selection', clientX, clientY, nodeKeys: selRegular });
+        return;
+      }
+      const fp = screenToFlowPosition({ x: clientX, y: clientY });
+      setContextMenu({
+        kind: 'pane',
+        clientX,
+        clientY,
+        flowPos: { x: Math.round(fp.x / SCALE_X), y: Math.round(fp.y / SCALE_Y) },
+      });
+    },
+    [isEditMode, multiSelectedIds, groupById, screenToFlowPosition]
+  );
+
+  // Generous 14px click-pressure tolerance (#5): tiny hand jitter snaps viewport back and opens menu!
   const wasRightPanDrag = (clientX: number, clientY: number): boolean => {
     const down = rightDownPosRef.current;
     rightDownPosRef.current = null;
     if (!down) return false;
-    return Math.hypot(clientX - down.x, clientY - down.y) > 5;
+    const dist = Math.hypot(clientX - down.x, clientY - down.y);
+    if (dist > RIGHT_PAN_THRESHOLD_PX) return true;
+    if (dist > 0) {
+      setViewport(down.viewport, { duration: 0 });
+      window.requestAnimationFrame(() => setViewport(down.viewport, { duration: 0 }));
+    }
+    return false;
   };
 
   const jumpToKey = (k: string) => {
@@ -1070,10 +1109,37 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden' }}
       onMouseDownCapture={(e) => {
         if (e.button === 2) {
-          rightDownPosRef.current = { x: e.clientX, y: e.clientY };
+          rightDownPosRef.current = { x: e.clientX, y: e.clientY, viewport: getViewport() };
         }
       }}
-      onContextMenu={(e) => e.preventDefault()}
+      onMouseUpCapture={(e) => {
+        if (e.button === 2 && rightDownPosRef.current) {
+          const down = rightDownPosRef.current;
+          const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+          if (dist > 0 && dist <= RIGHT_PAN_THRESHOLD_PX) {
+            setViewport(down.viewport, { duration: 0 });
+            window.requestAnimationFrame(() => setViewport(down.viewport, { duration: 0 }));
+          }
+        }
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        // Fallback for 1..14px click-pressure jitter where React Flow's d3-zoom skips onPaneContextMenu
+        const down = rightDownPosRef.current;
+        if (!down) return;
+        const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+        rightDownPosRef.current = null;
+        if (dist <= RIGHT_PAN_THRESHOLD_PX) {
+          if (dist > 0) {
+            setViewport(down.viewport, { duration: 0 });
+            window.requestAnimationFrame(() => setViewport(down.viewport, { duration: 0 }));
+          }
+          const targetEl = e.target as HTMLElement | null;
+          if (targetEl?.closest('.react-flow__pane')) {
+            openPaneMenuAt(e.clientX, e.clientY);
+          }
+        }
+      }}
     >
       <ReactFlow
         nodes={nodes}
@@ -1126,19 +1192,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         onPaneContextMenu={(e) => {
           e.preventDefault();
           if (wasRightPanDrag(e.clientX, e.clientY)) return;
-          if (!isEditMode) return;
-          const selRegular = multiSelectedIds.filter((id) => !groupById.has(id));
-          if (selRegular.length >= 2) {
-            setContextMenu({ kind: 'selection', clientX: e.clientX, clientY: e.clientY, nodeKeys: selRegular });
-            return;
-          }
-          const fp = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-          setContextMenu({
-            kind: 'pane',
-            clientX: e.clientX,
-            clientY: e.clientY,
-            flowPos: { x: Math.round(fp.x / SCALE_X), y: Math.round(fp.y / SCALE_Y) },
-          });
+          openPaneMenuAt(e.clientX, e.clientY);
         }}
         onNodeContextMenu={(e, rfNode) => {
           e.preventDefault();
@@ -1207,7 +1261,6 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.1} color="var(--border)" />
-        <Controls showInteractive={false} />
         <MiniMap
           pannable
           zoomable
@@ -1242,13 +1295,83 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           transition: 'right 160ms ease',
         }}
       >
-        {/* Top-Left: Search + Compact Icon-Only Layout Controls + Flow-Trace Pill */}
+        {/* Top-Left (#6): Alignment on the LEFT, Search on the RIGHT, no duplicate viewport controls! */}
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5, pointerEvents: 'auto' }}>
+          {/* Alignment + Orphan Visibility */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1,
+              padding: '2px 5px',
+              height: 28,
+              borderRadius: 8,
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                color: 'var(--muted)',
+                padding: '0 3px',
+                userSelect: 'none',
+              }}
+            >
+              정렬
+            </span>
+            <button
+              type="button"
+              className="studio-btn is-sm is-icon wise-icon-tooltip"
+              data-tip="좌우 정렬"
+              aria-label="좌우 정렬"
+              style={{ border: 'none', background: 'transparent', width: 22, height: 22 }}
+              onClick={() => runAutoLayout('dagre-lr')}
+            >
+              <MoveHorizontal size={13} />
+            </button>
+            <button
+              type="button"
+              className="studio-btn is-sm is-icon wise-icon-tooltip"
+              data-tip="위아래 정렬"
+              aria-label="위아래 정렬"
+              style={{ border: 'none', background: 'transparent', width: 22, height: 22 }}
+              onClick={() => runAutoLayout('dagre-tb')}
+            >
+              <MoveVertical size={13} />
+            </button>
+            {orphanCount > 0 && (
+              <>
+                <div style={{ width: 1, height: 13, background: 'var(--border)', margin: '0 2px' }} />
+                <button
+                  type="button"
+                  className="studio-btn is-sm mono"
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    height: 22,
+                    padding: '0 5px',
+                    fontSize: 10.5,
+                    color: showOrphans ? 'var(--text)' : 'var(--muted)',
+                  }}
+                  onClick={onToggleOrphans}
+                  title="고아 노드 표시 토글"
+                >
+                  {showOrphans ? <Eye size={11} /> : <EyeOff size={11} />}
+                  고아 {orphanCount}
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Search positioned to the RIGHT of Alignment */}
           {!searchOpen ? (
             <button
               type="button"
               className="studio-btn is-sm"
-              style={{ background: 'var(--surface)', boxShadow: 'var(--shadow-card)', height: 28, padding: '0 7px' }}
+              style={{ background: 'var(--surface)', boxShadow: 'var(--shadow-card)', height: 28, padding: '0 8px' }}
               onClick={() => {
                 setSearchOpen(true);
                 window.setTimeout(() => searchInputRef.current?.focus(), 20);
@@ -1327,96 +1450,6 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
               </button>
             </div>
           )}
-
-          {/* Requirement #1: "정렬" label + 2 icon-only direction arrow buttons (↔ / ↕) */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1,
-              padding: '2px 4px',
-              height: 28,
-              borderRadius: 8,
-              background: 'var(--surface)',
-              border: '1px solid var(--border)',
-              boxShadow: 'var(--shadow-card)',
-            }}
-          >
-            <span
-              style={{
-                fontSize: 10.5,
-                fontWeight: 700,
-                color: 'var(--muted)',
-                padding: '0 3px',
-                userSelect: 'none',
-              }}
-            >
-              정렬
-            </span>
-            <button
-              type="button"
-              className="studio-btn is-sm is-icon wise-icon-tooltip"
-              data-tip="좌우 정렬"
-              aria-label="좌우 정렬"
-              style={{ border: 'none', background: 'transparent', width: 22, height: 22 }}
-              onClick={() => runAutoLayout('dagre-lr')}
-            >
-              <MoveHorizontal size={13} />
-            </button>
-            <button
-              type="button"
-              className="studio-btn is-sm is-icon wise-icon-tooltip"
-              data-tip="위아래 정렬"
-              aria-label="위아래 정렬"
-              style={{ border: 'none', background: 'transparent', width: 22, height: 22 }}
-              onClick={() => runAutoLayout('dagre-tb')}
-            >
-              <MoveVertical size={13} />
-            </button>
-            <div style={{ width: 1, height: 13, background: 'var(--border)', margin: '0 2px' }} />
-            <button
-              type="button"
-              className="studio-btn is-sm is-icon wise-icon-tooltip"
-              data-tip="전체 맞춤"
-              aria-label="전체 맞춤"
-              style={{ border: 'none', background: 'transparent', width: 22, height: 22 }}
-              onClick={() => fitView({ padding: 0.14, duration: 220 })}
-            >
-              <Crosshair size={12} />
-            </button>
-            <button
-              type="button"
-              className="studio-btn is-sm is-icon wise-icon-tooltip"
-              data-tip="100%"
-              aria-label="100%"
-              style={{ border: 'none', background: 'transparent', width: 22, height: 22 }}
-              onClick={() => zoomTo(0.95, { duration: 220 })}
-            >
-              <Maximize2 size={11} />
-            </button>
-            {orphanCount > 0 && (
-              <>
-                <div style={{ width: 1, height: 13, background: 'var(--border)', margin: '0 2px' }} />
-                <button
-                  type="button"
-                  className="studio-btn is-sm mono"
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    height: 22,
-                    padding: '0 5px',
-                    fontSize: 10.5,
-                    color: showOrphans ? 'var(--text)' : 'var(--muted)',
-                  }}
-                  onClick={onToggleOrphans}
-                  title="고아 노드 표시 토글"
-                >
-                  {showOrphans ? <Eye size={11} /> : <EyeOff size={11} />}
-                  고아 {orphanCount}
-                </button>
-              </>
-            )}
-          </div>
 
           {multiSelectedIds.length >= 2 && (
             <span className="pill pill-chip mono" style={{ height: 24, fontSize: 10.5, boxShadow: 'var(--shadow-card)' }}>
@@ -1533,6 +1566,67 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Unified Bottom-Left Viewport Controls (#6): Zoom In / Zoom Out / 100% / Fit View — ZERO duplication */}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: 12,
+          left: 12,
+          zIndex: 15,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 2,
+          padding: '3px 5px',
+          height: 32,
+          borderRadius: 9,
+          background: 'var(--surface)',
+          border: '1px solid var(--border)',
+          boxShadow: 'var(--shadow-card)',
+        }}
+      >
+        <button
+          type="button"
+          className="studio-btn is-sm is-icon wise-icon-tooltip is-top"
+          data-tip="확대"
+          aria-label="확대"
+          style={{ border: 'none', background: 'transparent', width: 26, height: 24 }}
+          onClick={() => zoomIn({ duration: 180 })}
+        >
+          <ZoomIn size={13} />
+        </button>
+        <button
+          type="button"
+          className="studio-btn is-sm is-icon wise-icon-tooltip is-top"
+          data-tip="축소"
+          aria-label="축소"
+          style={{ border: 'none', background: 'transparent', width: 26, height: 24 }}
+          onClick={() => zoomOut({ duration: 180 })}
+        >
+          <ZoomOut size={13} />
+        </button>
+        <div style={{ width: 1, height: 14, background: 'var(--border)', margin: '0 2px' }} />
+        <button
+          type="button"
+          className="studio-btn is-sm mono wise-icon-tooltip is-top"
+          data-tip="원본 크기 (100%)"
+          aria-label="원본 크기"
+          style={{ border: 'none', background: 'transparent', height: 24, padding: '0 6px', fontSize: 11, fontWeight: 700 }}
+          onClick={() => zoomTo(1, { duration: 200 })}
+        >
+          100%
+        </button>
+        <button
+          type="button"
+          className="studio-btn is-sm is-icon wise-icon-tooltip is-top"
+          data-tip="전체 맞춤"
+          aria-label="전체 맞춤"
+          style={{ border: 'none', background: 'transparent', width: 26, height: 24 }}
+          onClick={() => fitView({ padding: 0.14, duration: 220 })}
+        >
+          <Maximize size={12} />
+        </button>
       </div>
 
       {/* Dedicated Edit-Mode Context Menu */}

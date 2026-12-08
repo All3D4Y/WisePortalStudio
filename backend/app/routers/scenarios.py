@@ -100,6 +100,19 @@ class LocalSaveDraftRequest(BaseModel):
     groups: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class LocalGroupCreateRequest(BaseModel):
+    site_code: int = Field(..., ge=0, le=99999)
+    group_name: str = Field(..., min_length=1, max_length=128)
+    group_code: Optional[int] = Field(default=None, ge=1, le=99999)
+    site_name: str = Field(default="", max_length=128)
+    description: str = Field(default="", max_length=512)
+
+
+class LocalGroupUpdateRequest(BaseModel):
+    group_name: str = Field(..., min_length=1, max_length=128)
+    description: Optional[str] = Field(default=None, max_length=512)
+
+
 @router.post("/local/create")
 def create_local_scenario(
     payload: LocalCreateScenarioRequest,
@@ -237,6 +250,92 @@ def save_local_draft(
         client_ip=request.client.host if request.client else None,
     )
     return data
+
+
+@router.post("/local/groups")
+def create_local_group(
+    payload: LocalGroupCreateRequest,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN", "EDITOR")),
+    db: Session = Depends(get_db),
+):
+    try:
+        res = studio_service.create_local_group(
+            db=db,
+            site_code=payload.site_code,
+            group_name=payload.group_name,
+            group_code=payload.group_code,
+            site_name=payload.site_name,
+            description=payload.description,
+            actor=user.username,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    write_audit_log(
+        db,
+        user=user,
+        action="SCENARIO_LOCAL_GROUP_CREATE",
+        target_type="scenario_group",
+        target_id=f"{res['site_code']}:{res['group_code']}",
+        summary=f"로컬 시나리오 그룹 생성: {res['group_name']}",
+        client_ip=request.client.host if request.client else None,
+    )
+    return res
+
+
+@router.patch("/local/groups/{site_code}/{group_code}")
+def rename_local_group(
+    site_code: int,
+    group_code: int,
+    payload: LocalGroupUpdateRequest,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN", "EDITOR")),
+    db: Session = Depends(get_db),
+):
+    try:
+        res = studio_service.rename_local_group(
+            db=db,
+            site_code=site_code,
+            group_code=group_code,
+            group_name=payload.group_name,
+            description=payload.description,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    write_audit_log(
+        db,
+        user=user,
+        action="SCENARIO_LOCAL_GROUP_UPDATE",
+        target_type="scenario_group",
+        target_id=f"{site_code}:{group_code}",
+        summary=f"로컬 시나리오 그룹 수정: {res['group_name']}",
+        client_ip=request.client.host if request.client else None,
+    )
+    return res
+
+
+@router.delete("/local/groups/{site_code}/{group_code}")
+def delete_local_group(
+    site_code: int,
+    group_code: int,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN", "EDITOR")),
+    db: Session = Depends(get_db),
+):
+    try:
+        res = studio_service.delete_local_group(db=db, site_code=site_code, group_code=group_code)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    write_audit_log(
+        db,
+        user=user,
+        action="SCENARIO_LOCAL_GROUP_DELETE",
+        target_type="scenario_group",
+        target_id=f"{site_code}:{group_code}",
+        summary="로컬 시나리오 그룹 삭제",
+        client_ip=request.client.host if request.client else None,
+    )
+    return res
 
 
 @router.delete("/local/{site_code}/{scenario_code}")

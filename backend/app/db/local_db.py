@@ -125,6 +125,25 @@ class LocalScenarioRecord(Base):
     )
 
 
+class LocalScenarioGroup(Base):
+    """Locally created scenario tree groups (stored only in studio.db while WISE_READ_ONLY=true)."""
+
+    __tablename__ = "local_scenario_groups"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    site_code = Column(Integer, nullable=False, index=True)
+    group_code = Column(Integer, nullable=False)
+    group_name = Column(String(128), nullable=False)
+    site_name = Column(String(128), nullable=False, default="")
+    description = Column(String(512), nullable=False, default="")
+    created_by = Column(String(64), nullable=False, default="system")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("site_code", "group_code", name="uq_local_scenario_groups_site_grp"),
+    )
+
+
 def _build_engine():
     settings = get_settings()
     settings.data_root.mkdir(parents=True, exist_ok=True)

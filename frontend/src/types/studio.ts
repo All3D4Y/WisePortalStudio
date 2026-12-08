@@ -64,6 +64,8 @@ export interface ScenarioTreeItem {
 export interface ScenarioTreeGroup {
   group_code: number;
   group_name: string;
+  description?: string;
+  is_local_group?: boolean;
   scenarios: ScenarioTreeItem[];
 }
 

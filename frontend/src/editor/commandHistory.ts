@@ -728,6 +728,7 @@ export function useScenarioEditor(detail: ScenarioDetailDto | null, loadToken = 
 
   return {
     graph: present,
+    baseline: baselineRef.current,
     isDirty,
     canUndo: undoStack.length > 0,
     canRedo: redoStack.length > 0,

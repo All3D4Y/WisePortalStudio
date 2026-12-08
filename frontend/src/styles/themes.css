@@ -904,6 +904,9 @@ body.is-modal-dragging-any {
   font-size: 10.5px;
   font-weight: 600;
 }
+.react-flow__edge.selected .react-flow__edge-textbg {
+  filter: drop-shadow(0 3px 8px rgba(15, 23, 42, 0.28));
+}
 
 /* ==================== Interactive Editor Polish ==================== */
 .ctx-menu-item:hover:not(:disabled) {
@@ -973,6 +976,16 @@ body.is-modal-dragging-any {
 }
 .wise-icon-tooltip:hover::after,
 .wise-icon-tooltip:focus-visible::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+.wise-icon-tooltip.is-top::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%) translateY(2px);
+}
+.wise-icon-tooltip.is-top:hover::after,
+.wise-icon-tooltip.is-top:focus-visible::after {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }

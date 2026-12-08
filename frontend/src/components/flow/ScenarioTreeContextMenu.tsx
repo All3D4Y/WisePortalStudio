@@ -5,6 +5,7 @@ import {
   Edit3,
   Eye,
   FilePlus2,
+  FolderPlus,
   History,
   Info,
   Trash2,
@@ -26,6 +27,9 @@ export type TreeContextMenuTarget =
 interface ScenarioTreeContextMenuProps {
   target: TreeContextMenuTarget;
   onClose: () => void;
+  onCreateGroup: (site: ScenarioTreeSite) => void;
+  onRenameGroup: (site: ScenarioTreeSite, group: ScenarioTreeGroup) => void;
+  onDeleteGroup: (site: ScenarioTreeSite, group: ScenarioTreeGroup) => void;
   onCreateScenario: (site: ScenarioTreeSite, group?: ScenarioTreeGroup) => void;
   onOpenScenario: (item: ScenarioTreeItem, enterEditMode: boolean) => void;
   onCopyScenario: (site: ScenarioTreeSite, group: ScenarioTreeGroup, item: ScenarioTreeItem) => void;
@@ -60,6 +64,9 @@ const dividerStyle: React.CSSProperties = {
 export const ScenarioTreeContextMenu: React.FC<ScenarioTreeContextMenuProps> = ({
   target,
   onClose,
+  onCreateGroup,
+  onRenameGroup,
+  onDeleteGroup,
   onCreateScenario,
   onOpenScenario,
   onCopyScenario,
@@ -126,6 +133,18 @@ export const ScenarioTreeContextMenu: React.FC<ScenarioTreeContextMenuProps> = (
             className="ctx-menu-item"
             style={{ ...itemStyle, color: 'var(--primary)', fontWeight: 700 }}
             onClick={() => {
+              onCreateGroup(target.site);
+              onClose();
+            }}
+          >
+            <FolderPlus size={13} />
+            새 그룹 생성
+          </button>
+          <button
+            type="button"
+            className="ctx-menu-item"
+            style={itemStyle}
+            onClick={() => {
               onCreateScenario(target.site);
               onClose();
             }}
@@ -154,6 +173,35 @@ export const ScenarioTreeContextMenu: React.FC<ScenarioTreeContextMenuProps> = (
             <FilePlus2 size={13} />
             이 그룹에 새 시나리오 생성
           </button>
+          {target.group.is_local_group && (
+            <>
+              <div style={dividerStyle} />
+              <button
+                type="button"
+                className="ctx-menu-item"
+                style={itemStyle}
+                onClick={() => {
+                  onRenameGroup(target.site, target.group);
+                  onClose();
+                }}
+              >
+                <Edit3 size={13} />
+                그룹 이름 변경
+              </button>
+              <button
+                type="button"
+                className="ctx-menu-item"
+                style={{ ...itemStyle, color: 'var(--err-fg)' }}
+                onClick={() => {
+                  onDeleteGroup(target.site, target.group);
+                  onClose();
+                }}
+              >
+                <Trash2 size={13} />
+                로컬 그룹 삭제
+              </button>
+            </>
+          )}
         </>
       )}
 

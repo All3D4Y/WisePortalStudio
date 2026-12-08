@@ -169,6 +169,44 @@ def test_local_scenario_create_copy_properties_draft_groups_and_delete(admin_cli
         admin_client.delete(f"/api/scenarios/local/{s_site}/{s_code_2}")
 
 
+def test_local_scenario_group_crud_and_tree(admin_client: TestClient):
+    s_site = 999
+    created_code = None
+    try:
+        r_new = admin_client.post(
+            "/api/scenarios/local/groups",
+            json={
+                "site_code": s_site,
+                "group_name": "pytest 신규 그룹",
+                "site_name": "테스트사이트",
+                "description": "빈 그룹 표시 테스트",
+            },
+        )
+        assert r_new.status_code == 200
+        g = r_new.json()
+        created_code = g["group_code"]
+        assert g["is_local_group"] is True
+
+        # Empty local group appears immediately in scenario tree!
+        r_tree = admin_client.get("/api/scenarios/tree")
+        assert r_tree.status_code == 200
+        site_999 = next((s for s in r_tree.json()["sites"] if s["site_code"] == s_site), None)
+        assert site_999 is not None
+        assert any(gr["group_code"] == created_code and gr["group_name"] == "pytest 신규 그룹" for gr in site_999["groups"])
+
+        # Rename local group
+        r_upd = admin_client.patch(
+            f"/api/scenarios/local/groups/{s_site}/{created_code}",
+            json={"group_name": "pytest 변경된 그룹"},
+        )
+        assert r_upd.status_code == 200
+        assert r_upd.json()["group_name"] == "pytest 변경된 그룹"
+    finally:
+        if created_code is not None:
+            r_del = admin_client.delete(f"/api/scenarios/local/groups/{s_site}/{created_code}")
+            assert r_del.status_code == 200
+
+
 def test_read_only_hard_lock_still_blocks_prod_writes(admin_client: TestClient):
     res = admin_client.post("/api/holidays/sync", json={})
     assert res.status_code == 403
