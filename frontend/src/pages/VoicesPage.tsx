@@ -86,7 +86,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="studio-subheader-title">
           <span style={{ fontWeight: 800, fontSize: 15 }}>음성 카탈로그 · 역추적</span>
           {data && (
             <span className="pill pill-chip mono">
@@ -108,11 +108,18 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
           ]}
         />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <button type="button" className="studio-btn is-sm" onClick={() => load(search)} disabled={loading}>
+          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+          새로고침
+        </button>
+      </header>
+
+      <div className="studio-toolbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {siteOptions.length > 0 && (
             <select
               className="studio-select"
-              style={{ maxWidth: 165 }}
+              style={{ maxWidth: 185 }}
               value={siteFilter}
               onChange={(e) => {
                 setSiteFilter(e.target.value);
@@ -131,7 +138,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
           {dirOptions.length > 0 && (
             <select
               className="studio-select mono"
-              style={{ maxWidth: 170 }}
+              style={{ maxWidth: 195 }}
               value={dirFilter}
               onChange={(e) => {
                 setDirFilter(e.target.value);
@@ -146,33 +153,31 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
               ))}
             </select>
           )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              load(search);
-            }}
-            style={{ display: 'flex', gap: 6 }}
-          >
-            <div style={{ position: 'relative' }}>
-              <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
-              <input
-                type="text"
-                className="studio-input"
-                style={{ width: 220, paddingLeft: 28 }}
-                placeholder="파일명 · 멘트 원고 · @코드"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-            <button type="submit" className="studio-btn is-primary" disabled={loading}>
-              검색
-            </button>
-          </form>
-          <button type="button" className="studio-btn is-icon" onClick={() => load(search)} disabled={loading}>
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-          </button>
         </div>
-      </header>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            load(search);
+          }}
+          style={{ display: 'flex', gap: 6, flex: '1 1 240px', maxWidth: 380, justifyContent: 'flex-end' }}
+        >
+          <div style={{ position: 'relative', flex: 1 }}>
+            <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
+            <input
+              type="text"
+              className="studio-input"
+              style={{ width: '100%', paddingLeft: 28 }}
+              placeholder="파일명 · 멘트 원고 · @코드"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <button type="submit" className="studio-btn is-primary" disabled={loading}>
+            검색
+          </button>
+        </form>
+      </div>
 
       <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div className="studio-table-wrap" style={{ flex: 1 }}>

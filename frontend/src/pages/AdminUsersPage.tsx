@@ -112,23 +112,23 @@ export const AdminUsersPage: React.FC = () => {
           <table className="studio-table">
             <thead>
               <tr>
-                <th style={{ width: 64 }}>ID</th>
-                <th>아이디</th>
-                <th>이름</th>
-                <th style={{ width: 150 }}>권한 (RBAC)</th>
-                <th style={{ width: 100 }}>상태</th>
-                <th style={{ width: 180 }}>최근 로그인</th>
-                <th style={{ width: 180 }}>작업</th>
+                <th style={{ width: 56 }}>ID</th>
+                <th style={{ minWidth: 110 }}>아이디</th>
+                <th style={{ minWidth: 120 }}>이름</th>
+                <th style={{ width: 120 }}>권한 (RBAC)</th>
+                <th style={{ width: 84 }}>상태</th>
+                <th style={{ minWidth: 160 }}>최근 로그인</th>
+                <th style={{ width: 155 }}>작업</th>
               </tr>
             </thead>
             <tbody>
               {users.map((u) => (
                 <tr key={u.id}>
                   <td className="mono">{u.id}</td>
-                  <td className="mono" style={{ fontWeight: 700 }}>
+                  <td className="mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
                     {u.username}
                   </td>
-                  <td>{u.display_name}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{u.display_name}</td>
                   <td>
                     <select
                       className="studio-select mono"

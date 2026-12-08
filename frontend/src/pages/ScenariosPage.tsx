@@ -7,8 +7,6 @@ import {
   ChevronRight,
   Copy,
   Download,
-  Eye,
-  EyeOff,
   FileCode2,
   FolderOpen,
   GitCompare,
@@ -238,9 +236,9 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* Standard Sub-Header (62px) */}
+      {/* Standard Sub-Header (clean, non-overlapping at any width) */}
       <header className="studio-subheader">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <div className="studio-subheader-title">
           <button
             type="button"
             className="studio-btn is-icon"
@@ -249,42 +247,25 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           >
             {treeCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
           </button>
-          <span style={{ fontWeight: 800, fontSize: 15, whiteSpace: 'nowrap' }}>시나리오 뷰어</span>
+          <span style={{ fontWeight: 800, fontSize: 15 }}>시나리오 뷰어</span>
+          {detail && <span className="pill pill-chip mono">{detail.file_name}</span>}
           {detail && (
-            <>
-              <span className="pill pill-chip mono">{detail.file_name}</span>
-              <span className="pill pill-muted mono">
-                노드 {detail.stats.node_count} · 연결 {detail.stats.edge_count}
-                {detail.stats.orphan_count > 0 ? ` · 고아 ${detail.stats.orphan_count}` : ''}
-              </span>
-            </>
+            <span className="pill pill-muted mono">
+              {detail.stats.node_count}노드 · {detail.stats.edge_count}연결
+            </span>
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <SegmentedTabs
-            value={viewMode}
-            onChange={setViewMode}
-            items={[
-              { value: 'canvas', label: <><Network size={13} /> 비주얼 캔버스</> },
-              { value: 'code', label: <><FileCode2 size={13} /> XML / VXML</> },
-            ]}
-          />
-          {viewMode === 'canvas' && (
-            <SegmentedTabs
-              value={layoutMode}
-              onChange={setLayoutMode}
-              tone="oxe"
-              items={[
-                { value: 'original', label: '원본 배치' },
-                { value: 'dagre-lr', label: '좌→우' },
-                { value: 'dagre-tb', label: '위→아래' },
-              ]}
-            />
-          )}
-        </div>
+        <SegmentedTabs
+          value={viewMode}
+          onChange={setViewMode}
+          items={[
+            { value: 'canvas', label: <><Network size={13} /> 비주얼 캔버스</> },
+            { value: 'code', label: <><FileCode2 size={13} /> XML / VXML</> },
+          ]}
+        />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           {detail?.golden && (
             <button
               type="button"
@@ -310,17 +291,6 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               경고 {detail.warnings.length}
             </button>
           )}
-          {viewMode === 'canvas' && detail && detail.stats.orphan_count > 0 && (
-            <button
-              type="button"
-              className="studio-btn is-sm"
-              onClick={() => setShowOrphans((v) => !v)}
-              title="고아 노드 표시 전환"
-            >
-              {showOrphans ? <Eye size={13} /> : <EyeOff size={13} />}
-              고아
-            </button>
-          )}
           {selectedPair && (
             <button
               type="button"
@@ -336,11 +306,11 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       </header>
 
       {/* Split Workspace */}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden', position: 'relative' }}>
         {!treeCollapsed && (
           <aside
             style={{
-              width: 274,
+              width: 244,
               flexShrink: 0,
               borderRight: '1px solid var(--border)',
               background: 'var(--surface)',
@@ -554,7 +524,9 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             <ScenarioCanvas
               scenario={detail}
               layoutMode={layoutMode}
+              onChangeLayoutMode={setLayoutMode}
               showOrphans={showOrphans}
+              onToggleOrphans={() => setShowOrphans((v) => !v)}
               selectedNodeKey={selectedNodeKey}
               focusNodeKey={focusNodeKey}
               activeAudioPath={activeAudioPath}
@@ -608,7 +580,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           )}
         </main>
 
-        {/* Right Inspector Drawer */}
+        {/* Right Inspector Drawer — docked overlay over canvas right edge */}
         {selectedNode && detail && viewMode === 'canvas' && (
           <NodeInspector
             node={selectedNode}

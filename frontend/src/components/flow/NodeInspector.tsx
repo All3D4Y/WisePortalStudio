@@ -31,13 +31,17 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   return (
     <aside
       style={{
-        width: 390,
-        flexShrink: 0,
-        height: '100%',
+        position: 'absolute',
+        top: 0,
+        right: 0,
+        bottom: 0,
+        width: 'min(380px, 92%)',
+        zIndex: 25,
         display: 'flex',
         flexDirection: 'column',
         background: 'var(--surface)',
         borderLeft: '1px solid var(--border)',
+        boxShadow: 'var(--shadow-modal)',
         overflow: 'hidden',
       }}
     >

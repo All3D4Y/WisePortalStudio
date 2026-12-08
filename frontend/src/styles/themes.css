@@ -532,15 +532,44 @@ body,
 }
 
 .studio-subheader {
-  height: var(--studio-sub-header-height);
+  min-height: 54px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 18px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 16px;
   background: var(--header-bg);
   border-bottom: 1px solid var(--border);
+}
+
+.studio-subheader-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.studio-toolbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 7px 16px;
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .studio-workspace {
@@ -556,7 +585,7 @@ body,
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 16px 18px;
+  padding: 14px 16px;
 }
 
 /* ==================== Controls, Inputs, Buttons, Cards ==================== */
@@ -677,6 +706,12 @@ body,
   background: var(--surface-alt);
   border: 1px solid var(--border);
   gap: 2px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.segmented::-webkit-scrollbar {
+  display: none;
 }
 
 .segmented-thumb {

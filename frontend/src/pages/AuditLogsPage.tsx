@@ -57,43 +57,13 @@ export const AuditLogsPage: React.FC = () => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="studio-subheader-title">
           <span style={{ fontWeight: 800, fontSize: 15 }}>감사 로그</span>
           <span className="pill pill-chip mono">{total}건</span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <select className="studio-select mono" value={action} onChange={(e) => setAction(e.target.value)}>
-            <option value="">전체 액션</option>
-            {actions.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              load();
-            }}
-            style={{ display: 'flex', gap: 6 }}
-          >
-            <div style={{ position: 'relative' }}>
-              <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
-              <input
-                type="text"
-                className="studio-input"
-                style={{ width: 220, paddingLeft: 28 }}
-                placeholder="작업자 · 대상 · 요약"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-              />
-            </div>
-            <button type="submit" className="studio-btn is-primary" disabled={loading}>
-              조회
-            </button>
-          </form>
-          <button type="button" className="studio-btn" onClick={exportCsv}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <button type="button" className="studio-btn is-sm" onClick={exportCsv}>
             <Download size={13} />
             CSV
           </button>
@@ -102,6 +72,39 @@ export const AuditLogsPage: React.FC = () => {
           </button>
         </div>
       </header>
+
+      <div className="studio-toolbar">
+        <select className="studio-select mono" value={action} onChange={(e) => setAction(e.target.value)}>
+          <option value="">전체 액션</option>
+          {actions.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            load();
+          }}
+          style={{ display: 'flex', gap: 6, flex: '1 1 220px', maxWidth: 340, justifyContent: 'flex-end' }}
+        >
+          <div style={{ position: 'relative', flex: 1 }}>
+            <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
+            <input
+              type="text"
+              className="studio-input"
+              style={{ width: '100%', paddingLeft: 28 }}
+              placeholder="작업자 · 대상 · 요약"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+            />
+          </div>
+          <button type="submit" className="studio-btn is-primary" disabled={loading}>
+            조회
+          </button>
+        </form>
+      </div>
 
       <div className="studio-scroll">
         <div className="studio-table-wrap">

@@ -7,7 +7,6 @@ import {
   MarkerType,
   MiniMap,
   Node,
-  Panel,
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
@@ -15,9 +14,11 @@ import {
   useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Crosshair, Search, X } from 'lucide-react';
+import { Crosshair, Eye, EyeOff, Maximize2, Search, X } from 'lucide-react';
+import { useTheme } from '../../context/ThemeContext';
 import { ScenarioDetailDto } from '../../types/studio';
 import { applyFlowLayout, LayoutMode } from '../../utils/layout';
+import { SegmentedTabs } from '../SegmentedTabs';
 import { WiseFlowNodeData, WiseNodeCard } from './WiseNodeCard';
 
 const NODE_TYPES = { wiseNode: WiseNodeCard };
@@ -25,7 +26,9 @@ const NODE_TYPES = { wiseNode: WiseNodeCard };
 interface ScenarioCanvasInnerProps {
   scenario: ScenarioDetailDto;
   layoutMode: LayoutMode;
+  onChangeLayoutMode: (m: LayoutMode) => void;
   showOrphans: boolean;
+  onToggleOrphans: () => void;
   selectedNodeKey: string | null;
   focusNodeKey: string | null;
   activeAudioPath?: string | null;
@@ -45,7 +48,9 @@ function edgeColor(tagType: string, tagValue: string): string {
 const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   scenario,
   layoutMode,
+  onChangeLayoutMode,
   showOrphans,
+  onToggleOrphans,
   selectedNodeKey,
   focusNodeKey,
   activeAudioPath,
@@ -53,7 +58,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   onPlayVoice,
   onJumpScenario,
 }) => {
-  const { fitView, setCenter } = useReactFlow();
+  const { isDark } = useTheme();
+  const { fitView, setCenter, zoomTo } = useReactFlow();
   const [nodeQuery, setNodeQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -63,11 +69,13 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         e.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
+      } else if (e.key === 'Escape' && selectedNodeKey) {
+        onSelectNode(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [selectedNodeKey, onSelectNode]);
 
   const warningsByNode = useMemo(() => {
     const map: Record<string, string[]> = {};
@@ -198,141 +206,165 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     onSelectNode(k);
     const target = nodes.find((n) => n.id === k);
     if (target) {
-      setCenter(target.position.x + 131, target.position.y + 62, { zoom: 1.05, duration: 260 });
+      setCenter(target.position.x + 131, target.position.y + 62, { zoom: 1.0, duration: 260 });
     }
   };
 
   return (
-    <ReactFlow
-      nodes={nodes}
-      edges={edges}
-      nodeTypes={NODE_TYPES}
-      onNodesChange={onNodesChange}
-      onEdgesChange={onEdgesChange}
-      onNodeClick={(_e, node) => onSelectNode(node.id)}
-      onPaneClick={() => onSelectNode(null)}
-      nodesConnectable={false}
-      elementsSelectable={true}
-      fitView
-      minZoom={0.12}
-      maxZoom={2.2}
-      proOptions={{ hideAttribution: true }}
-    >
-      <Background variant={BackgroundVariant.Dots} gap={18} size={1.1} color="var(--border)" />
-
-      {/* Top-Left In-Canvas Node Finder */}
-      <Panel position="top-left">
-        <div
-          className="studio-card"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '5px 8px',
-            borderRadius: 10,
-          }}
-        >
-          <Search size={13} style={{ color: 'var(--muted)' }} />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={nodeQuery}
-            onChange={(e) => setNodeQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && matchedKeys.length > 0) {
-                jumpToKey(matchedKeys[0]);
-              } else if (e.key === 'Escape') {
-                setNodeQuery('');
-                searchInputRef.current?.blur();
-              }
-            }}
-            placeholder="노드 · 멘트 · #ID (Ctrl+K)"
-            style={{
-              width: 190,
-              border: 'none',
-              background: 'transparent',
-              color: 'var(--text)',
-              fontSize: 12,
-              outline: 'none',
-            }}
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+      {/* Dedicated non-overlapping Canvas Toolbar */}
+      <div className="studio-toolbar" style={{ padding: '6px 12px', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <SegmentedTabs
+            value={layoutMode}
+            onChange={onChangeLayoutMode}
+            tone="oxe"
+            items={[
+              { value: 'original', label: '원본 배치' },
+              { value: 'dagre-lr', label: '좌→우' },
+              { value: 'dagre-tb', label: '위→아래' },
+            ]}
           />
-          {nodeQuery && (
-            <>
-              <span className="pill pill-chip mono" style={{ fontSize: 10.5, padding: '1px 6px' }}>
-                {matchedKeys.length}
-              </span>
-              {matchedKeys.slice(0, 4).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  className="studio-btn is-sm mono"
-                  style={{ height: 22, padding: '0 6px', fontSize: 10.5 }}
-                  onClick={() => jumpToKey(k)}
-                >
-                  #{k}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setNodeQuery('')}
-                style={{ border: 'none', background: 'transparent', color: 'var(--muted)', cursor: 'pointer', display: 'flex' }}
-              >
-                <X size={13} />
-              </button>
-            </>
+          {scenario.stats.orphan_count > 0 && (
+            <button type="button" className="studio-btn is-sm" onClick={onToggleOrphans}>
+              {showOrphans ? <Eye size={13} /> : <EyeOff size={13} />}
+              고아 {scenario.stats.orphan_count}
+            </button>
           )}
           <button
             type="button"
             className="studio-btn is-sm"
-            style={{ height: 24, padding: '0 7px' }}
-            onClick={() => fitView({ padding: 0.14, duration: 240 })}
+            onClick={() => fitView({ padding: 0.14, duration: 220 })}
             title="전체 맞춤"
           >
             <Crosshair size={12} />
+            맞춤
+          </button>
+          <button
+            type="button"
+            className="studio-btn is-sm mono"
+            onClick={() => zoomTo(0.95, { duration: 220 })}
+            title="1:1 확대"
+          >
+            <Maximize2 size={12} />
+            100%
           </button>
         </div>
-      </Panel>
 
-      {/* Top-Right Compact Legend */}
-      <Panel position="top-right">
-        <div
-          className="studio-card"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '5px 10px',
-            borderRadius: 999,
-            fontSize: 11,
-            fontWeight: 600,
-          }}
-        >
-          {[
-            { label: '음성/DTMF', color: 'var(--primary)' },
-            { label: '요일/시간', color: 'var(--warn-fg)' },
-            { label: '콜전환/종료', color: 'var(--err-fg)' },
-            { label: '서버통신', color: 'var(--oxe)' },
-          ].map((it) => (
-            <span key={it.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--muted)' }}>
-              <span style={{ width: 8, height: 8, borderRadius: 999, background: it.color }} />
-              {it.label}
-            </span>
-          ))}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '2px 8px',
+              height: 30,
+              borderRadius: 8,
+              background: 'var(--input-bg)',
+              border: '1px solid var(--border)',
+            }}
+          >
+            <Search size={12} style={{ color: 'var(--muted)' }} />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={nodeQuery}
+              onChange={(e) => setNodeQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && matchedKeys.length > 0) jumpToKey(matchedKeys[0]);
+                else if (e.key === 'Escape') {
+                  setNodeQuery('');
+                  searchInputRef.current?.blur();
+                }
+              }}
+              placeholder="노드·멘트·#ID (Ctrl+K)"
+              style={{
+                width: 155,
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--text)',
+                fontSize: 12,
+                outline: 'none',
+              }}
+            />
+            {nodeQuery && (
+              <>
+                <span className="pill pill-chip mono" style={{ fontSize: 10, padding: '1px 5px' }}>
+                  {matchedKeys.length}
+                </span>
+                {matchedKeys.slice(0, 3).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className="studio-btn is-sm mono"
+                    style={{ height: 20, padding: '0 5px', fontSize: 10 }}
+                    onClick={() => jumpToKey(k)}
+                  >
+                    #{k}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setNodeQuery('')}
+                  style={{ border: 'none', background: 'transparent', color: 'var(--muted)', cursor: 'pointer', display: 'flex' }}
+                >
+                  <X size={12} />
+                </button>
+              </>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 10.5, fontWeight: 600, color: 'var(--muted)' }}>
+            {[
+              { label: '음성', color: 'var(--primary)' },
+              { label: '요일/시간', color: 'var(--warn-fg)' },
+              { label: '콜전환', color: 'var(--err-fg)' },
+              { label: '서버', color: 'var(--oxe)' },
+            ].map((it) => (
+              <span key={it.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, whiteSpace: 'nowrap' }}>
+                <span style={{ width: 7, height: 7, borderRadius: 999, background: it.color }} />
+                {it.label}
+              </span>
+            ))}
+          </div>
         </div>
-      </Panel>
+      </div>
 
-      <Controls showInteractive={false} />
-      <MiniMap
-        pannable
-        zoomable
-        nodeColor={(n) => {
-          const d = n.data as unknown as WiseFlowNodeData | undefined;
-          if (d?.node?.is_orphan) return 'var(--muted)';
-          if (d?.hasWarning) return 'var(--warn-fg)';
-          return 'var(--primary)';
-        }}
-      />
-    </ReactFlow>
+      {/* Pure React Flow Viewport */}
+      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={NODE_TYPES}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onNodeClick={(_e, node) => onSelectNode(node.id)}
+          onPaneClick={() => onSelectNode(null)}
+          nodesConnectable={false}
+          elementsSelectable={true}
+          fitView
+          minZoom={0.12}
+          maxZoom={2.2}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background variant={BackgroundVariant.Dots} gap={18} size={1.1} color="var(--border)" />
+          <Controls showInteractive={false} />
+          <MiniMap
+            pannable
+            zoomable
+            bgColor={isDark ? '#141726' : '#ffffff'}
+            maskColor={isDark ? 'rgba(9, 12, 22, 0.72)' : 'rgba(243, 244, 250, 0.72)'}
+            style={{ width: 152, height: 104 }}
+            nodeColor={(n) => {
+              const d = n.data as unknown as WiseFlowNodeData | undefined;
+              if (d?.node?.is_orphan) return isDark ? '#64748b' : '#94a3b8';
+              if (d?.hasWarning) return isDark ? '#fcd34d' : '#d97706';
+              return isDark ? '#7265ff' : '#5b4ef5';
+            }}
+          />
+        </ReactFlow>
+      </div>
+    </div>
   );
 };
 

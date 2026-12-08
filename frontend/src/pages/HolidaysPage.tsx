@@ -73,36 +73,16 @@ export const HolidaysPage: React.FC = () => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ fontWeight: 800, fontSize: 15 }}>휴일 22개 사이트 비교 매트릭스</span>
+        <div className="studio-subheader-title">
+          <span style={{ fontWeight: 800, fontSize: 15 }}>휴일 22개 사이트 매트릭스</span>
           {data?.oracle_connected && (
             <span className="pill pill-chip mono">
-              {data.year}년 · {kpis.dates}일 · {data.sites.length}개 사이트
+              {data.year}년 · {kpis.dates}일 · {data.sites.length}사이트
             </span>
           )}
         </div>
 
-        <SegmentedTabs
-          value={filter}
-          onChange={setFilter}
-          items={[
-            { value: 'all', label: `전체 일자 (${kpis.dates})` },
-            { value: 'missing', label: `누락 포함 (${kpis.partial})` },
-          ]}
-        />
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <div style={{ position: 'relative' }}>
-            <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
-            <input
-              type="text"
-              className="studio-input"
-              style={{ width: 170, paddingLeft: 28 }}
-              placeholder="사이트 필터"
-              value={siteQuery}
-              onChange={(e) => setSiteQuery(e.target.value)}
-            />
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <select className="studio-select mono" value={year} onChange={(e) => setYear(e.target.value)}>
             {years.map((y) => (
               <option key={y} value={y}>
@@ -115,6 +95,28 @@ export const HolidaysPage: React.FC = () => {
           </button>
         </div>
       </header>
+
+      <div className="studio-toolbar">
+        <SegmentedTabs
+          value={filter}
+          onChange={setFilter}
+          items={[
+            { value: 'all', label: `전체 일자 (${kpis.dates})` },
+            { value: 'missing', label: `누락 포함 (${kpis.partial})` },
+          ]}
+        />
+        <div style={{ position: 'relative' }}>
+          <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
+          <input
+            type="text"
+            className="studio-input"
+            style={{ width: 200, paddingLeft: 28 }}
+            placeholder="사이트 필터"
+            value={siteQuery}
+            onChange={(e) => setSiteQuery(e.target.value)}
+          />
+        </div>
+      </div>
 
       <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {data && !data.oracle_connected ? (
@@ -141,16 +143,16 @@ export const HolidaysPage: React.FC = () => {
         ) : (
           <>
             {/* Compact KPI Strip */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10, flexShrink: 0 }}>
+            <div className="kpi-grid">
               <div className="studio-card" style={{ padding: '11px 14px' }}>
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>등록 일자 ({year}년)</div>
-                <div className="mono" style={{ fontSize: 19, fontWeight: 800, marginTop: 2 }}>
+                <div className="mono" style={{ fontSize: 19, fontWeight: 800, marginTop: 2, whiteSpace: 'nowrap' }}>
                   {kpis.dates}일
                 </div>
               </div>
               <div className="studio-card" style={{ padding: '11px 14px' }}>
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>전 사이트 일괄 등록</div>
-                <div className="mono" style={{ fontSize: 19, fontWeight: 800, marginTop: 2, color: 'var(--ok-fg)' }}>
+                <div className="mono" style={{ fontSize: 19, fontWeight: 800, marginTop: 2, color: 'var(--ok-fg)', whiteSpace: 'nowrap' }}>
                   {kpis.full}일
                 </div>
               </div>
@@ -158,16 +160,16 @@ export const HolidaysPage: React.FC = () => {
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>미등록 사이트 존재</div>
                 <div
                   className="mono"
-                  style={{ fontSize: 19, fontWeight: 800, marginTop: 2, color: kpis.partial > 0 ? 'var(--err-fg)' : 'var(--ok-fg)' }}
+                  style={{ fontSize: 19, fontWeight: 800, marginTop: 2, color: kpis.partial > 0 ? 'var(--err-fg)' : 'var(--ok-fg)', whiteSpace: 'nowrap' }}
                 >
                   {kpis.partial}일
                 </div>
               </div>
               <div className="studio-card" style={{ padding: '11px 14px' }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>유형 분포 (지정휴일2 / 공휴일1)</div>
-                <div className="mono" style={{ fontSize: 15, fontWeight: 800, marginTop: 5, display: 'flex', gap: 6 }}>
-                  <span className="pill pill-ok">지정 {kpis.type2}</span>
-                  <span className="pill pill-chip">공휴 {kpis.type1}</span>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>유형 분포</div>
+                <div className="mono" style={{ marginTop: 5, display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  <span className="pill pill-ok">지정2 · {kpis.type2}</span>
+                  <span className="pill pill-chip">공휴1 · {kpis.type1}</span>
                 </div>
               </div>
             </div>
@@ -176,15 +178,17 @@ export const HolidaysPage: React.FC = () => {
               <table className="studio-table">
                 <thead>
                   <tr>
-                    <th style={{ position: 'sticky', left: 0, zIndex: 4, background: 'var(--surface-alt)', minWidth: 102 }}>일자</th>
-                    <th style={{ position: 'sticky', left: 102, zIndex: 4, background: 'var(--surface-alt)', minWidth: 150, borderRight: '1px solid var(--border)' }}>
+                    <th style={{ position: 'sticky', left: 0, zIndex: 4, background: 'var(--surface-alt)', width: 100, minWidth: 100 }}>일자</th>
+                    <th style={{ position: 'sticky', left: 100, zIndex: 4, background: 'var(--surface-alt)', width: 130, minWidth: 130 }}>
                       설명
                     </th>
-                    <th style={{ minWidth: 82 }}>누락</th>
+                    <th style={{ position: 'sticky', left: 230, zIndex: 4, background: 'var(--surface-alt)', width: 78, minWidth: 78, borderRight: '1px solid var(--border)' }}>
+                      누락
+                    </th>
                     {visibleSites.map((s) => (
-                      <th key={s.site_code} className="mono" title={s.site_name} style={{ textAlign: 'center', minWidth: 76 }}>
+                      <th key={s.site_code} className="mono" title={s.site_name} style={{ textAlign: 'center', minWidth: 78 }}>
                         <div>#{s.site_code}</div>
-                        <div style={{ fontWeight: 500, fontSize: 10, maxWidth: 72, overflow: 'hidden', textOverflow: 'ellipsis', margin: '0 auto' }}>
+                        <div style={{ fontWeight: 500, fontSize: 10, maxWidth: 74, overflow: 'hidden', textOverflow: 'ellipsis', margin: '0 auto' }}>
                           {s.site_name.replace(/^\d+\./, '')}
                         </div>
                       </th>
@@ -211,11 +215,10 @@ export const HolidaysPage: React.FC = () => {
                         <td
                           style={{
                             position: 'sticky',
-                            left: 102,
+                            left: 100,
                             zIndex: 2,
                             background: 'var(--surface)',
-                            borderRight: '1px solid var(--border)',
-                            maxWidth: 180,
+                            maxWidth: 130,
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                             whiteSpace: 'nowrap',
@@ -224,7 +227,15 @@ export const HolidaysPage: React.FC = () => {
                         >
                           {row.summary_desc || '-'}
                         </td>
-                        <td>
+                        <td
+                          style={{
+                            position: 'sticky',
+                            left: 230,
+                            zIndex: 2,
+                            background: 'var(--surface)',
+                            borderRight: '1px solid var(--border)',
+                          }}
+                        >
                           <span className={`pill mono ${row.missing_count > 0 ? 'pill-err' : 'pill-ok'}`}>
                             {row.missing_count > 0 ? `누락 ${row.missing_count}` : '완전'}
                           </span>

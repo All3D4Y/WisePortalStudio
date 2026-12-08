@@ -110,15 +110,38 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ fontWeight: 800, fontSize: 15 }}>전수 스캔 · VXML 골든 테스트</span>
+        <div className="studio-subheader-title">
+          <span style={{ fontWeight: 800, fontSize: 15 }}>전수 스캔 · 골든 테스트</span>
           {report && (
             <span className="pill pill-chip mono">
-              {report.source_mode === 'oracle+ds' ? 'Oracle 204 전수' : 'DS 캐시'} · #{report.report_id}
+              {report.scanned_ok}/{report.total_scenarios} · #{report.report_id}
             </span>
           )}
         </div>
 
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {canScan && (
+            <>
+              <button type="button" className="studio-btn is-sm is-primary" disabled={isScanning} onClick={() => startScan(false)}>
+                <Play size={12} fill="currentColor" />
+                {isScanning ? `스캔 중 (${progress?.done}/${progress?.total})` : '전수 스캔 실행'}
+              </button>
+              <button
+                type="button"
+                className="studio-btn is-sm"
+                disabled={isScanning}
+                onClick={() => startScan(true)}
+                title="DS에서 전체 시나리오 강제 재다운로드"
+              >
+                <RefreshCw size={12} className={isScanning ? 'animate-spin' : ''} />
+                DS 강제 갱신
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+
+      <div className="studio-toolbar">
         <SegmentedTabs
           value={tab}
           onChange={setTab}
@@ -129,28 +152,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
             { value: 'orphans', label: <>고아 · 음성 ({(report?.orphan_count ?? 0) + (report?.missing_voice_count ?? 0)})</> },
           ]}
         />
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          {canScan && (
-            <>
-              <button type="button" className="studio-btn is-primary" disabled={isScanning} onClick={() => startScan(false)}>
-                <Play size={13} fill="currentColor" />
-                {isScanning ? `스캔 중 (${progress?.done}/${progress?.total})` : '전수 스캔 실행'}
-              </button>
-              <button
-                type="button"
-                className="studio-btn"
-                disabled={isScanning}
-                onClick={() => startScan(true)}
-                title="DS에서 전체 시나리오 강제 재다운로드"
-              >
-                <RefreshCw size={13} className={isScanning ? 'animate-spin' : ''} />
-                DS 강제 갱신
-              </button>
-            </>
-          )}
-        </div>
-      </header>
+      </div>
 
       <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {/* Live Background Scan Progress Banner */}
@@ -190,44 +192,46 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
         ) : (
           <>
             {/* KPI Strip */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12 }}>
-              <div className="studio-card" style={{ padding: '14px 16px' }}>
+            <div className="kpi-grid">
+              <div className="studio-card" style={{ padding: '13px 15px' }}>
                 <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>스캔 시나리오</div>
-                <div className="mono" style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
+                <div className="mono" style={{ fontSize: 21, fontWeight: 800, marginTop: 4, whiteSpace: 'nowrap' }}>
                   {report.scanned_ok} / {report.total_scenarios}
                 </div>
                 <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
-                  실패 {report.failed_count}건 · 실사용 타입 {report.tablekind_stats.length}종
+                  실패 {report.failed_count}건 · 타입 {report.tablekind_stats.length}종
                 </div>
               </div>
 
-              <div className="studio-card" style={{ padding: '14px 16px' }}>
+              <div className="studio-card" style={{ padding: '13px 15px' }}>
                 <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>VXML 골든 일치율</div>
                 <div
                   className="mono"
                   style={{
-                    fontSize: 22,
+                    fontSize: 21,
                     fontWeight: 800,
                     marginTop: 4,
-                    color: report.golden_summary.overall_match_rate >= 95 ? 'var(--ok-fg)' : 'var(--warn-fg)',
+                    whiteSpace: 'nowrap',
+                    color: report.golden_summary.overall_match_rate >= 85 ? 'var(--ok-fg)' : 'var(--warn-fg)',
                   }}
                 >
                   {report.golden_summary.overall_match_rate}%
                 </div>
                 <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
-                  {report.golden_summary.matched_forms}/{report.golden_summary.total_ref_forms} forms · 100%{' '}
+                  {report.golden_summary.matched_forms}/{report.golden_summary.total_ref_forms} · 100%{' '}
                   {report.golden_summary.perfect_scenarios}/{report.golden_summary.tested_scenarios}건
                 </div>
               </div>
 
-              <div className="studio-card" style={{ padding: '14px 16px' }}>
+              <div className="studio-card" style={{ padding: '13px 15px' }}>
                 <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>휴일 분기 누락 (FLOWDAY4)</div>
                 <div
                   className="mono"
                   style={{
-                    fontSize: 22,
+                    fontSize: 21,
                     fontWeight: 800,
                     marginTop: 4,
+                    whiteSpace: 'nowrap',
                     color: report.holiday_warning_count > 0 ? 'var(--warn-fg)' : 'var(--ok-fg)',
                   }}
                 >
@@ -236,9 +240,9 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                 <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>define/holiday 불일치 노드</div>
               </div>
 
-              <div className="studio-card" style={{ padding: '14px 16px' }}>
+              <div className="studio-card" style={{ padding: '13px 15px' }}>
                 <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>고아 노드 · 미등록 음성</div>
-                <div className="mono" style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
+                <div className="mono" style={{ fontSize: 21, fontWeight: 800, marginTop: 4, whiteSpace: 'nowrap' }}>
                   {report.orphan_count} / {report.missing_voice_count}
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>VXML 제외 · 음성 정합성</div>

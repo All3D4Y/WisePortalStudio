@@ -81,7 +81,7 @@ export const MastersPage: React.FC = () => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="studio-subheader-title">
           <span style={{ fontWeight: 800, fontSize: 15 }}>마스터 조회</span>
           {data && (
             <span className="pill pill-chip mono">
@@ -90,13 +90,20 @@ export const MastersPage: React.FC = () => {
           )}
         </div>
 
+        <button type="button" className="studio-btn is-sm" onClick={() => load(kind, search)} disabled={loading}>
+          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+          새로고침
+        </button>
+      </header>
+
+      <div className="studio-toolbar">
         <SegmentedTabs value={kind} onChange={setKind} items={MASTER_TABS} />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {siteOptions.length > 1 && (
             <select
               className="studio-select"
-              style={{ maxWidth: 160 }}
+              style={{ maxWidth: 165 }}
               value={siteFilter}
               onChange={(e) => {
                 setSiteFilter(e.target.value);
@@ -133,11 +140,8 @@ export const MastersPage: React.FC = () => {
               조회
             </button>
           </form>
-          <button type="button" className="studio-btn is-icon" onClick={() => load(kind, search)} disabled={loading}>
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-          </button>
         </div>
-      </header>
+      </div>
 
       <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {data && !data.oracle_connected ? (
