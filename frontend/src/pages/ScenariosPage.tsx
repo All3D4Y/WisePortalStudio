@@ -327,18 +327,18 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                 }}
                 style={{ display: 'flex', gap: 5 }}
               >
-                <div style={{ position: 'relative', flex: 1 }}>
+                <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
                   <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
                   <input
                     type="text"
                     className="studio-input"
-                    style={{ width: '100%', paddingLeft: 28, height: 32, fontSize: 12 }}
-                    placeholder="시나리오 · 메모 · 멘트 · RSI"
+                    style={{ width: '100%', minWidth: 0, paddingLeft: 28, height: 32, fontSize: 12 }}
+                    placeholder="시나리오·메모·멘트·RSI"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
                 </div>
-                <button type="submit" className="studio-btn is-sm" disabled={loadingTree}>
+                <button type="submit" className="studio-btn is-sm" style={{ flexShrink: 0 }} disabled={loadingTree}>
                   검색
                 </button>
               </form>
@@ -347,34 +347,39 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                 <input
                   type="text"
                   className="studio-input mono"
-                  style={{ flex: 1, height: 30, fontSize: 11.5 }}
+                  style={{ flex: 1, minWidth: 0, height: 30, fontSize: 11.5 }}
                   placeholder="DS GET (예: 1-4)"
                   value={dsQuickInput}
                   onChange={(e) => setDsQuickInput(e.target.value)}
                 />
-                <button type="submit" className="studio-btn is-sm is-primary" disabled={fetchingDs || !dsQuickInput.trim()}>
+                <button
+                  type="submit"
+                  className="studio-btn is-sm is-primary"
+                  style={{ flexShrink: 0 }}
+                  disabled={fetchingDs || !dsQuickInput.trim()}
+                >
                   <Download size={12} />
                   조회
                 </button>
               </form>
 
               {tree && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)' }}>
-                  <span className="mono">
-                    {tree.site_count}사이트 · {tree.scenario_count}건 (캐시 {tree.cached_count})
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 11, color: 'var(--muted)' }}>
+                  <span className="mono" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {tree.site_count}사이트 · {tree.scenario_count}건
                   </span>
-                  <div style={{ display: 'flex', gap: 4 }}>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                     <button
                       type="button"
                       onClick={() => toggleAllSites(true)}
-                      style={{ border: 'none', background: 'transparent', color: 'var(--primary)', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                      style={{ border: 'none', background: 'transparent', color: 'var(--primary)', fontSize: 11, fontWeight: 700, cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' }}
                     >
-                      전체펼침
+                      펼침
                     </button>
                     <button
                       type="button"
                       onClick={() => toggleAllSites(false)}
-                      style={{ border: 'none', background: 'transparent', color: 'var(--muted)', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                      style={{ border: 'none', background: 'transparent', color: 'var(--muted)', fontSize: 11, fontWeight: 700, cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' }}
                     >
                       접기
                     </button>
