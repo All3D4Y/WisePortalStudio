@@ -27,7 +27,8 @@ class DsFetchRequest(BaseModel):
 class BatchScanRequest(BaseModel):
     force_refresh: bool = False
     crawl_links: bool = True
-    max_crawl: int = Field(default=40, ge=1, le=250)
+    max_crawl: int = Field(default=250, ge=1, le=500)
+    background: bool = False
 
 
 @router.get("/tablekinds")
@@ -80,13 +81,18 @@ def fetch_scenario_from_ds(
     return data
 
 
+@router.get("/scan/progress")
+def get_scan_progress(_user: User = Depends(get_current_user)):
+    return studio_service.get_scan_progress()
+
+
 @router.get("/scan/latest")
 def get_latest_scan(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     report = studio_service.get_latest_scan_report(db)
-    return {"has_report": report is not None, "report": report}
+    return {"has_report": report is not None, "report": report, "progress": studio_service.get_scan_progress()}
 
 
 @router.post("/scan")
@@ -96,6 +102,15 @@ def run_batch_scan(
     user: User = Depends(require_roles("ADMIN", "EDITOR")),
     db: Session = Depends(get_db),
 ):
+    if payload.background:
+        progress = studio_service.start_background_scan(
+            actor=user.username,
+            force_refresh=payload.force_refresh,
+            crawl_links=payload.crawl_links,
+            max_crawl=payload.max_crawl,
+        )
+        return {"started": True, "progress": progress}
+
     report = studio_service.run_batch_scan(
         db=db,
         actor=user.username,

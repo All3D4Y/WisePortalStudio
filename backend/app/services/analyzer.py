@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -35,6 +36,81 @@ class ScenarioStudioService:
         self.settings = settings or get_settings()
         self.ds = ds or DsClient(self.settings)
         self.oracle = oracle or oracle_repo
+        self._scan_lock = threading.Lock()
+        self._scan_state: Dict[str, Any] = {
+            "running": False,
+            "done": 0,
+            "total": 0,
+            "current_file": "",
+            "started_at": None,
+            "finished_at": None,
+            "last_error": None,
+            "last_report_id": None,
+        }
+
+    def get_scan_progress(self) -> Dict[str, Any]:
+        with self._scan_lock:
+            return dict(self._scan_state)
+
+    def start_background_scan(
+        self,
+        actor: str = "system",
+        force_refresh: bool = False,
+        crawl_links: bool = True,
+        max_crawl: int = 250,
+    ) -> Dict[str, Any]:
+        from app.db.local_db import SessionLocal
+        from app.services.audit_service import write_audit_log
+
+        with self._scan_lock:
+            if self._scan_state["running"]:
+                return dict(self._scan_state)
+            self._scan_state.update(
+                {
+                    "running": True,
+                    "done": 0,
+                    "total": 0,
+                    "current_file": "준비 중...",
+                    "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "finished_at": None,
+                    "last_error": None,
+                }
+            )
+
+        def _worker():
+            with SessionLocal() as bg_db:
+                try:
+                    rep = self.run_batch_scan(
+                        db=bg_db,
+                        actor=actor,
+                        force_refresh=force_refresh,
+                        crawl_links=crawl_links,
+                        max_crawl=max_crawl,
+                    )
+                    write_audit_log(
+                        bg_db,
+                        username=actor,
+                        action="SCENARIO_BATCH_SCAN",
+                        target_type="scan_report",
+                        target_id=str(rep.get("report_id", "")),
+                        summary=(
+                            f"전수 스캔 완료 ({rep['scanned_ok']}/{rep['total_scenarios']}건, "
+                            f"골든 일치율 {rep['golden_summary']['overall_match_rate']}%)"
+                        ),
+                    )
+                    with self._scan_lock:
+                        self._scan_state["last_report_id"] = rep.get("report_id")
+                except Exception as exc:
+                    with self._scan_lock:
+                        self._scan_state["last_error"] = str(exc)
+                finally:
+                    with self._scan_lock:
+                        self._scan_state["running"] = False
+                        self._scan_state["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+        t = threading.Thread(target=_worker, daemon=True, name="wise-batch-scan")
+        t.start()
+        return self.get_scan_progress()
 
     @property
     def scenario_cache_dir(self) -> Path:
@@ -56,7 +132,9 @@ class ScenarioStudioService:
         pairs.sort(key=lambda x: (x[0], x[1]))
         return pairs
 
-    def _build_voice_maps(self) -> Tuple[Dict[int, str], Optional[Dict[str, Dict[str, Any]]]]:
+    def _build_voice_maps(
+        self, site_code: Optional[int] = None
+    ) -> Tuple[Dict[int, str], Optional[Dict[str, Dict[str, Any]]]]:
         if not self.oracle.is_configured:
             return {}, None
         try:
@@ -66,6 +144,7 @@ class ScenarioStudioService:
         by_code: Dict[int, str] = {}
         by_path: Dict[str, Dict[str, Any]] = {}
         for r in rows:
+            r_site = r.get("site_code")
             code = r.get("record_file_code")
             desc = (r.get("record_file_desc") or "").strip()
             rdir = (r.get("record_class_dir") or "").strip().strip("/\\")
@@ -73,11 +152,14 @@ class ScenarioStudioService:
             full_path = f"{rdir}/{fname}" if rdir and fname else fname
             if code is not None:
                 try:
-                    by_code[int(code)] = desc
+                    c_int = int(code)
+                    if site_code is None or r_site == site_code or c_int not in by_code:
+                        by_code[c_int] = desc
                 except (ValueError, TypeError):
                     pass
             if full_path:
                 by_path[full_path.replace("\\", "/").lower()] = {
+                    "site_code": r_site,
                     "record_file_code": code,
                     "file_path": full_path,
                     "file_name": fname,
@@ -86,6 +168,30 @@ class ScenarioStudioService:
                     "script_text": desc,
                 }
         return by_code, by_path
+
+    def _make_resolvers(self, site_code: int):
+        uui_lookup = self.oracle.get_uui_lookup() if self.oracle.is_configured else {}
+        pkt_lookup = self.oracle.get_packet_lookup() if self.oracle.is_configured else {}
+
+        def uui_resolver(pop_data: str) -> Optional[Dict[str, Any]]:
+            code = str(pop_data).strip()
+            if (site_code, code) in uui_lookup:
+                return uui_lookup[(site_code, code)]
+            for (_sc, k), val in uui_lookup.items():
+                if k == code:
+                    return val
+            return None
+
+        def packet_resolver(pkt_code: str) -> Optional[Dict[str, Any]]:
+            code = str(pkt_code).strip()
+            if (site_code, code) in pkt_lookup:
+                return pkt_lookup[(site_code, code)]
+            for (_sc, k), val in pkt_lookup.items():
+                if k == code:
+                    return val
+            return None
+
+        return (uui_resolver if uui_lookup else None), (packet_resolver if pkt_lookup else None)
 
     def load_scenario(
         self,
@@ -106,7 +212,7 @@ class ScenarioStudioService:
         except Exception as exc:
             vxml_err = str(exc)
 
-        by_code, by_path = self._build_voice_maps()
+        by_code, by_path = self._build_voice_maps(site_code=site_code)
         parsed = parse_scenario_xml(
             xml_res.body,
             site_code=site_code,
@@ -114,7 +220,10 @@ class ScenarioStudioService:
             voice_script_map=by_code,
             voice_path_map=by_path,
         )
-        compiled_vxml, forms_map = compile_scenario_to_vxml(parsed)
+        uui_res, pkt_res = self._make_resolvers(site_code)
+        compiled_vxml, forms_map = compile_scenario_to_vxml(
+            parsed, uui_resolver=uui_res, packet_resolver=pkt_res
+        )
 
         golden = None
         ref_vxml_text = None
@@ -429,9 +538,50 @@ class ScenarioStudioService:
             else:
                 targets = [(s, sc, f"{s}-{sc}") for s, sc, _ in cached]
 
-        by_code, by_path = self._build_voice_maps()
+        by_code_all, by_path = self._build_voice_maps()
+        # Also build per-site voice code map for exact site-scoped script resolution
+        by_site_code: Dict[int, Dict[int, str]] = {}
+        if by_path:
+            for info in by_path.values():
+                sc_i = info.get("site_code")
+                fc_i = info.get("record_file_code")
+                if sc_i is not None and fc_i is not None:
+                    try:
+                        by_site_code.setdefault(int(sc_i), {})[int(fc_i)] = info.get("script_text", "")
+                    except (ValueError, TypeError):
+                        pass
+
+        # Preload UUI & Packet tables once for the entire batch
+        uui_lookup = self.oracle.get_uui_lookup() if self.oracle.is_configured else {}
+        pkt_lookup = self.oracle.get_packet_lookup() if self.oracle.is_configured else {}
+
+        def _resolvers_for(sc_num: int):
+            def uui_res(pop_data: str) -> Optional[Dict[str, Any]]:
+                code = str(pop_data).strip()
+                if (sc_num, code) in uui_lookup:
+                    return uui_lookup[(sc_num, code)]
+                for (_s, k), val in uui_lookup.items():
+                    if k == code:
+                        return val
+                return None
+
+            def pkt_res(pkt_code: str) -> Optional[Dict[str, Any]]:
+                code = str(pkt_code).strip()
+                if (sc_num, code) in pkt_lookup:
+                    return pkt_lookup[(sc_num, code)]
+                for (_s, k), val in pkt_lookup.items():
+                    if k == code:
+                        return val
+                return None
+
+            return (uui_res if uui_lookup else None), (pkt_res if pkt_lookup else None)
+
         visited = set((s, sc) for s, sc, _ in targets)
         queue = list(targets)
+
+        with self._scan_lock:
+            self._scan_state["total"] = len(queue)
+            self._scan_state["done"] = 0
 
         tablekind_stats: Dict[int, Dict[str, Any]] = {}
         orphan_report: List[Dict[str, Any]] = []
@@ -452,16 +602,21 @@ class ScenarioStudioService:
         while idx < len(queue):
             site_c, sce_c, label = queue[idx]
             idx += 1
+            with self._scan_lock:
+                self._scan_state["done"] = idx
+                self._scan_state["total"] = len(queue)
+                self._scan_state["current_file"] = f"{site_c}-{sce_c}.xml"
             try:
                 rx = self.ds.download_scenario_xml(site_c, sce_c, force_refresh=force_refresh)
                 if not rx.from_cache and delay_s > 0:
                     time.sleep(delay_s)
 
+                site_vmap = by_site_code.get(site_c) or by_code_all
                 parsed = parse_scenario_xml(
                     rx.body,
                     site_code=site_c,
                     scenario_code=sce_c,
-                    voice_script_map=by_code,
+                    voice_script_map=site_vmap,
                     voice_path_map=by_path,
                 )
                 scanned_ok += 1
@@ -513,8 +668,9 @@ class ScenarioStudioService:
                     elif w.code in ("MISSING_VOICE_REF", "EMPTY_VOICE_NODE"):
                         missing_voice_report.append(rec)
 
-                # Compile & Golden Test against DS .vxml
-                compiled, _ = compile_scenario_to_vxml(parsed)
+                # Compile & Golden Test against DS .vxml (using Oracle UUI/Packet resolvers when connected!)
+                uui_res, pkt_res = _resolvers_for(site_c)
+                compiled, _ = compile_scenario_to_vxml(parsed, uui_resolver=uui_res, packet_resolver=pkt_res)
                 try:
                     rv = self.ds.download_scenario_vxml(site_c, sce_c, force_refresh=force_refresh)
                     if not rv.from_cache and delay_s > 0:

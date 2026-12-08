@@ -451,12 +451,16 @@ def compile_node_form(
 
         send_expr = f"__PACKET_{send_pkt.get('packet_code', '')}__"
         recv_expr = f"__PACKET_{recv_pkt.get('packet_code', '')}__"
+        comm_ip = "127.0.0.1"
+        comm_port = "8090"
         pkt_vars: List[str] = []
         if packet_resolver:
             if send_pkt.get("packet_code"):
                 rs = packet_resolver(send_pkt["packet_code"])
                 if rs:
                     send_expr = rs.get("expr", send_expr)
+                    comm_ip = rs.get("ip", comm_ip) or comm_ip
+                    comm_port = rs.get("port", comm_port) or comm_port
                     pkt_vars.extend(rs.get("vars", []))
             if recv_pkt.get("packet_code"):
                 rr = packet_resolver(recv_pkt["packet_code"])
@@ -472,7 +476,7 @@ def compile_node_form(
 
         lines.append(f'    <property name="timeout" value="{_xml_attr(timeout)}s" />')
         if sc.get("connect", "1") == "1":
-            lines.append('    <gwconnect ip="127.0.0.1" port="8090" />')
+            lines.append(f'    <gwconnect ip="{_xml_attr(comm_ip)}" port="{_xml_attr(comm_port)}" />')
         if send_pkt:
             lines.append(f'    <send encode="none" name="client" token="{_xml_attr(send_token)}" expr="{_xml_attr(send_expr)}" />')
         cond_edges = [e for e in out_edges if e.tag_type == "C" and e.condition_expr]

@@ -1,0 +1,93 @@
+Signature-Version: 1.0
+Created-By: 11.0.16 (Oracle Corporation)
+SHA-256-Digest-Manifest: P9FXN9y8Wfpov0e2fPlTl8RSp67qov1RgdknekgOwEo=
+SHA-256-Digest-Manifest-Main-Attributes: shLcZTYxfzBFJBvcPA2pR1haTRU+R8p
+ s1JGYjrrTtGE=
+
+Name: instantclient_19_25/libclntsh.so.12.1
+SHA-256-Digest: cQt69lUR6Hfvp+LVyWtRecEMQ7UEwiYX+3gWo9HxH78=
+
+Name: instantclient_19_25/libclntsh.so.11.1
+SHA-256-Digest: pwOxBoMefiZIIjT9ONoeXgMorlMKel2XnwD/iwp6XWc=
+
+Name: instantclient_19_25/libclntsh.so.18.1
+SHA-256-Digest: QnzJ+IMzVEBQi+X6wIVYlvNlp/we5aRMe7FS3+aDu2c=
+
+Name: instantclient_19_25/BASIC_LICENSE
+SHA-256-Digest: WRsqgUPYrqEXTQ44VtBO2vu3VmnJfgjAXGztB3Aenps=
+
+Name: instantclient_19_25/network/admin/README
+SHA-256-Digest: z68xADG1WX8QUjLoo1Suj7V0VCLX5UxIFxic/mgAdsw=
+
+Name: instantclient_19_25/BASIC_README
+SHA-256-Digest: 7yayJZNXa5ipNiTNw4CzobMhUdXY0QNegKclLzY/lHg=
+
+Name: instantclient_19_25/libnnz19.so
+SHA-256-Digest: qprp4jm0h4s26x74Aq7qlhN2vJEPb5crXI2ritT6n6Y=
+
+Name: instantclient_19_25/libclntsh.so.10.1
+SHA-256-Digest: 4PgmaQe+j20OJEypzpJIMlTYIStqH5QCNqIdrkv5kLQ=
+
+Name: instantclient_19_25/liboramysql19.so
+SHA-256-Digest: ZZiOLk7bK6HQfmFQuvVZvJ1oQ+algyX6Rfphu5o6ess=
+
+Name: instantclient_19_25/ojdbc8.jar
+SHA-256-Digest: 4kndBJXYsVM0yxiWTrFlGed5bYMFvdRD+L6FqmtEdFM=
+
+Name: instantclient_19_25/libocci.so.19.1
+SHA-256-Digest: iBNWu9ulNcyqe1xVfXk//EwGhVhXnRPKSP12hS41+68=
+
+Name: instantclient_19_25/xstreams.jar
+SHA-256-Digest: +vb4OT+iXqyqytPHwdFFFkblEWqWu68Gxc397tc5u9o=
+
+Name: instantclient_19_25/libocci.so.18.1
+SHA-256-Digest: +6jE9JE4RduYffltpEfH+jY0bW4SWTv98OwNoQVHXWQ=
+
+Name: instantclient_19_25/libclntsh.so.19.1
+SHA-256-Digest: pcrVZtZXlh8NanBeI1VkyyZs+8RuRPcMEUjGYIiRKB0=
+
+Name: instantclient_19_25/uidrvci
+SHA-256-Digest: Oz+43ot8cQT+9IXI3jSl+5jM0iFYok30MmVv2SNNSzY=
+
+Name: instantclient_19_25/genezi
+SHA-256-Digest: nbPrsOJ5kc+i8xb4tFuw+btgAQMtLjEFePGDyjxAOIo=
+
+Name: instantclient_19_25/libocci.so
+SHA-256-Digest: 6K+tHE3b85KYJrGkA4spMYaN2zVBL9iIHSyH6wgbcNc=
+
+Name: instantclient_19_25/adrci
+SHA-256-Digest: kX5QGnAxj8iCk9/pyNHOXhgpR/KB246O8wzmZp9zRmQ=
+
+Name: instantclient_19_25/libclntshcore.so.19.1
+SHA-256-Digest: 3th0E7Ua+PVUdKNTW5+Crl63YwvNjt0UvL6+Za2JXhY=
+
+Name: instantclient_19_25/libocci.so.12.1
+SHA-256-Digest: QNfdJ7biqSyDwmGIfNWL+Dz6+dr1PeBoeGZTQBH1Igg=
+
+Name: instantclient_19_25/libocci.so.11.1
+SHA-256-Digest: YH11t3DuQ+uzrA7ezBpE/uj0VY3JvTqttGmjDHMq5No=
+
+Name: instantclient_19_25/libocci.so.10.1
+SHA-256-Digest: fiQgNKW+vyy8J58OSUdX/YpfGmLe0KZIoOAgmRt2HvU=
+
+Name: instantclient_19_25/ucp.jar
+SHA-256-Digest: srQYUn6Cm2H1uYLBZLIa07QLWKX+0/TnIOHPk48at20=
+
+Name: instantclient_19_25/libclntsh.so
+SHA-256-Digest: 1JkCHp2JQD4e4T+ssIdmMRPhnmqaqxvSBWQFWHeZ0mo=
+
+Name: instantclient_19_25/libociei.so
+SHA-256-Digest: Q36R20vX3yT5UGFy6aGJBCNyCiJDyyQpq5G/LUQ8vLA=
+
+Name: instantclient_19_25/libocijdbc19.so
+SHA-256-Digest: No7eJHSAW+5vGxO+SJLZPwKsq/RV/fgKrws5mFKyc4o=
+
+Name: instantclient_19_25/libtfojdbc1.so
+SHA-256-Digest: mudYgf6rOr/u1mZJK7/uK4pkgySdl9InkbR3X+MtwrA=
+
+Name: instantclient_19_25/libmql1.so
+SHA-256-Digest: yiHpdYp/ILdDoBUSEIHq1IV2x403dMoNlb+vNENmL58=
+
+Name: instantclient_19_25/libipc1.so
+SHA-256-Digest: 6HLw3qRzP0lT9xmsfO+Lbr3eU1E4uZIu3ENW03jxb7M=
+

@@ -29,6 +29,7 @@ def holiday_matrix(
         }
 
     sites_raw, rows = oracle_repo.get_holidays(year=target_year)
+    available_years = oracle_repo.get_holiday_years()
     sites = [
         {
             "site_code": int(s.get("site_code", 0)),
@@ -83,6 +84,7 @@ def holiday_matrix(
     return {
         "oracle_connected": True,
         "year": target_year,
+        "available_years": available_years,
         "site_count": len(sites),
         "date_count": len(dates_list),
         "sites": sites,
