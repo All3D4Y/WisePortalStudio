@@ -459,6 +459,8 @@ class ScenarioStudioService:
                         usages = usage_map.get(key, [])
                         items.append(
                             {
+                                "site_code": r.get("site_code"),
+                                "site_name": r.get("site_name") or (f"Site {r.get('site_code')}" if r.get("site_code") is not None else ""),
                                 "record_file_code": r.get("record_file_code"),
                                 "file_path": full_path,
                                 "record_dir": rdir,

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarDays, Database, RefreshCw } from 'lucide-react';
+import { CalendarDays, Database, RefreshCw, Search } from 'lucide-react';
 import { api } from '../api/client';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
@@ -11,6 +11,7 @@ export const HolidaysPage: React.FC = () => {
   const toast = useToast();
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [filter, setFilter] = useState<MatrixFilter>('all');
+  const [siteQuery, setSiteQuery] = useState('');
   const [data, setData] = useState<HolidayMatrixResponse | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -32,31 +33,78 @@ export const HolidaysPage: React.FC = () => {
     load(year);
   }, [year, load]);
 
+  const years = useMemo(() => {
+    const avail = data?.available_years;
+    if (avail && avail.length > 0) return avail;
+    return ['2026', '2025', '2024', '2023', '2022', '2021'];
+  }, [data]);
+
+  const visibleSites = useMemo(() => {
+    if (!data) return [];
+    const q = siteQuery.trim().toLowerCase();
+    if (!q) return data.sites;
+    return data.sites.filter(
+      (s) => s.site_name.toLowerCase().includes(q) || String(s.site_code).includes(q)
+    );
+  }, [data, siteQuery]);
+
   const rows = useMemo(() => {
     if (!data) return [];
     return filter === 'missing' ? data.dates.filter((d) => d.missing_count > 0) : data.dates;
   }, [data, filter]);
+
+  const kpis = useMemo(() => {
+    if (!data) return { dates: 0, full: 0, partial: 0, type1: 0, type2: 0 };
+    let full = 0;
+    let partial = 0;
+    let type1 = 0;
+    let type2 = 0;
+    for (const d of data.dates) {
+      if (d.missing_count === 0) full += 1;
+      else partial += 1;
+      for (const cell of Object.values(d.cells)) {
+        if (cell.holiday_type === '1') type1 += 1;
+        else if (cell.holiday_type === '2') type2 += 1;
+      }
+    }
+    return { dates: data.dates.length, full, partial, type1, type2 };
+  }, [data]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ fontWeight: 800, fontSize: 15 }}>휴일 22개 사이트 비교 매트릭스</span>
-          <span className="pill pill-muted mono">MASTER_HOLIDAY · 읽기 전용</span>
+          {data?.oracle_connected && (
+            <span className="pill pill-chip mono">
+              {data.year}년 · {kpis.dates}일 · {data.sites.length}개 사이트
+            </span>
+          )}
         </div>
 
         <SegmentedTabs
           value={filter}
           onChange={setFilter}
           items={[
-            { value: 'all', label: '전체 일자' },
-            { value: 'missing', label: '누락 사이트 포함 일자' },
+            { value: 'all', label: `전체 일자 (${kpis.dates})` },
+            { value: 'missing', label: `누락 포함 (${kpis.partial})` },
           ]}
         />
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+          <div style={{ position: 'relative' }}>
+            <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
+            <input
+              type="text"
+              className="studio-input"
+              style={{ width: 170, paddingLeft: 28 }}
+              placeholder="사이트 필터"
+              value={siteQuery}
+              onChange={(e) => setSiteQuery(e.target.value)}
+            />
+          </div>
           <select className="studio-select mono" value={year} onChange={(e) => setYear(e.target.value)}>
-            {['2024', '2025', '2026', '2027'].map((y) => (
+            {years.map((y) => (
               <option key={y} value={y}>
                 {y}년
               </option>
@@ -68,7 +116,7 @@ export const HolidaysPage: React.FC = () => {
         </div>
       </header>
 
-      <div className="studio-scroll">
+      <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {data && !data.oracle_connected ? (
           <div className="studio-card" style={{ padding: 28, display: 'flex', alignItems: 'center', gap: 14 }}>
             <div
@@ -86,77 +134,128 @@ export const HolidaysPage: React.FC = () => {
               <Database size={20} />
             </div>
             <div>
-              <div style={{ fontWeight: 800, fontSize: 14 }}>Oracle DB 미연결 (ORACLE_PASSWORD 대기)</div>
+              <div style={{ fontWeight: 800, fontSize: 14 }}>Oracle DB 미연결</div>
               <div style={{ color: 'var(--muted)', marginTop: 4 }}>{data.message}</div>
-              <div className="mono" style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 6 }}>
-                테이블: MASTER_HOLIDAY (HOLIDAY_TYPE: 1=공휴일, 2=지정휴일)
-              </div>
             </div>
           </div>
         ) : (
-          <div className="studio-table-wrap">
-            <table className="studio-table">
-              <thead>
-                <tr>
-                  <th style={{ position: 'sticky', left: 0, zIndex: 4, background: 'var(--surface-alt)' }}>일자</th>
-                  <th>설명</th>
-                  <th>누락</th>
-                  {data?.sites.map((s) => (
-                    <th key={s.site_code} className="mono" title={s.site_name}>
-                      #{s.site_code}
-                      <div style={{ fontWeight: 500, fontSize: 10, maxWidth: 74, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {s.site_name}
-                      </div>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.length === 0 ? (
+          <>
+            {/* Compact KPI Strip */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10, flexShrink: 0 }}>
+              <div className="studio-card" style={{ padding: '11px 14px' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>등록 일자 ({year}년)</div>
+                <div className="mono" style={{ fontSize: 19, fontWeight: 800, marginTop: 2 }}>
+                  {kpis.dates}일
+                </div>
+              </div>
+              <div className="studio-card" style={{ padding: '11px 14px' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>전 사이트 일괄 등록</div>
+                <div className="mono" style={{ fontSize: 19, fontWeight: 800, marginTop: 2, color: 'var(--ok-fg)' }}>
+                  {kpis.full}일
+                </div>
+              </div>
+              <div className="studio-card" style={{ padding: '11px 14px' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>미등록 사이트 존재</div>
+                <div
+                  className="mono"
+                  style={{ fontSize: 19, fontWeight: 800, marginTop: 2, color: kpis.partial > 0 ? 'var(--err-fg)' : 'var(--ok-fg)' }}
+                >
+                  {kpis.partial}일
+                </div>
+              </div>
+              <div className="studio-card" style={{ padding: '11px 14px' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>유형 분포 (지정휴일2 / 공휴일1)</div>
+                <div className="mono" style={{ fontSize: 15, fontWeight: 800, marginTop: 5, display: 'flex', gap: 6 }}>
+                  <span className="pill pill-ok">지정 {kpis.type2}</span>
+                  <span className="pill pill-chip">공휴 {kpis.type1}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="studio-table-wrap" style={{ flex: 1 }}>
+              <table className="studio-table">
+                <thead>
                   <tr>
-                    <td colSpan={(data?.sites.length || 0) + 3} style={{ textAlign: 'center', padding: 28, color: 'var(--muted)' }}>
-                      <CalendarDays size={16} style={{ display: 'inline', marginRight: 6 }} />
-                      {loading ? '조회 중...' : '해당 연도 휴일 데이터가 없습니다.'}
-                    </td>
+                    <th style={{ position: 'sticky', left: 0, zIndex: 4, background: 'var(--surface-alt)', minWidth: 102 }}>일자</th>
+                    <th style={{ position: 'sticky', left: 102, zIndex: 4, background: 'var(--surface-alt)', minWidth: 150, borderRight: '1px solid var(--border)' }}>
+                      설명
+                    </th>
+                    <th style={{ minWidth: 82 }}>누락</th>
+                    {visibleSites.map((s) => (
+                      <th key={s.site_code} className="mono" title={s.site_name} style={{ textAlign: 'center', minWidth: 76 }}>
+                        <div>#{s.site_code}</div>
+                        <div style={{ fontWeight: 500, fontSize: 10, maxWidth: 72, overflow: 'hidden', textOverflow: 'ellipsis', margin: '0 auto' }}>
+                          {s.site_name.replace(/^\d+\./, '')}
+                        </div>
+                      </th>
+                    ))}
                   </tr>
-                ) : (
-                  rows.map((row) => (
-                    <tr key={row.date}>
-                      <td className="mono" style={{ fontWeight: 700, position: 'sticky', left: 0, background: 'var(--surface)' }}>
-                        {row.formatted_date}
+                </thead>
+                <tbody>
+                  {rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={visibleSites.length + 3} style={{ textAlign: 'center', padding: 28, color: 'var(--muted)' }}>
+                        <CalendarDays size={16} style={{ display: 'inline', marginRight: 6 }} />
+                        {loading ? '조회 중...' : '해당 연도 휴일 데이터 없음'}
                       </td>
-                      <td style={{ maxWidth: 200 }}>{row.summary_desc || '-'}</td>
-                      <td>
-                        <span className={`pill mono ${row.missing_count > 0 ? 'pill-err' : 'pill-ok'}`}>
-                          {row.missing_count > 0 ? `누락 ${row.missing_count}` : '전체 등록'}
-                        </span>
-                      </td>
-                      {data?.sites.map((s) => {
-                        const cell = row.cells[String(s.site_code)];
-                        return (
-                          <td key={s.site_code} style={{ textAlign: 'center' }}>
-                            {cell ? (
-                              <span
-                                className={`pill ${cell.holiday_type === '1' ? 'pill-chip' : 'pill-ok'}`}
-                                style={{ fontSize: 10.5 }}
-                                title={cell.desc}
-                              >
-                                {cell.type_label}
-                              </span>
-                            ) : (
-                              <span className="pill pill-err" style={{ fontSize: 10.5 }}>
-                                미등록
-                              </span>
-                            )}
-                          </td>
-                        );
-                      })}
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ) : (
+                    rows.map((row) => (
+                      <tr key={row.date}>
+                        <td
+                          className="mono"
+                          style={{ fontWeight: 700, position: 'sticky', left: 0, zIndex: 2, background: 'var(--surface)' }}
+                        >
+                          {row.formatted_date}
+                        </td>
+                        <td
+                          style={{
+                            position: 'sticky',
+                            left: 102,
+                            zIndex: 2,
+                            background: 'var(--surface)',
+                            borderRight: '1px solid var(--border)',
+                            maxWidth: 180,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={row.summary_desc}
+                        >
+                          {row.summary_desc || '-'}
+                        </td>
+                        <td>
+                          <span className={`pill mono ${row.missing_count > 0 ? 'pill-err' : 'pill-ok'}`}>
+                            {row.missing_count > 0 ? `누락 ${row.missing_count}` : '완전'}
+                          </span>
+                        </td>
+                        {visibleSites.map((s) => {
+                          const cell = row.cells[String(s.site_code)];
+                          return (
+                            <td key={s.site_code} style={{ textAlign: 'center' }}>
+                              {cell ? (
+                                <span
+                                  className={`pill ${cell.holiday_type === '1' ? 'pill-chip' : 'pill-ok'}`}
+                                  style={{ fontSize: 10.5 }}
+                                  title={`${s.site_name} · ${cell.type_label}(${cell.holiday_type}) · ${cell.desc}`}
+                                >
+                                  {cell.type_label}
+                                </span>
+                              ) : (
+                                <span className="pill pill-err" style={{ fontSize: 10.5 }}>
+                                  미등록
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>

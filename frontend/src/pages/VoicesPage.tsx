@@ -1,22 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ExternalLink, Play, RefreshCw, Search, Volume2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, Play, RefreshCw, Search, Volume2, X } from 'lucide-react';
 import { api } from '../api/client';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
 import { VoiceCatalogItem, VoiceCatalogResponse } from '../types/studio';
 
 interface VoicesPageProps {
+  activeAudioPath?: string | null;
   onPlayVoice: (filePath: string, scriptText?: string | null, recordCode?: number | null) => void;
   onOpenScenarioNode: (siteCode: number, scenarioCode: number, nodeKey: string) => void;
 }
 
 type UsageFilter = 'all' | 'used' | 'unused';
+const PAGE_SIZE = 50;
 
-export const VoicesPage: React.FC<VoicesPageProps> = ({ onPlayVoice, onOpenScenarioNode }) => {
+export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayVoice, onOpenScenarioNode }) => {
   const toast = useToast();
   const [data, setData] = useState<VoiceCatalogResponse | null>(null);
   const [search, setSearch] = useState('');
   const [usageFilter, setUsageFilter] = useState<UsageFilter>('all');
+  const [siteFilter, setSiteFilter] = useState<string>('');
+  const [dirFilter, setDirFilter] = useState<string>('');
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [selectedVoice, setSelectedVoice] = useState<VoiceCatalogItem | null>(null);
 
@@ -25,6 +30,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ onPlayVoice, onOpenScena
       setLoading(true);
       try {
         setData(await api.voices(q));
+        setPage(1);
       } catch (err) {
         toast.push('err', err instanceof Error ? err.message : '음성 목록 조회 실패');
       } finally {
@@ -38,12 +44,44 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ onPlayVoice, onOpenScena
     load('');
   }, [load]);
 
+  const siteOptions = useMemo(() => {
+    if (!data) return [];
+    const map = new Map<string, string>();
+    for (const it of data.items) {
+      if (it.site_code != null) {
+        map.set(String(it.site_code), it.site_name || `Site ${it.site_code}`);
+      }
+    }
+    return Array.from(map.entries()).sort((a, b) => Number(a[0]) - Number(b[0]));
+  }, [data]);
+
+  const dirOptions = useMemo(() => {
+    if (!data) return [];
+    const set = new Set<string>();
+    for (const it of data.items) {
+      if (siteFilter && String(it.site_code ?? '') !== siteFilter) continue;
+      if (it.record_dir) set.add(it.record_dir);
+    }
+    return Array.from(set).sort();
+  }, [data, siteFilter]);
+
   const filtered = useMemo(() => {
     if (!data) return [];
-    if (usageFilter === 'used') return data.items.filter((i) => i.usage_count > 0);
-    if (usageFilter === 'unused') return data.items.filter((i) => i.usage_count === 0);
-    return data.items;
-  }, [data, usageFilter]);
+    return data.items.filter((i) => {
+      if (usageFilter === 'used' && i.usage_count === 0) return false;
+      if (usageFilter === 'unused' && i.usage_count > 0) return false;
+      if (siteFilter && String(i.site_code ?? '') !== siteFilter) return false;
+      if (dirFilter && i.record_dir !== dirFilter) return false;
+      return true;
+    });
+  }, [data, usageFilter, siteFilter, dirFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageItems = useMemo(
+    () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filtered, safePage]
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -52,14 +90,17 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ onPlayVoice, onOpenScena
           <span style={{ fontWeight: 800, fontSize: 15 }}>음성 카탈로그 · 역추적</span>
           {data && (
             <span className="pill pill-chip mono">
-              {filtered.length} / {data.total}건 ({data.source_mode === 'oracle+ds' ? 'Oracle 1,493+' : 'DS 스캔 추출'})
+              {filtered.length.toLocaleString()} / {data.total.toLocaleString()}건
             </span>
           )}
         </div>
 
         <SegmentedTabs
           value={usageFilter}
-          onChange={setUsageFilter}
+          onChange={(v) => {
+            setUsageFilter(v);
+            setPage(1);
+          }}
           items={[
             { value: 'all', label: '전체' },
             { value: 'used', label: '사용 중' },
@@ -67,7 +108,44 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ onPlayVoice, onOpenScena
           ]}
         />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {siteOptions.length > 0 && (
+            <select
+              className="studio-select"
+              style={{ maxWidth: 165 }}
+              value={siteFilter}
+              onChange={(e) => {
+                setSiteFilter(e.target.value);
+                setDirFilter('');
+                setPage(1);
+              }}
+            >
+              <option value="">전체 사이트 ({siteOptions.length})</option>
+              {siteOptions.map(([code, name]) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          )}
+          {dirOptions.length > 0 && (
+            <select
+              className="studio-select mono"
+              style={{ maxWidth: 170 }}
+              value={dirFilter}
+              onChange={(e) => {
+                setDirFilter(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">전체 폴더 ({dirOptions.length})</option>
+              {dirOptions.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -80,8 +158,8 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ onPlayVoice, onOpenScena
               <input
                 type="text"
                 className="studio-input"
-                style={{ width: 250, paddingLeft: 28 }}
-                placeholder="파일명 · 멘트 원고 · @코드 검색"
+                style={{ width: 220, paddingLeft: 28 }}
+                placeholder="파일명 · 멘트 원고 · @코드"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -96,70 +174,108 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ onPlayVoice, onOpenScena
         </div>
       </header>
 
-      <div className="studio-scroll">
-        <div className="studio-table-wrap">
+      <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="studio-table-wrap" style={{ flex: 1 }}>
           <table className="studio-table">
             <thead>
               <tr>
-                <th style={{ width: 68 }}>재생</th>
-                <th style={{ width: 84 }}>코드</th>
-                <th>음성 파일 경로 (.vce)</th>
+                <th style={{ width: 64 }}>재생</th>
+                <th style={{ width: 130 }}>사이트</th>
+                <th style={{ width: 76 }}>코드</th>
+                <th style={{ width: 250 }}>음성 파일 (.vce)</th>
                 <th>멘트 원고 (RECORD_FILE_DESC)</th>
-                <th style={{ width: 110 }}>사용처</th>
+                <th style={{ width: 106 }}>역추적</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {pageItems.length === 0 ? (
                 <tr>
-                  <td colSpan={5} style={{ textAlign: 'center', padding: 28, color: 'var(--muted)' }}>
-                    {loading ? '조회 중...' : '표시할 음성 파일이 없습니다.'}
+                  <td colSpan={6} style={{ textAlign: 'center', padding: 28, color: 'var(--muted)' }}>
+                    {loading ? '조회 중...' : '표시할 음성 파일 없음'}
                   </td>
                 </tr>
               ) : (
-                filtered.map((item) => (
-                  <tr key={item.file_path}>
-                    <td>
-                      <button
-                        type="button"
-                        className="studio-btn is-sm is-primary"
-                        onClick={() => onPlayVoice(item.file_path, item.script_text, item.record_file_code)}
-                      >
-                        <Play size={11} fill="currentColor" />
-                      </button>
-                    </td>
-                    <td className="mono">{item.record_file_code != null ? `@${item.record_file_code}` : '-'}</td>
-                    <td>
-                      <div className="mono" style={{ fontWeight: 600 }}>
-                        {item.file_name}
-                      </div>
-                      <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-                        {item.record_dir}
-                      </div>
-                    </td>
-                    <td style={{ maxWidth: 440, lineHeight: 1.45 }}>
-                      {item.script_text ? (
-                        item.script_text
-                      ) : (
-                        <span style={{ color: 'var(--muted)', fontSize: 11.5 }}>Oracle 연동 후 원고 표시</span>
-                      )}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className={`pill mono ${item.usage_count > 0 ? 'pill-chip' : 'pill-muted'}`}
-                        style={{ cursor: item.usage_count > 0 ? 'pointer' : 'default' }}
-                        disabled={item.usage_count === 0}
-                        onClick={() => setSelectedVoice(item)}
-                      >
-                        {item.usage_count}건 역추적
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                pageItems.map((item, idx) => {
+                  const isPlaying = activeAudioPath === item.file_path;
+                  return (
+                    <tr
+                      key={`${item.site_code ?? 'x'}-${item.record_file_code ?? idx}-${item.file_path}`}
+                      style={isPlaying ? { background: 'var(--chip-bg)' } : undefined}
+                    >
+                      <td>
+                        <button
+                          type="button"
+                          className={`studio-btn is-sm ${isPlaying ? 'is-primary' : ''}`}
+                          onClick={() => onPlayVoice(item.file_path, item.script_text, item.record_file_code)}
+                        >
+                          {isPlaying ? <Volume2 size={12} /> : <Play size={11} fill="currentColor" />}
+                        </button>
+                      </td>
+                      <td style={{ fontSize: 11.5, color: 'var(--muted)', maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.site_name || (item.site_code != null ? `#${item.site_code}` : '-')}
+                      </td>
+                      <td className="mono">{item.record_file_code != null ? `@${item.record_file_code}` : '-'}</td>
+                      <td>
+                        <div className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
+                          {item.file_name}
+                        </div>
+                        <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                          {item.record_dir}
+                        </div>
+                      </td>
+                      <td style={{ lineHeight: 1.45, fontSize: 12.5 }}>
+                        {item.script_text || <span style={{ color: 'var(--muted)' }}>-</span>}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className={`pill mono ${item.usage_count > 0 ? 'pill-chip' : 'pill-muted'}`}
+                          style={{ cursor: item.usage_count > 0 ? 'pointer' : 'default' }}
+                          disabled={item.usage_count === 0}
+                          onClick={() => setSelectedVoice(item)}
+                        >
+                          {item.usage_count}건
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
+
+        {/* Compact Pagination Bar */}
+        {totalPages > 1 && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+            <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+              {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filtered.length)} / {filtered.length.toLocaleString()}건
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="studio-btn is-sm"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                <ChevronLeft size={13} />
+                이전
+              </button>
+              <span className="mono" style={{ fontSize: 12, fontWeight: 700, padding: '0 6px' }}>
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                className="studio-btn is-sm"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                다음
+                <ChevronRight size={13} />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Reverse Usage Modal */}
@@ -177,7 +293,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ onPlayVoice, onOpenScena
             </div>
             <div className="modal-body">
               {selectedVoice.script_text && (
-                <div className="studio-card" style={{ padding: '10px 12px', marginBottom: 12, background: 'var(--surface-alt)' }}>
+                <div className="studio-card" style={{ padding: '10px 12px', marginBottom: 12, background: 'var(--surface-alt)', lineHeight: 1.5 }}>
                   {selectedVoice.script_text}
                 </div>
               )}

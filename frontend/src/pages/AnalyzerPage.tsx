@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -7,26 +7,30 @@ import {
   GitCompare,
   Play,
   RefreshCw,
+  Search,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
-import { ScanReportDto } from '../types/studio';
+import { ScanProgressDto, ScanReportDto } from '../types/studio';
 
 interface AnalyzerPageProps {
   onOpenScenario: (siteCode: number, scenarioCode: number, nodeKey?: string | null) => void;
 }
 
 type AnalyzerTab = 'tablekinds' | 'golden' | 'holidays' | 'orphans';
+type GoldenFilter = 'all' | 'diff' | 'perfect';
 
 export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) => {
   const { user } = useAuth();
   const toast = useToast();
   const [report, setReport] = useState<ScanReportDto | null>(null);
+  const [progress, setProgress] = useState<ScanProgressDto | null>(null);
   const [tab, setTab] = useState<AnalyzerTab>('tablekinds');
+  const [goldenFilter, setGoldenFilter] = useState<GoldenFilter>('all');
+  const [goldenQuery, setGoldenQuery] = useState('');
   const [loading, setLoading] = useState(false);
-  const [scanning, setScanning] = useState(false);
   const canScan = user?.role === 'ADMIN' || user?.role === 'EDITOR';
 
   const loadLatest = useCallback(async () => {
@@ -34,6 +38,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
     try {
       const res = await api.latestScan();
       setReport(res.report);
+      if (res.progress) setProgress(res.progress);
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '리포트 조회 실패');
     } finally {
@@ -45,23 +50,62 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
     loadLatest();
   }, [loadLatest]);
 
-  const runScan = async (forceRefresh = false) => {
-    setScanning(true);
+  // Poll progress while background scan is running
+  useEffect(() => {
+    if (!progress?.running) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const p = await api.scanProgress();
+        setProgress(p);
+        if (!p.running) {
+          const latest = await api.latestScan();
+          setReport(latest.report);
+          if (p.last_error) {
+            toast.push('err', `스캔 오류: ${p.last_error}`);
+          } else if (latest.report) {
+            toast.push(
+              'ok',
+              `전수 스캔 완료 · ${latest.report.scanned_ok}/${latest.report.total_scenarios} · 골든 ${latest.report.golden_summary.overall_match_rate}%`
+            );
+          }
+        }
+      } catch {
+        // transient poll error ignored
+      }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [progress?.running, toast]);
+
+  const startScan = async (forceRefresh = false) => {
     try {
-      const res = await api.runBatchScan({ force_refresh: forceRefresh, crawl_links: true, max_crawl: 60 });
-      setReport(res);
-      toast.push(
-        'ok',
-        `스캔 완료 · ${res.scanned_ok}개 시나리오 · 골든 일치율 ${res.golden_summary.overall_match_rate}%`
-      );
+      const res = await api.runBatchScan({ force_refresh: forceRefresh, background: true });
+      if (res.progress) setProgress(res.progress);
+      toast.push('ok', forceRefresh ? 'DS 강제 갱신 전수 스캔 시작' : '204개 시나리오 전수 스캔 시작');
     } catch (err) {
-      toast.push('err', err instanceof Error ? err.message : '배치 스캔 실행 실패');
-    } finally {
-      setScanning(false);
+      toast.push('err', err instanceof Error ? err.message : '스캔 시작 실패');
     }
   };
 
+  const filteredGolden = useMemo(() => {
+    if (!report) return [];
+    const q = goldenQuery.trim().toLowerCase();
+    return report.golden_scenarios.filter((g) => {
+      if (goldenFilter === 'diff' && g.diff_forms === 0 && !g.parse_error) return false;
+      if (goldenFilter === 'perfect' && (g.diff_forms > 0 || Boolean(g.parse_error))) return false;
+      if (q && !g.file_name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [report, goldenFilter, goldenQuery]);
+
   const maxNodes = report?.tablekind_stats?.[0]?.node_count || 1;
+  const totalNodeSum = useMemo(
+    () => (report?.tablekind_stats || []).reduce((acc, t) => acc + t.node_count, 0) || 1,
+    [report]
+  );
+
+  const isScanning = Boolean(progress?.running);
+  const scanPct =
+    progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -70,7 +114,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
           <span style={{ fontWeight: 800, fontSize: 15 }}>전수 스캔 · VXML 골든 테스트</span>
           {report && (
             <span className="pill pill-chip mono">
-              {report.source_mode === 'oracle+ds' ? 'Oracle 204 전수' : 'DS 캐시 + 링크 크롤'} · #{report.report_id}
+              {report.source_mode === 'oracle+ds' ? 'Oracle 204 전수' : 'DS 캐시'} · #{report.report_id}
             </span>
           )}
         </div>
@@ -89,18 +133,18 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
           {canScan && (
             <>
-              <button type="button" className="studio-btn is-primary" disabled={scanning} onClick={() => runScan(false)}>
+              <button type="button" className="studio-btn is-primary" disabled={isScanning} onClick={() => startScan(false)}>
                 <Play size={13} fill="currentColor" />
-                {scanning ? '스캔 실행 중...' : '스캔 & 골든 테스트'}
+                {isScanning ? `스캔 중 (${progress?.done}/${progress?.total})` : '전수 스캔 실행'}
               </button>
               <button
                 type="button"
                 className="studio-btn"
-                disabled={scanning}
-                onClick={() => runScan(true)}
-                title="DS에서 최신 파일 재다운로드 후 스캔"
+                disabled={isScanning}
+                onClick={() => startScan(true)}
+                title="DS에서 전체 시나리오 강제 재다운로드"
               >
-                <RefreshCw size={13} className={scanning ? 'animate-spin' : ''} />
+                <RefreshCw size={13} className={isScanning ? 'animate-spin' : ''} />
                 DS 강제 갱신
               </button>
             </>
@@ -109,20 +153,39 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
       </header>
 
       <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {/* Live Background Scan Progress Banner */}
+        {isScanning && progress && (
+          <div className="studio-card" style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontWeight: 700, fontSize: 13 }}>
+                전수 스캔 진행 중 · <span className="mono">{progress.current_file}</span>
+              </span>
+              <span className="pill pill-chip mono">
+                {progress.done} / {progress.total} ({scanPct}%)
+              </span>
+            </div>
+            <div style={{ height: 8, borderRadius: 999, background: 'var(--surface-alt)', overflow: 'hidden' }}>
+              <div
+                style={{
+                  width: `${scanPct}%`,
+                  height: '100%',
+                  background: 'var(--primary)',
+                  borderRadius: 999,
+                  transition: 'width 240ms ease',
+                }}
+              />
+            </div>
+          </div>
+        )}
+
         {!report ? (
           <div className="studio-card" style={{ padding: 28, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div>
-              <div style={{ fontWeight: 800, fontSize: 14 }}>스캔 리포트 없음</div>
+              <div style={{ fontWeight: 800, fontSize: 14 }}>스캔 리포트 대기</div>
               <div style={{ color: 'var(--muted)', marginTop: 4 }}>
-                {loading ? '조회 중...' : '스캔을 실행하면 tablekind 실측 통계, 고아/휴일 누락, VXML 골든 일치율을 산출합니다.'}
+                {loading ? '조회 중...' : isScanning ? '첫 전수 스캔이 완료되면 결과가 자동 표시됩니다.' : '실행된 스캔 리포트가 없습니다.'}
               </div>
             </div>
-            {canScan && (
-              <button type="button" className="studio-btn is-primary" disabled={scanning} onClick={() => runScan(false)}>
-                <Play size={13} fill="currentColor" />
-                최초 스캔 실행
-              </button>
-            )}
           </div>
         ) : (
           <>
@@ -134,7 +197,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                   {report.scanned_ok} / {report.total_scenarios}
                 </div>
                 <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
-                  실패 {report.failed_count}건 · 사용 타입 {report.tablekind_stats.length}종
+                  실패 {report.failed_count}건 · 실사용 타입 {report.tablekind_stats.length}종
                 </div>
               </div>
 
@@ -152,7 +215,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                   {report.golden_summary.overall_match_rate}%
                 </div>
                 <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
-                  {report.golden_summary.matched_forms}/{report.golden_summary.total_ref_forms} forms · 100% 일치{' '}
+                  {report.golden_summary.matched_forms}/{report.golden_summary.total_ref_forms} forms · 100%{' '}
                   {report.golden_summary.perfect_scenarios}/{report.golden_summary.tested_scenarios}건
                 </div>
               </div>
@@ -178,7 +241,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                 <div className="mono" style={{ fontSize: 22, fontWeight: 800, marginTop: 4 }}>
                   {report.orphan_count} / {report.missing_voice_count}
                 </div>
-                <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>VXML 제외 대상 · 음성 점검</div>
+                <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>VXML 제외 · 음성 정합성</div>
               </div>
             </div>
 
@@ -188,17 +251,21 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                 <table className="studio-table">
                   <thead>
                     <tr>
-                      <th style={{ width: 90 }}>tablekind</th>
-                      <th style={{ width: 140 }}>코드</th>
-                      <th style={{ width: 150 }}>노드명</th>
-                      <th style={{ width: 100 }}>시나리오 수</th>
-                      <th style={{ width: 100 }}>총 노드 수</th>
-                      <th>분포 (M2 1계층 전용 UI 근거)</th>
+                      <th style={{ width: 84 }}>kind</th>
+                      <th style={{ width: 135 }}>코드</th>
+                      <th style={{ width: 140 }}>노드명</th>
+                      <th style={{ width: 120 }}>M2 UI 계층</th>
+                      <th style={{ width: 92 }}>시나리오</th>
+                      <th style={{ width: 92 }}>노드 수</th>
+                      <th style={{ width: 72 }}>비중</th>
+                      <th>실측 분포</th>
                     </tr>
                   </thead>
                   <tbody>
                     {report.tablekind_stats.map((tk) => {
-                      const pct = Math.max(2, Math.round((tk.node_count / maxNodes) * 100));
+                      const pctBar = Math.max(2, Math.round((tk.node_count / maxNodes) * 100));
+                      const share = ((tk.node_count / totalNodeSum) * 100).toFixed(1);
+                      const isTier1 = tk.node_count >= 15 || [0, 1, 2, 4, 5, 6, 8, 9, 10, 11, 13, 15].includes(tk.tablekind);
                       return (
                         <tr key={tk.tablekind}>
                           <td className="mono" style={{ fontWeight: 700 }}>
@@ -206,13 +273,21 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                           </td>
                           <td className="mono">{tk.code}</td>
                           <td style={{ fontWeight: 700 }}>{tk.label}</td>
+                          <td>
+                            <span className={`pill ${isTier1 ? 'pill-chip' : 'pill-muted'}`} style={{ fontSize: 10.5 }}>
+                              {isTier1 ? '1계층 전용 UI' : '2계층 범용'}
+                            </span>
+                          </td>
                           <td className="mono">{tk.scenario_count}</td>
                           <td className="mono" style={{ fontWeight: 700 }}>
-                            {tk.node_count}
+                            {tk.node_count.toLocaleString()}
+                          </td>
+                          <td className="mono" style={{ color: 'var(--muted)' }}>
+                            {share}%
                           </td>
                           <td>
                             <div style={{ height: 10, borderRadius: 999, background: 'var(--surface-alt)', overflow: 'hidden' }}>
-                              <div style={{ width: `${pct}%`, height: '100%', background: 'var(--primary)', borderRadius: 999 }} />
+                              <div style={{ width: `${pctBar}%`, height: '100%', background: 'var(--primary)', borderRadius: 999 }} />
                             </div>
                           </td>
                         </tr>
@@ -225,58 +300,92 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
 
             {/* Tab 2: Golden Test per Scenario */}
             {tab === 'golden' && (
-              <div className="studio-table-wrap">
-                <table className="studio-table">
-                  <thead>
-                    <tr>
-                      <th>시나리오</th>
-                      <th>DS Forms</th>
-                      <th>컴파일 Forms</th>
-                      <th>정확 일치</th>
-                      <th>DB참조 대기</th>
-                      <th>차이</th>
-                      <th>일치율</th>
-                      <th style={{ width: 90 }}>열기</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.golden_scenarios.map((g) => (
-                      <tr key={g.file_name}>
-                        <td className="mono" style={{ fontWeight: 700 }}>
-                          {g.file_name}
-                        </td>
-                        <td className="mono">{g.ref_forms}</td>
-                        <td className="mono">{g.compiled_forms}</td>
-                        <td className="mono">{g.exact_forms}</td>
-                        <td className="mono">{g.oracle_deferred_forms}</td>
-                        <td className="mono">
-                          {g.diff_forms > 0 ? (
-                            <span className="pill pill-err">
-                              {g.diff_forms} ({g.diff_form_ids.join(', ')})
-                            </span>
-                          ) : (
-                            <span className="pill pill-ok">
-                              <CheckCircle2 size={11} /> 0
-                            </span>
-                          )}
-                        </td>
-                        <td className="mono" style={{ fontWeight: 700 }}>
-                          {g.match_rate}%
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="studio-btn is-sm is-primary"
-                            onClick={() => onOpenScenario(g.site_code, g.scenario_code)}
-                          >
-                            <ExternalLink size={12} />
-                            보기
-                          </button>
-                        </td>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <SegmentedTabs
+                    value={goldenFilter}
+                    onChange={setGoldenFilter}
+                    items={[
+                      { value: 'all', label: `전체 (${report.golden_scenarios.length})` },
+                      {
+                        value: 'perfect',
+                        label: `100% 일치 (${report.golden_summary.perfect_scenarios})`,
+                      },
+                      {
+                        value: 'diff',
+                        label: `차이/오류 (${report.golden_scenarios.length - report.golden_summary.perfect_scenarios})`,
+                      },
+                    ]}
+                  />
+                  <div style={{ position: 'relative' }}>
+                    <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
+                    <input
+                      type="text"
+                      className="studio-input mono"
+                      style={{ width: 190, paddingLeft: 28 }}
+                      placeholder="파일명 (예: 1-4)"
+                      value={goldenQuery}
+                      onChange={(e) => setGoldenQuery(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="studio-table-wrap">
+                  <table className="studio-table">
+                    <thead>
+                      <tr>
+                        <th>시나리오</th>
+                        <th>DS Forms</th>
+                        <th>컴파일</th>
+                        <th>정확 일치</th>
+                        <th>차이</th>
+                        <th>일치율</th>
+                        <th style={{ width: 90 }}>열기</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {filteredGolden.map((g) => (
+                        <tr key={g.file_name}>
+                          <td className="mono" style={{ fontWeight: 700 }}>
+                            {g.file_name}
+                          </td>
+                          <td className="mono">{g.ref_forms}</td>
+                          <td className="mono">{g.compiled_forms}</td>
+                          <td className="mono">{g.exact_forms}</td>
+                          <td className="mono">
+                            {g.parse_error ? (
+                              <span className="pill pill-err" title={g.parse_error}>
+                                오류
+                              </span>
+                            ) : g.diff_forms > 0 ? (
+                              <span className="pill pill-warn">
+                                {g.diff_forms} ({g.diff_form_ids.slice(0, 4).join(', ')}
+                                {g.diff_form_ids.length > 4 ? '…' : ''})
+                              </span>
+                            ) : (
+                              <span className="pill pill-ok">
+                                <CheckCircle2 size={11} /> 0
+                              </span>
+                            )}
+                          </td>
+                          <td className="mono" style={{ fontWeight: 700 }}>
+                            {g.match_rate}%
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="studio-btn is-sm is-primary"
+                              onClick={() => onOpenScenario(g.site_code, g.scenario_code)}
+                            >
+                              <ExternalLink size={12} />
+                              보기
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
@@ -297,7 +406,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                     {report.holiday_warnings.length === 0 ? (
                       <tr>
                         <td colSpan={5} style={{ textAlign: 'center', padding: 26, color: 'var(--muted)' }}>
-                          휴일 분기 누락 시나리오 없음
+                          휴일 분기 누락 없음
                         </td>
                       </tr>
                     ) : (

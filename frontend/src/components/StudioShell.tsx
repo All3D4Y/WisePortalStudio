@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   BarChart3,
   CalendarDays,
   Database,
@@ -78,6 +79,7 @@ export const StudioShell: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavTabId>('scenarios');
   const [collapsed, setCollapsed] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [pwModalOpen, setPwModalOpen] = useState(false);
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
@@ -90,11 +92,15 @@ export const StudioShell: React.FC = () => {
     nodeKey?: string | null;
   } | null>(null);
 
-  useEffect(() => {
+  const refreshStatus = () => {
     api
       .systemStatus()
       .then(setStatus)
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    refreshStatus();
   }, []);
 
   const handlePlayVoice = (filePath: string, scriptText?: string | null, recordCode?: number | null) => {
@@ -227,7 +233,7 @@ export const StudioShell: React.FC = () => {
           })}
         </nav>
 
-        {/* System Status Badges + User Footer */}
+        {/* System Status Summary + User Footer */}
         <div
           style={{
             borderTop: '1px solid var(--border)',
@@ -239,31 +245,45 @@ export const StudioShell: React.FC = () => {
           }}
         >
           {!collapsed && status && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <button
+              type="button"
+              onClick={() => {
+                refreshStatus();
+                setStatusModalOpen(true);
+              }}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5,
+                padding: '7px 8px',
+                borderRadius: 9,
+                border: '1px solid var(--border)',
+                background: 'var(--surface)',
+                color: 'var(--text)',
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
                 <span style={{ color: 'var(--muted)', fontWeight: 600 }}>모드</span>
                 <span className="pill pill-ok mono" style={{ fontSize: 10, padding: '1px 7px' }}>
-                  <ShieldCheck size={11} />
-                  {status.read_only ? 'READ-ONLY' : 'READ-WRITE'}
+                  <ShieldCheck size={10} />
+                  {status.read_only ? 'READ-ONLY' : 'WRITE'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
+                <span style={{ color: 'var(--muted)', fontWeight: 600 }}>Oracle DB</span>
+                <span className={`pill mono ${status.oracle.connected ? 'pill-ok' : 'pill-warn'}`} style={{ fontSize: 10, padding: '1px 7px' }}>
+                  {status.oracle.connected ? `11g ${status.oracle.mode.toUpperCase()}` : '미연결'}
                 </span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
                 <span style={{ color: 'var(--muted)', fontWeight: 600 }}>DS :7800</span>
                 <span className={`pill mono ${status.ds.reachable ? 'pill-ok' : 'pill-err'}`} style={{ fontSize: 10, padding: '1px 7px' }}>
-                  {status.ds.reachable ? `OK ${status.ds.latency_ms}ms` : 'OFFLINE'}
+                  {status.ds.reachable ? `${status.ds.latency_ms}ms · 캐시 ${status.cache.scenarios_xml}` : 'OFFLINE'}
                 </span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
-                <span style={{ color: 'var(--muted)', fontWeight: 600 }}>Oracle DB</span>
-                <span
-                  className={`pill mono ${status.oracle.connected ? 'pill-ok' : 'pill-warn'}`}
-                  style={{ fontSize: 10, padding: '1px 7px' }}
-                  title={status.oracle.error || status.oracle.version || ''}
-                >
-                  {status.oracle.connected ? status.oracle.mode.toUpperCase() : 'PW 대기'}
-                </span>
-              </div>
-            </div>
+            </button>
           )}
 
           {!collapsed && user && (
@@ -272,8 +292,7 @@ export const StudioShell: React.FC = () => {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                paddingTop: 6,
-                borderTop: '1px solid var(--border)',
+                paddingTop: 4,
               }}
             >
               <div style={{ minWidth: 0 }}>
@@ -306,6 +325,9 @@ export const StudioShell: React.FC = () => {
               <button type="button" className="studio-btn is-icon" onClick={toggleLightDark} title="라이트/다크 전환">
                 {isDark ? <Sun size={14} /> : <Moon size={14} />}
               </button>
+              <button type="button" className="studio-btn is-icon" onClick={() => setThemeModalOpen(true)} title="테마">
+                <Palette size={14} />
+              </button>
               <button type="button" className="studio-btn is-icon" onClick={logout} title="로그아웃">
                 <LogOut size={14} />
               </button>
@@ -320,12 +342,17 @@ export const StudioShell: React.FC = () => {
           {activeTab === 'scenarios' && (
             <ScenariosPage
               requestedTarget={jumpTarget}
+              activeAudioPath={audioTrack?.filePath ?? null}
               onConsumeTarget={() => setJumpTarget(null)}
               onPlayVoice={handlePlayVoice}
             />
           )}
           {activeTab === 'voices' && (
-            <VoicesPage onPlayVoice={handlePlayVoice} onOpenScenarioNode={handleJumpToScenario} />
+            <VoicesPage
+              activeAudioPath={audioTrack?.filePath ?? null}
+              onPlayVoice={handlePlayVoice}
+              onOpenScenarioNode={handleJumpToScenario}
+            />
           )}
           {activeTab === 'holidays' && <HolidaysPage />}
           {activeTab === 'masters' && <MastersPage />}
@@ -334,13 +361,72 @@ export const StudioShell: React.FC = () => {
           {activeTab === 'users' && user?.role === 'ADMIN' && <AdminUsersPage />}
         </div>
 
-        {/* Persistent Audio Mini Player (streams real-time G.711 A-law -> PCM WAV) */}
         <AudioMiniPlayer track={audioTrack} onClose={() => setAudioTrack(null)} />
       </div>
 
-      {/* Modals */}
+      {/* Theme Modal */}
       <ThemeModal open={themeModalOpen} onClose={() => setThemeModalOpen(false)} />
 
+      {/* System Status Detail Modal */}
+      {statusModalOpen && status && (
+        <div className="modal-backdrop" onClick={() => setStatusModalOpen(false)}>
+          <div className="modal-card" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
+                <Activity size={16} style={{ color: 'var(--primary)' }} />
+                시스템 연동 상태
+              </div>
+              <button type="button" className="studio-btn is-icon" onClick={() => setStatusModalOpen(false)}>
+                <X size={15} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="studio-table-wrap">
+                <table className="studio-table">
+                  <tbody>
+                    <tr>
+                      <td style={{ fontWeight: 700, width: 130 }}>동작 모드</td>
+                      <td className="mono">{status.read_only ? 'WISE_READ_ONLY=true (마일스톤 1)' : 'READ-WRITE'}</td>
+                    </tr>
+                    <tr>
+                      <td style={{ fontWeight: 700 }}>Oracle DB</td>
+                      <td className="mono">
+                        {status.oracle.user}@{status.oracle.host}/{status.oracle.service_name} ({status.oracle.mode.toUpperCase()})
+                        <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
+                          {status.oracle.version || status.oracle.error || '-'}
+                        </div>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style={{ fontWeight: 700 }}>DS 서버</td>
+                      <td className="mono">
+                        {status.ds.host} · {status.ds.mode} · {status.ds.latency_ms}ms
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style={{ fontWeight: 700 }}>로컬 캐시</td>
+                      <td className="mono">
+                        XML {status.cache.scenarios_xml} · VXML {status.cache.scenarios_vxml} · VCE {status.cache.voices_vce}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style={{ fontWeight: 700 }}>TTS 모듈</td>
+                      <td className="mono">{status.tts.provider} (M3 플러그인 인터페이스 분리됨)</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="studio-btn is-primary" onClick={() => setStatusModalOpen(false)}>
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Password Change Modal */}
       {pwModalOpen && (
         <div className="modal-backdrop" onClick={() => setPwModalOpen(false)}>
           <form className="modal-card" style={{ maxWidth: 400 }} onSubmit={handleChangePassword} onClick={(e) => e.stopPropagation()}>

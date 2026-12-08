@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Database, RefreshCw, Search, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Database, RefreshCw, Search, X } from 'lucide-react';
 import { api } from '../api/client';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
@@ -18,10 +18,14 @@ const MASTER_TABS: Array<{ value: MasterKind; label: string }> = [
   { value: 'db-history', label: 'DB이력' },
 ];
 
+const PAGE_SIZE = 100;
+
 export const MastersPage: React.FC = () => {
   const toast = useToast();
   const [kind, setKind] = useState<MasterKind>('devices');
   const [search, setSearch] = useState('');
+  const [siteFilter, setSiteFilter] = useState('');
+  const [page, setPage] = useState(1);
   const [data, setData] = useState<MasterTableResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [detailRow, setDetailRow] = useState<Record<string, unknown> | null>(null);
@@ -31,6 +35,7 @@ export const MastersPage: React.FC = () => {
       setLoading(true);
       try {
         setData(await api.masterTable(k, q));
+        setPage(1);
       } catch (err) {
         toast.push('err', err instanceof Error ? err.message : '마스터 테이블 조회 실패');
       } finally {
@@ -41,25 +46,71 @@ export const MastersPage: React.FC = () => {
   );
 
   useEffect(() => {
+    setSiteFilter('');
     load(kind, search);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind]);
 
-  const columns = data && data.items.length > 0
-    ? Object.keys(data.items[0]).filter((c) => c !== 'fields')
-    : [];
+  const siteOptions = useMemo(() => {
+    if (!data) return [];
+    const map = new Map<string, string>();
+    for (const r of data.items) {
+      if (r.site_code != null) {
+        map.set(String(r.site_code), String(r.site_name || `Site #${r.site_code}`));
+      }
+    }
+    return Array.from(map.entries()).sort((a, b) => Number(a[0]) - Number(b[0]));
+  }, [data]);
+
+  const filtered = useMemo(() => {
+    if (!data) return [];
+    if (!siteFilter) return data.items;
+    return data.items.filter((r) => String(r.site_code ?? '') === siteFilter);
+  }, [data, siteFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageItems = useMemo(
+    () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filtered, safePage]
+  );
+
+  const columns = data && data.items.length > 0 ? Object.keys(data.items[0]).filter((c) => c !== 'fields') : [];
+  const hasFields = Boolean(data?.items.some((r) => Array.isArray(r.fields)));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ fontWeight: 800, fontSize: 15 }}>마스터 조회</span>
-          {data && <span className="pill pill-chip mono">{data.table_name} · {data.total}건</span>}
+          {data && (
+            <span className="pill pill-chip mono">
+              {data.table_name} · {filtered.length.toLocaleString()}건
+            </span>
+          )}
         </div>
 
         <SegmentedTabs value={kind} onChange={setKind} items={MASTER_TABS} />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {siteOptions.length > 1 && (
+            <select
+              className="studio-select"
+              style={{ maxWidth: 160 }}
+              value={siteFilter}
+              onChange={(e) => {
+                setSiteFilter(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">전체 사이트 ({siteOptions.length})</option>
+              {siteOptions.map(([c, n]) => (
+                <option key={c} value={c}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -72,7 +123,7 @@ export const MastersPage: React.FC = () => {
               <input
                 type="text"
                 className="studio-input"
-                style={{ width: 200, paddingLeft: 28 }}
+                style={{ width: 185, paddingLeft: 28 }}
                 placeholder="키워드 필터"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -88,7 +139,7 @@ export const MastersPage: React.FC = () => {
         </div>
       </header>
 
-      <div className="studio-scroll">
+      <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {data && !data.oracle_connected ? (
           <div className="studio-card" style={{ padding: 26, display: 'flex', alignItems: 'center', gap: 14 }}>
             <div
@@ -111,72 +162,158 @@ export const MastersPage: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div className="studio-table-wrap">
-            <table className="studio-table">
-              <thead>
-                <tr>
-                  {columns.map((c) => (
-                    <th key={c} className="mono">
-                      {c.toUpperCase()}
-                    </th>
-                  ))}
-                  {data?.items.some((r) => Array.isArray(r.fields)) && <th style={{ width: 92 }}>하위 필드</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {!data || data.items.length === 0 ? (
+          <>
+            <div className="studio-table-wrap" style={{ flex: 1 }}>
+              <table className="studio-table">
+                <thead>
                   <tr>
-                    <td colSpan={Math.max(1, columns.length + 1)} style={{ textAlign: 'center', padding: 28, color: 'var(--muted)' }}>
-                      {loading ? '조회 중...' : '조회된 레코드가 없습니다.'}
-                    </td>
+                    {columns.map((c) => (
+                      <th key={c} className="mono">
+                        {c.toUpperCase()}
+                      </th>
+                    ))}
+                    {hasFields && <th style={{ width: 92 }}>구성 필드</th>}
                   </tr>
-                ) : (
-                  data.items.map((row, idx) => (
-                    <tr key={idx}>
-                      {columns.map((c) => {
-                        const val = row[c];
-                        const isTestFlag = c === 'is_test' && val === true;
-                        return (
-                          <td key={c} className="mono">
-                            {isTestFlag ? (
-                              <span className="pill pill-ok">TEST 전용</span>
-                            ) : typeof val === 'boolean' ? (
-                              val ? 'Y' : 'N'
-                            ) : (
-                              String(val ?? '-')
+                </thead>
+                <tbody>
+                  {pageItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={Math.max(1, columns.length + 1)} style={{ textAlign: 'center', padding: 28, color: 'var(--muted)' }}>
+                        {loading ? '조회 중...' : '조회된 레코드 없음'}
+                      </td>
+                    </tr>
+                  ) : (
+                    pageItems.map((row, idx) => (
+                      <tr key={idx}>
+                        {columns.map((c) => {
+                          const val = row[c];
+                          const isTestFlag = c === 'is_test' && val === true;
+                          const strVal = String(val ?? '-');
+                          const isLongExpr = c === 'uui_string' || c === 'send_packet_string';
+                          return (
+                            <td
+                              key={c}
+                              className="mono"
+                              style={
+                                isLongExpr
+                                  ? { maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+                                  : undefined
+                              }
+                              title={isLongExpr ? strVal : undefined}
+                            >
+                              {isTestFlag ? (
+                                <span className="pill pill-ok">TEST 전용</span>
+                              ) : typeof val === 'boolean' ? (
+                                val ? 'Y' : 'N'
+                              ) : (
+                                strVal
+                              )}
+                            </td>
+                          );
+                        })}
+                        {hasFields && (
+                          <td>
+                            {Array.isArray(row.fields) && (
+                              <button type="button" className="studio-btn is-sm is-primary" onClick={() => setDetailRow(row)}>
+                                필드 {row.fields.length}
+                              </button>
                             )}
                           </td>
-                        );
-                      })}
-                      {data.items.some((r) => Array.isArray(r.fields)) && (
-                        <td>
-                          {Array.isArray(row.fields) && (
-                            <button type="button" className="studio-btn is-sm" onClick={() => setDetailRow(row)}>
-                              필드 {row.fields.length}
-                            </button>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {totalPages > 1 && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+                <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filtered.length)} / {filtered.length.toLocaleString()}건
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="studio-btn is-sm"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    <ChevronLeft size={13} />
+                    이전
+                  </button>
+                  <span className="mono" style={{ fontSize: 12, fontWeight: 700, padding: '0 6px' }}>
+                    {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    className="studio-btn is-sm"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  >
+                    다음
+                    <ChevronRight size={13} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 
+      {/* Structured Field Table Modal */}
       {detailRow && (
         <div className="modal-backdrop" onClick={() => setDetailRow(null)}>
           <div className="modal-card is-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <span style={{ fontWeight: 700 }}>하위 필드 상세</span>
+              <span style={{ fontWeight: 700 }}>
+                필드 구조 · <span className="mono">{String(detailRow.uui_name || detailRow.packet_name || '')}</span> (
+                <span className="mono">{String(detailRow.uui_code || detailRow.packet_code || '')}</span>)
+              </span>
               <button type="button" className="studio-btn is-icon" onClick={() => setDetailRow(null)}>
                 <X size={15} />
               </button>
             </div>
-            <div className="modal-body">
-              <pre className="code-console">{JSON.stringify(detailRow, null, 2)}</pre>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {Boolean(detailRow.uui_string || detailRow.send_packet_string) && (
+                <pre className="code-console" style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                  {String(detailRow.uui_string || detailRow.send_packet_string)}
+                </pre>
+              )}
+              {Array.isArray(detailRow.fields) && detailRow.fields.length > 0 && (
+                <div className="studio-table-wrap">
+                  <table className="studio-table">
+                    <thead>
+                      <tr>
+                        <th>순서</th>
+                        <th>필드명</th>
+                        <th>값 / 변수</th>
+                        <th>길이</th>
+                        <th>유형</th>
+                        <th>설명</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(detailRow.fields as Array<Record<string, unknown>>).map((f, i) => (
+                        <tr key={i}>
+                          <td className="mono">{String(f.field_order ?? i)}</td>
+                          <td className="mono" style={{ fontWeight: 700 }}>
+                            {String(f.field_name ?? '-')}
+                          </td>
+                          <td className="mono">{String(f.field_val_name ?? '-')}</td>
+                          <td className="mono">{String(f.field_len ?? '-')}</td>
+                          <td>
+                            <span className={`pill mono ${f.field_val_kind === 'V' ? 'pill-chip' : 'pill-muted'}`}>
+                              {f.field_val_kind === 'V' ? '변수(V)' : '고정문자'}
+                            </span>
+                          </td>
+                          <td>{String(f.field_desc ?? '-')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
             <div className="modal-footer">
               <button type="button" className="studio-btn is-primary" onClick={() => setDetailRow(null)}>

@@ -32,6 +32,7 @@ frontend/.vite/
 
 # Oracle Instant Client (if installed locally for Thick mode)
 instantclient*/
+META-INF/
 
 # OS / IDE
 .DS_Store

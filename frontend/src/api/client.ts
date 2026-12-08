@@ -2,6 +2,7 @@ import {
   AuditLogDto,
   HolidayMatrixResponse,
   MasterTableResponse,
+  ScanProgressDto,
   ScanReportDto,
   ScenarioDetailDto,
   ScenarioTreeResponse,
@@ -119,9 +120,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ site_code, scenario_code, server_code, force_refresh }),
     }),
-  latestScan: () => request<{ has_report: boolean; report: ScanReportDto | null }>('/api/scenarios/scan/latest'),
-  runBatchScan: (payload: { force_refresh?: boolean; crawl_links?: boolean; max_crawl?: number }) =>
-    request<ScanReportDto>('/api/scenarios/scan', {
+  latestScan: () =>
+    request<{ has_report: boolean; report: ScanReportDto | null; progress?: ScanProgressDto }>(
+      '/api/scenarios/scan/latest'
+    ),
+  scanProgress: () => request<ScanProgressDto>('/api/scenarios/scan/progress'),
+  runBatchScan: (payload: { force_refresh?: boolean; crawl_links?: boolean; max_crawl?: number; background?: boolean }) =>
+    request<{ started?: boolean; progress?: ScanProgressDto } & Partial<ScanReportDto>>('/api/scenarios/scan', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

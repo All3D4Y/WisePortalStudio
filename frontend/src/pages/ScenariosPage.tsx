@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -11,6 +13,8 @@ import {
   FolderOpen,
   GitCompare,
   Network,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   Search,
   X,
@@ -25,6 +29,7 @@ import { LayoutMode } from '../utils/layout';
 
 interface ScenariosPageProps {
   requestedTarget?: { siteCode: number; scenarioCode: number; nodeKey?: string | null } | null;
+  activeAudioPath?: string | null;
   onConsumeTarget?: () => void;
   onPlayVoice: (filePath: string, scriptText?: string | null, recordCode?: number | null) => void;
 }
@@ -32,14 +37,47 @@ interface ScenariosPageProps {
 type ViewMode = 'canvas' | 'code';
 type CodeSubTab = 'diff' | 'xml' | 'compiled' | 'reference';
 
+const DiffCodeView: React.FC<{ text: string }> = ({ text }) => {
+  const lines = text.split('\n');
+  return (
+    <div className="code-console" style={{ flex: 1, margin: 0, padding: '8px 0' }}>
+      {lines.map((line, i) => {
+        const isAdd = line.startsWith('+') && !line.startsWith('+++');
+        const isDel = line.startsWith('-') && !line.startsWith('---');
+        const isHunk = line.startsWith('@@');
+        return (
+          <div
+            key={i}
+            style={{
+              padding: '0 12px',
+              background: isAdd
+                ? 'rgba(16, 185, 129, 0.16)'
+                : isDel
+                ? 'rgba(244, 63, 94, 0.16)'
+                : isHunk
+                ? 'rgba(114, 101, 255, 0.18)'
+                : 'transparent',
+              color: isAdd ? '#6ee7b7' : isDel ? '#fda4af' : isHunk ? '#c4b5fd' : 'var(--console-fg)',
+            }}
+          >
+            {line || ' '}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   requestedTarget,
+  activeAudioPath,
   onConsumeTarget,
   onPlayVoice,
 }) => {
   const toast = useToast();
   const [tree, setTree] = useState<ScenarioTreeResponse | null>(null);
   const [search, setSearch] = useState('');
+  const [treeCollapsed, setTreeCollapsed] = useState(false);
   const [expandedSites, setExpandedSites] = useState<Record<number, boolean>>({ 1: true });
   const [loadingTree, setLoadingTree] = useState(false);
 
@@ -51,12 +89,12 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('dagre-lr');
   const [codeTab, setCodeTab] = useState<CodeSubTab>('diff');
   const [showOrphans, setShowOrphans] = useState(true);
+  const [copied, setCopied] = useState(false);
 
   const [selectedNodeKey, setSelectedNodeKey] = useState<string | null>(null);
   const [focusNodeKey, setFocusNodeKey] = useState<string | null>(null);
   const [warningsModalOpen, setWarningsModalOpen] = useState(false);
 
-  // Direct DS GET input ("1-1")
   const [dsQuickInput, setDsQuickInput] = useState('');
   const [fetchingDs, setFetchingDs] = useState(false);
 
@@ -69,9 +107,11 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         if (res.sites.length > 0) {
           setExpandedSites((prev) => {
             const next = { ...prev };
-            res.sites.slice(0, 3).forEach((s) => {
-              if (next[s.site_code] === undefined) next[s.site_code] = true;
-            });
+            if (q.trim()) {
+              res.sites.forEach((s) => (next[s.site_code] = true));
+            } else if (Object.keys(next).length <= 1) {
+              res.sites.slice(0, 2).forEach((s) => (next[s.site_code] = true));
+            }
             return next;
           });
         }
@@ -112,9 +152,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     loadTree('').then((res) => {
       if (requestedTarget) return;
       const firstSce = res?.sites?.[0]?.groups?.[0]?.scenarios?.[0];
-      if (firstSce) {
-        openScenario(firstSce.site_code, firstSce.scenario_code);
-      }
+      if (firstSce) openScenario(firstSce.site_code, firstSce.scenario_code);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -125,11 +163,6 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     setViewMode('canvas');
     onConsumeTarget?.();
   }, [requestedTarget, openScenario, onConsumeTarget]);
-
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    loadTree(search);
-  };
 
   const handleDirectDsFetch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,7 +180,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       setSelectedPair({ site, scenario: sce });
       setSelectedNodeKey(null);
       setFocusNodeKey(null);
-      toast.push('ok', `DS GET 완료: ${site}-${sce}.xml (노드 ${d.stats.node_count})`);
+      toast.push('ok', `DS GET 완료 · ${site}-${sce}.xml (노드 ${d.stats.node_count})`);
       await loadTree(search);
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : 'DS 조회 실패');
@@ -160,6 +193,32 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     const m = fileName.match(/(\d+)-(\d+)/);
     if (!m) return;
     openScenario(Number(m[1]), Number(m[2]));
+  };
+
+  const toggleAllSites = (expand: boolean) => {
+    if (!tree) return;
+    const next: Record<number, boolean> = {};
+    tree.sites.forEach((s) => (next[s.site_code] = expand));
+    setExpandedSites(next);
+  };
+
+  const activeCodeText = useMemo(() => {
+    if (!detail) return '';
+    if (codeTab === 'diff') return detail.golden?.unified_diff || '차이 없음 (100% 일치)';
+    if (codeTab === 'compiled') return detail.compiled_vxml;
+    if (codeTab === 'reference') return detail.reference_vxml || detail.vxml_error || 'DS 원본 VXML 없음';
+    return detail.raw_xml;
+  }, [detail, codeTab]);
+
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(activeCodeText);
+      setCopied(true);
+      toast.push('ok', '클립보드에 복사 완료');
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.push('err', '복사 실패');
+    }
   };
 
   const selectedNode = useMemo(
@@ -181,8 +240,16 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       {/* Standard Sub-Header (62px) */}
       <header className="studio-subheader">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <span style={{ fontWeight: 800, fontSize: 15 }}>시나리오 뷰어</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <button
+            type="button"
+            className="studio-btn is-icon"
+            onClick={() => setTreeCollapsed((v) => !v)}
+            title={treeCollapsed ? '시나리오 목록 펼치기' : '시나리오 목록 접기'}
+          >
+            {treeCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+          </button>
+          <span style={{ fontWeight: 800, fontSize: 15, whiteSpace: 'nowrap' }}>시나리오 뷰어</span>
           {detail && (
             <>
               <span className="pill pill-chip mono">{detail.file_name}</span>
@@ -194,7 +261,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <SegmentedTabs
             value={viewMode}
             onChange={setViewMode}
@@ -217,7 +284,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           {detail?.golden && (
             <button
               type="button"
@@ -268,166 +335,199 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         </div>
       </header>
 
-      {/* Split Workspace: Left Tree + Center Canvas/Code + Right Inspector */}
+      {/* Split Workspace */}
       <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
-        {/* Left Tree Sidebar */}
-        <aside
-          style={{
-            width: 268,
-            flexShrink: 0,
-            borderRight: '1px solid var(--border)',
-            background: 'var(--surface)',
-            display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-          }}
-        >
-          {/* Search + Direct DS GET */}
-          <div style={{ padding: 10, borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 7 }}>
-            <form onSubmit={handleSearchSubmit} style={{ display: 'flex', gap: 5 }}>
-              <div style={{ position: 'relative', flex: 1 }}>
-                <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
+        {!treeCollapsed && (
+          <aside
+            style={{
+              width: 274,
+              flexShrink: 0,
+              borderRight: '1px solid var(--border)',
+              background: 'var(--surface)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <div style={{ padding: 10, borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 7 }}>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  loadTree(search);
+                }}
+                style={{ display: 'flex', gap: 5 }}
+              >
+                <div style={{ position: 'relative', flex: 1 }}>
+                  <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
+                  <input
+                    type="text"
+                    className="studio-input"
+                    style={{ width: '100%', paddingLeft: 28, height: 32, fontSize: 12 }}
+                    placeholder="시나리오 · 메모 · 멘트 · RSI"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </div>
+                <button type="submit" className="studio-btn is-sm" disabled={loadingTree}>
+                  검색
+                </button>
+              </form>
+
+              <form onSubmit={handleDirectDsFetch} style={{ display: 'flex', gap: 5 }}>
                 <input
                   type="text"
-                  className="studio-input"
-                  style={{ width: '100%', paddingLeft: 28, height: 32, fontSize: 12 }}
-                  placeholder="시나리오 · 메모 · 멘트 · RSI"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  className="studio-input mono"
+                  style={{ flex: 1, height: 30, fontSize: 11.5 }}
+                  placeholder="DS GET (예: 1-4)"
+                  value={dsQuickInput}
+                  onChange={(e) => setDsQuickInput(e.target.value)}
                 />
-              </div>
-              <button type="submit" className="studio-btn is-sm" disabled={loadingTree}>
-                검색
-              </button>
-            </form>
+                <button type="submit" className="studio-btn is-sm is-primary" disabled={fetchingDs || !dsQuickInput.trim()}>
+                  <Download size={12} />
+                  조회
+                </button>
+              </form>
 
-            <form onSubmit={handleDirectDsFetch} style={{ display: 'flex', gap: 5 }}>
-              <input
-                type="text"
-                className="studio-input mono"
-                style={{ flex: 1, height: 30, fontSize: 11.5 }}
-                placeholder="DS GET (예: 1-1)"
-                value={dsQuickInput}
-                onChange={(e) => setDsQuickInput(e.target.value)}
-              />
-              <button type="submit" className="studio-btn is-sm is-primary" disabled={fetchingDs || !dsQuickInput.trim()}>
-                <Download size={12} />
-                조회
-              </button>
-            </form>
-
-            {tree && (
-              <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)' }}>
-                <span>{tree.oracle_connected ? 'Oracle + DS' : 'DS 캐시 모드'}</span>
-                <span>
-                  {tree.site_count}개 사이트 · {tree.scenario_count}건
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Tree Scroll Area */}
-          <div style={{ flex: 1, overflowY: 'auto', padding: 8 }}>
-            {!tree && loadingTree && <div style={{ padding: 14, color: 'var(--muted)' }}>불러오는 중...</div>}
-            {tree && tree.sites.length === 0 && (
-              <div style={{ padding: 14, color: 'var(--muted)', fontSize: 12 }}>일치하는 시나리오가 없습니다.</div>
-            )}
-            {tree?.sites.map((site) => {
-              const isOpen = !!expandedSites[site.site_code];
-              return (
-                <div key={site.site_code} style={{ marginBottom: 4 }}>
-                  <button
-                    type="button"
-                    onClick={() => setExpandedSites((p) => ({ ...p, [site.site_code]: !p[site.site_code] }))}
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      padding: '6px 7px',
-                      border: 'none',
-                      borderRadius: 8,
-                      background: 'transparent',
-                      color: 'var(--text)',
-                      fontWeight: 700,
-                      fontSize: 12,
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                    }}
-                  >
-                    {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                    <FolderOpen size={13} style={{ color: 'var(--primary)' }} />
-                    <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {site.site_name}
-                    </span>
-                    <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                      #{site.site_code}
-                    </span>
-                  </button>
-
-                  {isOpen &&
-                    site.groups.map((grp) => (
-                      <div key={grp.group_code} style={{ paddingLeft: 14, marginTop: 2 }}>
-                        <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--muted)', padding: '3px 6px' }}>
-                          {grp.group_name} ({grp.scenarios.length})
-                        </div>
-                        {grp.scenarios.map((sc) => {
-                          const active =
-                            selectedPair?.site === sc.site_code && selectedPair?.scenario === sc.scenario_code;
-                          return (
-                            <button
-                              key={`${sc.site_code}-${sc.scenario_code}`}
-                              type="button"
-                              onClick={() => openScenario(sc.site_code, sc.scenario_code)}
-                              style={{
-                                width: '100%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                gap: 6,
-                                padding: '6px 8px',
-                                marginBottom: 2,
-                                borderRadius: 8,
-                                border: active ? '1px solid var(--primary)' : '1px solid transparent',
-                                background: active ? 'var(--chip-bg)' : 'transparent',
-                                color: active ? 'var(--chip-fg)' : 'var(--text)',
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                              }}
-                            >
-                              <div style={{ minWidth: 0, flex: 1 }}>
-                                <div className="mono" style={{ fontWeight: 700, fontSize: 11.5 }}>
-                                  {sc.site_code}-{sc.scenario_code}
-                                </div>
-                                <div
-                                  style={{
-                                    fontSize: 11,
-                                    color: active ? 'var(--chip-fg)' : 'var(--muted)',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    whiteSpace: 'nowrap',
-                                  }}
-                                >
-                                  {sc.scenario_name}
-                                </div>
-                              </div>
-                              {sc.warning_count ? (
-                                <span className="pill pill-warn mono" style={{ fontSize: 10, padding: '1px 6px' }}>
-                                  {sc.warning_count}
-                                </span>
-                              ) : null}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ))}
+              {tree && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted)' }}>
+                  <span className="mono">
+                    {tree.site_count}사이트 · {tree.scenario_count}건 (캐시 {tree.cached_count})
+                  </span>
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <button
+                      type="button"
+                      onClick={() => toggleAllSites(true)}
+                      style={{ border: 'none', background: 'transparent', color: 'var(--primary)', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      전체펼침
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleAllSites(false)}
+                      style={{ border: 'none', background: 'transparent', color: 'var(--muted)', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      접기
+                    </button>
+                  </div>
                 </div>
-              );
-            })}
-          </div>
-        </aside>
+              )}
+            </div>
 
-        {/* Center Pane: React Flow Canvas or Code/Diff View */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: 8 }}>
+              {!tree && loadingTree && <div style={{ padding: 14, color: 'var(--muted)' }}>불러오는 중...</div>}
+              {tree && tree.sites.length === 0 && (
+                <div style={{ padding: 14, color: 'var(--muted)', fontSize: 12 }}>일치하는 시나리오 없음</div>
+              )}
+              {tree?.sites.map((site) => {
+                const isOpen = !!expandedSites[site.site_code];
+                const siteTotal = site.groups.reduce((acc, g) => acc + g.scenarios.length, 0);
+                return (
+                  <div key={site.site_code} style={{ marginBottom: 4 }}>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedSites((p) => ({ ...p, [site.site_code]: !p[site.site_code] }))}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '6px 7px',
+                        border: 'none',
+                        borderRadius: 8,
+                        background: isOpen ? 'var(--surface-alt)' : 'transparent',
+                        color: 'var(--text)',
+                        fontWeight: 700,
+                        fontSize: 12,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      <FolderOpen size={13} style={{ color: 'var(--primary)', flexShrink: 0 }} />
+                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {site.site_name}
+                      </span>
+                      <span className="pill pill-muted mono" style={{ fontSize: 10, padding: '1px 6px' }}>
+                        {siteTotal}
+                      </span>
+                    </button>
+
+                    {isOpen &&
+                      site.groups.map((grp) => (
+                        <div key={grp.group_code} style={{ paddingLeft: 13, marginTop: 2 }}>
+                          <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--muted)', padding: '3px 6px' }}>
+                            {grp.group_name} ({grp.scenarios.length})
+                          </div>
+                          {grp.scenarios.map((sc) => {
+                            const active =
+                              selectedPair?.site === sc.site_code && selectedPair?.scenario === sc.scenario_code;
+                            return (
+                              <button
+                                key={`${sc.site_code}-${sc.scenario_code}`}
+                                type="button"
+                                onClick={() => openScenario(sc.site_code, sc.scenario_code)}
+                                style={{
+                                  width: '100%',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 6,
+                                  padding: '6px 8px',
+                                  marginBottom: 2,
+                                  borderRadius: 8,
+                                  border: active ? '1px solid var(--primary)' : '1px solid transparent',
+                                  background: active ? 'var(--chip-bg)' : 'transparent',
+                                  color: active ? 'var(--chip-fg)' : 'var(--text)',
+                                  cursor: 'pointer',
+                                  textAlign: 'left',
+                                }}
+                              >
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                    <span
+                                      style={{
+                                        width: 6,
+                                        height: 6,
+                                        borderRadius: 999,
+                                        background: sc.cached ? 'var(--ok-fg)' : 'var(--border)',
+                                        flexShrink: 0,
+                                      }}
+                                    />
+                                    <span className="mono" style={{ fontWeight: 700, fontSize: 11.5 }}>
+                                      {sc.site_code}-{sc.scenario_code}
+                                    </span>
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: 11,
+                                      color: active ? 'var(--chip-fg)' : 'var(--muted)',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                      paddingLeft: 11,
+                                    }}
+                                  >
+                                    {sc.scenario_name}
+                                  </div>
+                                </div>
+                                {sc.match_reasons.length > 0 && (
+                                  <span className="pill pill-chip" style={{ fontSize: 9.5, padding: '1px 5px' }}>
+                                    {sc.match_reasons[0]}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
+        {/* Center Pane */}
         <main style={{ flex: 1, minWidth: 0, position: 'relative', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           {loadingDetail && (
             <div
@@ -448,7 +548,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
           {!detail ? (
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}>
-              좌측 목록에서 시나리오를 선택하거나 DS 코드(예: 1-1)를 조회하세요.
+              시나리오 미선택
             </div>
           ) : viewMode === 'canvas' ? (
             <ScenarioCanvas
@@ -457,6 +557,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               showOrphans={showOrphans}
               selectedNodeKey={selectedNodeKey}
               focusNodeKey={focusNodeKey}
+              activeAudioPath={activeAudioPath}
               onSelectNode={(k) => {
                 setSelectedNodeKey(k);
                 setFocusNodeKey(k);
@@ -477,33 +578,37 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                     { value: 'xml', label: '설계 원본 XML' },
                   ]}
                 />
-                {detail.golden && (
-                  <div className="mono" style={{ display: 'flex', gap: 6, fontSize: 11.5 }}>
-                    <span className="pill pill-ok">정확 {detail.golden.exact_match_forms}</span>
-                    {detail.golden.oracle_deferred_forms > 0 && (
-                      <span className="pill pill-chip">DB참조대기 {detail.golden.oracle_deferred_forms}</span>
-                    )}
-                    {detail.golden.diff_forms > 0 && (
-                      <span className="pill pill-err">차이 {detail.golden.diff_forms}</span>
-                    )}
-                  </div>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {detail.golden && (
+                    <div className="mono" style={{ display: 'flex', gap: 6, fontSize: 11.5 }}>
+                      <span className="pill pill-ok">정확 {detail.golden.exact_match_forms}</span>
+                      {detail.golden.oracle_deferred_forms > 0 && (
+                        <span className="pill pill-chip">DB참조대기 {detail.golden.oracle_deferred_forms}</span>
+                      )}
+                      {detail.golden.diff_forms > 0 && (
+                        <span className="pill pill-err">차이 {detail.golden.diff_forms}</span>
+                      )}
+                    </div>
+                  )}
+                  <button type="button" className="studio-btn is-sm" onClick={copyCode}>
+                    {copied ? <Check size={13} /> : <Copy size={13} />}
+                    {copied ? '복사됨' : '복사'}
+                  </button>
+                </div>
               </div>
 
-              <pre className="code-console" style={{ flex: 1, margin: 0 }}>
-                {codeTab === 'diff'
-                  ? detail.golden?.unified_diff || '차이 없음 (100% 일치)'
-                  : codeTab === 'compiled'
-                  ? detail.compiled_vxml
-                  : codeTab === 'reference'
-                  ? detail.reference_vxml || detail.vxml_error || 'DS 원본 VXML 없음'
-                  : detail.raw_xml}
-              </pre>
+              {codeTab === 'diff' ? (
+                <DiffCodeView text={activeCodeText} />
+              ) : (
+                <pre className="code-console" style={{ flex: 1, margin: 0 }}>
+                  {activeCodeText}
+                </pre>
+              )}
             </div>
           )}
         </main>
 
-        {/* Right Inspector Drawer (Progressive Disclosure on node selection) */}
+        {/* Right Inspector Drawer */}
         {selectedNode && detail && viewMode === 'canvas' && (
           <NodeInspector
             node={selectedNode}

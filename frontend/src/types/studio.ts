@@ -207,6 +207,8 @@ export interface VoiceUsageItem {
 }
 
 export interface VoiceCatalogItem {
+  site_code?: number | null;
+  site_name?: string;
   record_file_code: number | null;
   file_path: string;
   record_dir: string;
@@ -227,6 +229,7 @@ export interface VoiceCatalogResponse {
 export interface HolidayMatrixResponse {
   oracle_connected: boolean;
   year: string;
+  available_years?: string[];
   site_count?: number;
   date_count?: number;
   sites: Array<{ site_code: number; site_name: string }>;
@@ -240,6 +243,17 @@ export interface HolidayMatrixResponse {
     cells: Record<string, { holiday_type: string; type_label: string; desc: string }>;
   }>;
   message?: string;
+}
+
+export interface ScanProgressDto {
+  running: boolean;
+  done: number;
+  total: number;
+  current_file: string;
+  started_at: string | null;
+  finished_at: string | null;
+  last_error: string | null;
+  last_report_id: number | null;
 }
 
 export interface MasterTableResponse {
