@@ -174,6 +174,24 @@ def compile_node_form(
         safe_memo = node.memo.replace("--", "- -")
         lines.append(f"    <!--{safe_memo}-->")
 
+    # Universal Deotis <servicecode ... /> tag whenever COMMON/itemservicecode is set
+    svc_code = (node.common.get("itemservicecode") or "").strip()
+    if svc_code:
+        svc_name = node.common.get("itemservicename", "")
+        trace = (node.common.get("itemCTILink", "false") or "false").lower()
+        svc_dn = node.common.get("itemDN", "")
+        svc_ani = node.common.get("itemANI", "")
+        svc_dig = node.common.get("itemDigitAtService", "")
+        svc_rsn = node.common.get("itemReasonAtService", "0")
+        svc_dst = node.common.get("itemQueueNumToAgent", "0")
+        svc_uui = node.common.get("itemPopupInfoToAgent", "")
+        lines.append(
+            f'    <servicecode name="{_xml_attr(svc_code)}" desc="{_xml_attr(svc_name)}" '
+            f'traceinfo="{_xml_attr(trace)}" dn="{_xml_attr(svc_dn)}" ani="{_xml_attr(svc_ani)}" '
+            f'digits="{_xml_attr(svc_dig)}" reason="{_xml_attr(svc_rsn)}" '
+            f'dest="{_xml_attr(svc_dst)}" uui="{_xml_attr(svc_uui)}" />'
+        )
+
     tk = node.tablekind
     next_edge = next((e for e in out_edges if e.tag_type == "N"), out_edges[0] if out_edges else None)
 
@@ -207,12 +225,15 @@ def compile_node_form(
         bs = _bargein_bool(pv.get("BargeinSwitch", "0"), "false")
         bd = _bargein_bool(pv.get("BargeinDTMF", "1"), "true")
 
+        pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
+        audio_lines, sayas_vars = _render_voice_items(pv_voices, "        ", bargein_switch=bs, bargein_dtmf=bd)
+        for sv in sayas_vars:
+            lines.append(f'    <value name="{_xml_attr(sv)}" />')
+
         lines.append('    <property name="maxdigits" value="1" />')
         lines.append(f'    <property name="timeout" value="{_xml_attr(max_time)}s" />')
         lines.append(f'    <property name="count" value="{_xml_attr(max_count)}" />')
         lines.append(f'    <prompt bargein="{bargein}">')
-        pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
-        audio_lines, _ = _render_voice_items(pv_voices, "        ", bargein_switch=bs, bargein_dtmf=bd)
         if audio_lines:
             lines.append(f'      <block clear="{clear}">')
             lines.extend(audio_lines)
@@ -247,19 +268,20 @@ def compile_node_form(
         end_action = f'        <goto next="#{_xml_attr(over_edge.target)}" />' if over_edge else "        <disconnect />"
 
         # <nomatch>
-        lines.append("    <nomatch>")
-        lines.append("      <repromptend>")
-        lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
-        lines.append(end_action)
-        lines.append("      </repromptend>")
-        if err_time_default_v or err_input_v:
-            lines.append("      <if cond=\"DIGIT_STOPREASON == 'TIMEOUT'\">")
-            lines.extend(_render_audio_tags(err_time_default_v or err_input_v, "        "))
-            lines.append("        <else />")
-            lines.extend(_render_audio_tags(err_input_v, "        "))
-            lines.append("      </if>")
-        lines.append("      <reprompt />")
-        lines.append("    </nomatch>")
+        if err_input_v or err_time_default_v or err_count_v:
+            lines.append("    <nomatch>")
+            lines.append("      <repromptend>")
+            lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
+            lines.append(end_action)
+            lines.append("      </repromptend>")
+            if err_time_default_v or err_input_v:
+                lines.append("      <if cond=\"DIGIT_STOPREASON == 'TIMEOUT'\">")
+                lines.extend(_render_audio_tags(err_time_default_v or err_input_v, "        "))
+                lines.append("        <else />")
+                lines.extend(_render_audio_tags(err_input_v, "        "))
+                lines.append("      </if>")
+            lines.append("      <reprompt />")
+            lines.append("    </nomatch>")
 
         # <noinput>
         lines.append("    <noinput>")
@@ -332,19 +354,20 @@ def compile_node_form(
         lines.append("      <reprompt />")
         lines.append("    </noinput>")
 
-        lines.append("    <nomatch>")
-        lines.append("      <repromptend>")
-        lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
-        lines.append(end_action)
-        lines.append("      </repromptend>")
-        if err_time_default_v or err_input_v:
-            lines.append("      <if cond=\"DIGIT_STOPREASON == 'TIMEOUT'\">")
-            lines.extend(_render_audio_tags(err_time_default_v or err_input_v, "        "))
-            lines.append("        <else />")
-            lines.extend(_render_audio_tags(err_input_v, "        "))
-            lines.append("      </if>")
-        lines.append("      <reprompt />")
-        lines.append("    </nomatch>")
+        if err_input_v or err_time_default_v or err_count_v:
+            lines.append("    <nomatch>")
+            lines.append("      <repromptend>")
+            lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
+            lines.append(end_action)
+            lines.append("      </repromptend>")
+            if err_time_default_v or err_input_v:
+                lines.append("      <if cond=\"DIGIT_STOPREASON == 'TIMEOUT'\">")
+                lines.extend(_render_audio_tags(err_time_default_v or err_input_v, "        "))
+                lines.append("        <else />")
+                lines.extend(_render_audio_tags(err_input_v, "        "))
+                lines.append("      </if>")
+            lines.append("      <reprompt />")
+            lines.append("    </nomatch>")
 
         lines.append("    <filled>")
         lines.append(f'      <assign name="{_xml_attr(var_name)}" expr="inputdigit" />')

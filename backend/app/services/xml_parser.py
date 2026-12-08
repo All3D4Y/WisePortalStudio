@@ -474,7 +474,9 @@ def parse_scenario_xml(
             if raw_memo in PLACEHOLDER_MEMOS:
                 raw_memo = ""
 
-            comp_el = comp_by_key_kind.get((key, tk)) or comp_by_key.get(key)
+            comp_el = comp_by_key_kind.get((key, tk))
+            if comp_el is None:
+                comp_el = comp_by_key.get(key)
             common: Dict[str, str] = {}
             props: Dict[str, Dict[str, str]] = {}
             voices: List[VoiceRef] = []
