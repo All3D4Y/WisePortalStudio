@@ -377,7 +377,7 @@ export class GroupNodesCommand implements EditorCommand {
 
   constructor(nodeKeys: string[], name: string, groupId?: string) {
     const id = groupId || `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    this.group = { id, name: name.trim() || '그룹', nodeKeys: Array.from(new Set(nodeKeys)) };
+    this.group = { id, name: name.trim() || '그룹', nodeKeys: Array.from(new Set(nodeKeys)), collapsed: false };
     this.label = `그룹 묶기 (${this.group.name})`;
   }
 
@@ -426,13 +426,13 @@ export class UngroupNodesCommand implements EditorCommand {
 export class UpdateGroupCommand implements EditorCommand {
   readonly label: string;
   private readonly groupId: string;
-  private readonly patch: Partial<Pick<ScenarioGroupMeta, 'name' | 'color'>>;
+  private readonly patch: Partial<Pick<ScenarioGroupMeta, 'name' | 'color' | 'collapsed'>>;
   private prevGroup: ScenarioGroupMeta | null = null;
 
-  constructor(groupId: string, patch: Partial<Pick<ScenarioGroupMeta, 'name' | 'color'>>) {
+  constructor(groupId: string, patch: Partial<Pick<ScenarioGroupMeta, 'name' | 'color' | 'collapsed'>>, label?: string) {
     this.groupId = groupId;
     this.patch = { ...patch };
-    this.label = `그룹 설정 수정`;
+    this.label = label || (patch.collapsed !== undefined ? (patch.collapsed ? '그룹 접기' : '그룹 펼치기') : '그룹 설정 수정');
   }
 
   execute(state: EditorGraphState): EditorGraphState {

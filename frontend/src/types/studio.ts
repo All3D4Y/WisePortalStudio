@@ -219,6 +219,7 @@ export interface ScenarioGroupMeta {
   name: string;
   nodeKeys: string[];
   color?: string;
+  collapsed?: boolean;
 }
 
 export interface ScenarioPresetDto {

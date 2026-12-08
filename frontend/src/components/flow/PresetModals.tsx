@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BookmarkPlus,
+  Network,
   Plus,
   Save,
   Sparkles,
@@ -10,6 +11,8 @@ import {
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { ScenarioEdgeDto, ScenarioNodeDto, ScenarioPresetDto } from '../../types/studio';
+import { EditorMasterPickers } from './NodeInspector';
+import { PresetVisualEditorModal } from './PresetVisualEditorModal';
 
 const PRESET_CATEGORIES = ['운영시간', '메뉴', '라우팅', '콜백', '사용자 정의'];
 
@@ -212,6 +215,10 @@ export const SavePresetModal: React.FC<SavePresetModalProps> = ({
 interface PresetManagerModalProps {
   presets: ScenarioPresetDto[];
   isEditMode: boolean;
+  siteCode: number;
+  masters: EditorMasterPickers;
+  dnisList: string[];
+  onPlayVoice: (filePath: string, scriptText?: string | null, recordCode?: number | null) => void;
   onRefresh: () => Promise<void>;
   onInsertPreset?: (preset: ScenarioPresetDto) => void;
   onClose: () => void;
@@ -220,11 +227,16 @@ interface PresetManagerModalProps {
 export const PresetManagerModal: React.FC<PresetManagerModalProps> = ({
   presets,
   isEditMode,
+  siteCode,
+  masters,
+  dnisList,
+  onPlayVoice,
   onRefresh,
   onInsertPreset,
   onClose,
 }) => {
   const [selectedId, setSelectedId] = useState<number | null>(presets[0]?.id ?? null);
+  const [visualEditorTarget, setVisualEditorTarget] = useState<{ mode: 'create' } | { mode: 'edit'; preset: ScenarioPresetDto } | null>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [catDraft, setCatDraft] = useState('사용자 정의');
   const [descDraft, setDescDraft] = useState('');
@@ -317,9 +329,19 @@ export const PresetManagerModal: React.FC<PresetManagerModalProps> = ({
               padding: 8,
               display: 'flex',
               flexDirection: 'column',
-              gap: 4,
+              gap: 6,
             }}
           >
+            <button
+              type="button"
+              className="studio-btn is-sm is-primary"
+              style={{ width: '100%', justifyContent: 'center', height: 32, fontWeight: 700 }}
+              onClick={() => setVisualEditorTarget({ mode: 'create' })}
+            >
+              <Plus size={13} />
+              새 커스텀 프리셋 만들기
+            </button>
+
             {presets.length === 0 && (
               <div style={{ padding: 14, fontSize: 12, color: 'var(--muted)', textAlign: 'center' }}>
                 저장된 프리셋이 없습니다.
@@ -563,6 +585,28 @@ export const PresetManagerModal: React.FC<PresetManagerModalProps> = ({
             )}
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
+            {selected && (
+              <button
+                type="button"
+                className="studio-btn"
+                onClick={() =>
+                  setVisualEditorTarget({
+                    mode: 'edit',
+                    preset: {
+                      ...selected,
+                      name: nameDraft.trim() || selected.name,
+                      category: catDraft,
+                      description: descDraft.trim(),
+                      nodes: nodesDraft,
+                      edges: edgesDraft,
+                    },
+                  })
+                }
+              >
+                <Network size={13} />
+                비주얼 흐름 편집
+              </button>
+            )}
             {selected && isEditMode && onInsertPreset && (
               <button
                 type="button"
@@ -593,6 +637,24 @@ export const PresetManagerModal: React.FC<PresetManagerModalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Embedded Visual Popup Editor for Creating / Editing Custom Presets */}
+      {visualEditorTarget && (
+        <PresetVisualEditorModal
+          preset={visualEditorTarget.mode === 'edit' ? visualEditorTarget.preset : null}
+          siteCode={siteCode}
+          masters={masters}
+          dnisList={dnisList}
+          onPlayVoice={onPlayVoice}
+          onSaved={async (saved) => {
+            setVisualEditorTarget(null);
+            await onRefresh();
+            setSelectedId(saved.id);
+            setMsg({ tone: 'ok', text: `프리셋 "${saved.name}" 저장 완료` });
+          }}
+          onClose={() => setVisualEditorTarget(null)}
+        />
+      )}
     </div>
   );
 };

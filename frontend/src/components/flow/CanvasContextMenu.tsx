@@ -9,6 +9,8 @@ import {
   EyeOff,
   GitBranchPlus,
   Layers,
+  Maximize2,
+  Minimize2,
   Settings2,
   Sparkles,
   Trash2,
@@ -28,6 +30,7 @@ interface CanvasContextMenuProps {
   target: ContextMenuTarget;
   presets: ScenarioPresetDto[];
   hasClipboard: boolean;
+  hidePresetsSubmenu?: boolean;
   missingHolidayOnNode?: boolean;
   onClose: () => void;
   onAddNodeAt: (tablekind: number, flowPos: { x: number; y: number }) => void;
@@ -46,6 +49,7 @@ interface CanvasContextMenuProps {
   onGroupNodes: (nodeKeys: string[]) => void;
   onSaveSelectionAsPreset: (nodeKeys: string[], defaultName?: string) => void;
   onInspectGroup: (groupId: string) => void;
+  onToggleGroupCollapse: (groupId: string) => void;
   onUngroup: (groupId: string) => void;
   onDuplicateGroup: (groupId: string) => void;
   onCopyGroup: (groupId: string) => void;
@@ -133,6 +137,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   target,
   presets,
   hasClipboard,
+  hidePresetsSubmenu = false,
   missingHolidayOnNode,
   onClose,
   onAddNodeAt,
@@ -147,6 +152,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   onGroupNodes,
   onSaveSelectionAsPreset,
   onInspectGroup,
+  onToggleGroupCollapse,
   onUngroup,
   onDuplicateGroup,
   onCopyGroup,
@@ -272,7 +278,8 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
           </div>
 
           {/* Side Flyout: Presets */}
-          <div style={{ position: 'relative' }} onMouseEnter={() => setActiveSubmenu('preset')}>
+          {!hidePresetsSubmenu && (
+            <div style={{ position: 'relative' }} onMouseEnter={() => setActiveSubmenu('preset')}>
             <button
               type="button"
               className="ctx-menu-item"
@@ -335,6 +342,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               </SideFlyout>
             )}
           </div>
+          )}
 
           {hasClipboard && (
             <>
@@ -592,6 +600,21 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             <span className="mono">{target.group.nodeKeys.length}노드</span>
           </div>
           <div style={dividerStyle} />
+
+          <button
+            type="button"
+            className="ctx-menu-item"
+            style={menuItemStyle}
+            onClick={() => {
+              onToggleGroupCollapse(target.group.id);
+              onClose();
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 600, color: 'var(--primary)' }}>
+              {target.group.collapsed ? <Maximize2 size={13} /> : <Minimize2 size={13} />}
+              {target.group.collapsed ? '그룹 펼치기' : '그룹 접기'}
+            </span>
+          </button>
 
           <button
             type="button"

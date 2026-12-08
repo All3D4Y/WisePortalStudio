@@ -8,26 +8,21 @@ import {
   Copy,
   CopyPlus,
   Download,
-  Edit3,
   FileCode2,
   FilePlus2,
   FolderOpen,
   GitCompare,
   History,
   Info,
-  Lock,
   MoreHorizontal,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
-  Redo2,
   RefreshCw,
   RotateCcw,
-  Save,
   Search,
   Server,
   Sparkles,
-  Undo2,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
@@ -39,6 +34,11 @@ import {
   PresetManagerModal,
   SavePresetModal,
 } from '../components/flow/PresetModals';
+import {
+  ExitEditConfirmModal,
+  SaveCompareModal,
+  SaveDecisionModal,
+} from '../components/flow/SaveWorkflowModals';
 import { ScenarioCanvas } from '../components/flow/ScenarioCanvas';
 import {
   CopyScenarioModal,
@@ -184,8 +184,13 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   const [showOrphans, setShowOrphans] = useState(true);
   const [selectedNodeKey, setSelectedNodeKey] = useState<string | null>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [selectedGroupMemberKey, setSelectedGroupMemberKey] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [focusNodeKey, setFocusNodeKey] = useState<string | null>(null);
+
+  // Save decision/compare flow (#8) & exit edit mode confirmation (#4)
+  const [saveModalPhase, setSaveModalPhase] = useState<'closed' | 'confirm' | 'compare'>('closed');
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
 
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [warningsModalOpen, setWarningsModalOpen] = useState(false);
@@ -422,10 +427,13 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           : saved
       );
       editor.markSaved();
+      setSaveModalPhase('closed');
       toast.push('ok', `로컬 초안 저장 완료 (${detail.file_name})`);
       loadTree(search);
+      return true;
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '로컬 초안 저장 실패');
+      return false;
     } finally {
       setSavingDraft(false);
     }
@@ -706,6 +714,16 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     [editor, isEditMode]
   );
 
+  const handleToggleGroupCollapse = useCallback(
+    (groupId: string) => {
+      if (!editor.graph || !isEditMode) return;
+      const grp = editor.graph.groups.find((g) => g.id === groupId);
+      if (!grp) return;
+      editor.execute(new UpdateGroupCommand(groupId, { collapsed: !grp.collapsed }));
+    },
+    [editor, isEditMode]
+  );
+
   const handleUngroup = useCallback(
     (groupId: string) => {
       if (!editor.graph || !isEditMode) return;
@@ -855,8 +873,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
   // Read-only live preview compile (XML + VXML Diff)
   const runPreviewCompile = useCallback(
-    async (switchToCode = true) => {
-      if (!detail || !editor.graph) return;
+    async (switchToCode = true): Promise<PreviewCompileResponse | null> => {
+      if (!detail || !editor.graph) return null;
       setCompilingPreview(true);
       try {
         const res = await api.previewCompile({
@@ -878,8 +896,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         } else {
           toast.push('warn', res.vxml_parse_error || '검증 오류 항목이 있습니다.');
         }
+        return res;
       } catch (err) {
         toast.push('err', err instanceof Error ? err.message : '미리보기 컴파일 실패');
+        return null;
       } finally {
         setCompilingPreview(false);
       }
@@ -1145,21 +1165,21 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* Calm 3-Zone Single-Row Editor Header (Center = Icon-Only Undo / Redo, guaranteed zero overlap) */}
+      {/* Calm Single-Row Top Header (Edit/Save/Exit & Undo/Redo live cleanly inside the Editor Canvas!) */}
       <header
         className="studio-subheader"
         style={{
           minHeight: 46,
-          padding: '6px 10px',
-          display: 'grid',
-          gridTemplateColumns: 'auto minmax(68px, 1fr) auto',
+          padding: '6px 12px',
+          display: 'flex',
           alignItems: 'center',
-          gap: 6,
+          justifyContent: 'space-between',
+          gap: 8,
           flexWrap: 'nowrap',
         }}
       >
-        {/* Left Zone: Tree toggle + Active File + Server + View/Edit Mode Toggle */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, justifySelf: 'start', maxWidth: '100%' }}>
+        {/* Left Zone: Tree toggle + Active File + Dirty pill + 3-Server Selector */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
           <button
             type="button"
             className="studio-btn is-sm is-icon"
@@ -1205,8 +1225,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             </button>
           )}
 
-          {!isEditMode && editor.isDirty && (
-            <span className="pill pill-warn" style={{ fontSize: 10, padding: '2px 6px', flexShrink: 0 }}>
+          {editor.isDirty && (
+            <span className="pill pill-warn" style={{ fontSize: 10.5, padding: '2px 7px', flexShrink: 0 }}>
               ● 수정
             </span>
           )}
@@ -1214,7 +1234,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           {/* 3-Server Selector */}
           <select
             className="studio-select mono"
-            style={{ height: 28, fontSize: 11, padding: '0 4px', flexShrink: 0 }}
+            style={{ height: 28, fontSize: 11.5, padding: '0 6px', flexShrink: 0 }}
             value={serverCode}
             onChange={(e) => {
               const nextSrv = Number(e.target.value);
@@ -1231,102 +1251,20 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               </option>
             ))}
           </select>
-
-          {/* View Mode vs Edit Mode Switcher */}
-          {detail && !isEditMode && (
-            <button
-              type="button"
-              className="studio-btn is-sm is-primary"
-              style={{ padding: '0 8px', flexShrink: 0 }}
-              onClick={() => {
-                setIsEditMode(true);
-                toast.push('ok', '편집 모드 활성화 · 우클릭으로 노드/프리셋을 추가할 수 있습니다.');
-              }}
-              title="편집 모드로 전환"
-            >
-              <Edit3 size={12} />
-              수정
-            </button>
-          )}
-
-          {detail && isEditMode && (
-            <>
-              <button
-                type="button"
-                className="studio-btn is-sm is-primary"
-                style={{ padding: '0 8px', flexShrink: 0 }}
-                disabled={savingDraft || !editor.isDirty}
-                onClick={handleSaveLocalDraft}
-                title="로컬 초안으로 저장 (실서버 반영 없음)"
-              >
-                <Save size={12} />
-                {savingDraft ? '저장...' : '저장'}
-                {editor.isDirty && (
-                  <span
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: 999,
-                      background: '#fde047',
-                      display: 'inline-block',
-                    }}
-                  />
-                )}
-              </button>
-              <button
-                type="button"
-                className="studio-btn is-sm"
-                style={{ padding: '0 8px', flexShrink: 0 }}
-                onClick={() => setIsEditMode(false)}
-                title="조회 모드로 전환 (잠금)"
-              >
-                <Lock size={11} />
-                조회
-              </button>
-            </>
-          )}
         </div>
 
-        {/* Center Zone: Icon-Only Undo / Redo Buttons with Hover-Only Text ("되돌리기" / "다시실행") */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 4,
-            justifySelf: 'center',
-            padding: '2px 4px',
-            borderRadius: 9,
-            background: 'var(--surface-alt)',
-            border: '1px solid var(--border)',
-          }}
-        >
+        {/* Right Zone: Quick Preset Manager Entry (#6) + Canvas|Diff + Verify + Warnings + More Menu */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <button
             type="button"
-            className="studio-btn is-sm is-icon wise-icon-tooltip"
-            data-tip="되돌리기"
-            aria-label="되돌리기"
-            style={{ border: 'none', background: 'transparent', width: 28, height: 26 }}
-            disabled={!isEditMode || !editor.canUndo}
-            onClick={handleUndo}
+            className="studio-btn is-sm"
+            onClick={() => setPresetManagerOpen(true)}
+            title="프리셋 관리 · 커스텀 프리셋 비주얼 제작"
           >
-            <Undo2 size={14} />
+            <Sparkles size={12} style={{ color: 'var(--primary)' }} />
+            프리셋
           </button>
-          <div style={{ width: 1, height: 14, background: 'var(--border)' }} />
-          <button
-            type="button"
-            className="studio-btn is-sm is-icon wise-icon-tooltip"
-            data-tip="다시실행"
-            aria-label="다시실행"
-            style={{ border: 'none', background: 'transparent', width: 28, height: 26 }}
-            disabled={!isEditMode || !editor.canRedo}
-            onClick={handleRedo}
-          >
-            <Redo2 size={14} />
-          </button>
-        </div>
 
-        {/* Right Zone: Canvas|Diff + Verify + Warnings + More Menu */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, justifySelf: 'end', flexShrink: 0 }}>
           <SegmentedTabs
             value={viewMode}
             onChange={(nextMode) => {
@@ -1646,8 +1584,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                     setMoreMenuOpen(false);
                     if (window.confirm('현재 수정 내용을 모두 취소하고 불러온 시점으로 되돌릴까요?')) {
                       editor.resetToBaseline();
+                      setLoadToken((t) => t + 1);
                       setSelectedNodeKey(null);
                       setSelectedGroupId(null);
+                      setSelectedGroupMemberKey(null);
                       setSelectedEdgeId(null);
                       toast.push('ok', '초기 상태로 되돌렸습니다.');
                     }
@@ -1941,6 +1881,11 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             <ScenarioCanvas
               scenarioIdKey={`${detail.file_name}@srv${serverCode}@v${loadToken}`}
               isEditMode={isEditMode}
+              isDirty={editor.isDirty}
+              savingDraft={savingDraft}
+              canUndo={editor.canUndo}
+              canRedo={editor.canRedo}
+              inspectorOpen={Boolean((selectedNode && !selectedGroup) || selectedGroup || selectedEdge)}
               graph={graph}
               presets={presets}
               showOrphans={showOrphans}
@@ -1951,10 +1896,25 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               focusNodeKey={focusNodeKey}
               activeAudioPath={activeAudioPath}
               hasClipboard={Boolean(editor.clipboard)}
+              onEnterEditMode={() => {
+                setIsEditMode(true);
+                toast.push('ok', '편집 모드 활성화 · 우클릭으로 노드/프리셋을 추가할 수 있습니다.');
+              }}
+              onRequestSave={() => setSaveModalPhase('confirm')}
+              onRequestExitEditMode={() => {
+                if (editor.isDirty) {
+                  setExitConfirmOpen(true);
+                } else {
+                  setIsEditMode(false);
+                }
+              }}
               onSelectNode={(k) => {
                 setSelectedNodeKey(k);
               }}
-              onSelectGroup={(gid) => setSelectedGroupId(gid)}
+              onSelectGroup={(gid, memberKey) => {
+                setSelectedGroupId(gid);
+                setSelectedGroupMemberKey(memberKey ?? null);
+              }}
               onSelectEdge={(id) => setSelectedEdgeId(id)}
               onPlayVoice={onPlayVoice}
               onJumpScenario={handleJumpScenarioFile}
@@ -1969,6 +1929,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               onPasteAt={handlePasteAt}
               onDeleteNodes={handleDeleteNodes}
               onGroupNodes={handleGroupNodes}
+              onToggleGroupCollapse={handleToggleGroupCollapse}
               onSaveSelectionAsPreset={(keys, defaultName) => setSavePresetTarget({ nodeKeys: keys, defaultName })}
               onUngroup={handleUngroup}
               onDuplicateGroup={handleDuplicateGroup}
@@ -2068,6 +2029,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               compiledForms={detail.compiled_forms}
               masters={siteMasters}
               readOnly={!isEditMode}
+              initialMemberKey={selectedGroupMemberKey}
+              onToggleCollapse={handleToggleGroupCollapse}
               onRenameGroup={handleRenameGroup}
               onUngroup={handleUngroup}
               onDuplicateGroup={handleDuplicateGroup}
@@ -2161,17 +2124,71 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         />
       )}
 
-      {/* Preset Manager & Editor Modal */}
+      {/* Preset Manager & Visual Custom Preset Editor Modal */}
       {presetManagerOpen && (
         <PresetManagerModal
           presets={presets}
           isEditMode={isEditMode}
+          siteCode={detail?.site_code ?? 1}
+          masters={siteMasters}
+          dnisList={siteDnisList}
+          onPlayVoice={onPlayVoice}
           onRefresh={loadPresets}
           onInsertPreset={(p) => {
             const anchor = graph?.nodes[graph.nodes.length - 1];
             handleInsertPresetAt(p, anchor ? { x: anchor.x + 220, y: anchor.y + 40 } : { x: 260, y: 120 });
           }}
           onClose={() => setPresetManagerOpen(false)}
+        />
+      )}
+
+      {/* Save Decision Modal (#8): 비교보기 / 저장 / 취소 */}
+      {saveModalPhase === 'confirm' && detail && graph && (
+        <SaveDecisionModal
+          fileName={detail.file_name}
+          editCount={editor.undoCount}
+          nodeCount={graph.nodes.length}
+          edgeCount={graph.edges.length}
+          groupCount={graph.groups.length}
+          saving={savingDraft}
+          comparing={compilingPreview}
+          onCompare={async () => {
+            const res = await runPreviewCompile(false);
+            if (res) setSaveModalPhase('compare');
+          }}
+          onSave={handleSaveLocalDraft}
+          onCancel={() => setSaveModalPhase('closed')}
+        />
+      )}
+
+      {/* Save Compare Diff Modal (#8): 저장 -> 바로 저장, 취소 -> 저장 알림창으로 복귀 */}
+      {saveModalPhase === 'compare' && detail && previewResult && (
+        <SaveCompareModal
+          fileName={detail.file_name}
+          preview={previewResult}
+          saving={savingDraft}
+          onSave={handleSaveLocalDraft}
+          onBackToDecision={() => setSaveModalPhase('confirm')}
+        />
+      )}
+
+      {/* Exit Edit Mode Unsaved Changes Confirmation Modal (#4) */}
+      {exitConfirmOpen && detail && (
+        <ExitEditConfirmModal
+          fileName={detail.file_name}
+          editCount={editor.undoCount}
+          onDiscardAndExit={() => {
+            editor.resetToBaseline();
+            setLoadToken((t) => t + 1);
+            setSelectedNodeKey(null);
+            setSelectedGroupId(null);
+            setSelectedGroupMemberKey(null);
+            setSelectedEdgeId(null);
+            setExitConfirmOpen(false);
+            setIsEditMode(false);
+            toast.push('ok', '수정사항을 취소하고 조회 모드로 돌아왔습니다.');
+          }}
+          onCancel={() => setExitConfirmOpen(false)}
         />
       )}
 

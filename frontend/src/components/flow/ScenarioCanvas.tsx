@@ -18,22 +18,52 @@ import {
   useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Crosshair, Eye, EyeOff, LayoutGrid, Maximize2, Search, X } from 'lucide-react';
+import {
+  Crosshair,
+  Edit3,
+  Eye,
+  EyeOff,
+  LogOut,
+  Maximize2,
+  MoveHorizontal,
+  MoveVertical,
+  Redo2,
+  Save,
+  Search,
+  Undo2,
+  X,
+} from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { EditorGraphState, findGroupForNode } from '../../editor/commandHistory';
 import { ScenarioEdgeDto, ScenarioGroupMeta, ScenarioNodeDto, ScenarioPresetDto } from '../../types/studio';
 import { applyFlowLayout } from '../../utils/layout';
 import { CanvasContextMenu, ContextMenuTarget } from './CanvasContextMenu';
+import { WiseGroupFrame, WiseGroupFrameData } from './WiseGroupFrame';
 import { WiseGroupFlowNodeData, WiseGroupNodeCard } from './WiseGroupNodeCard';
 import { WiseFlowNodeData, WiseNodeCard } from './WiseNodeCard';
 
-const NODE_TYPES = { wiseNode: WiseNodeCard, wiseGroupNode: WiseGroupNodeCard };
+const NODE_TYPES = {
+  wiseNode: WiseNodeCard,
+  wiseGroupNode: WiseGroupNodeCard,
+  wiseGroupFrame: WiseGroupFrame,
+};
+
 const SCALE_X = 1.45;
 const SCALE_Y = 1.25;
+const DEFAULT_CARD_W = 262;
+const DEFAULT_CARD_H = 112;
+const FRAME_PAD_X = 22;
+const FRAME_PAD_TOP = 46;
+const FRAME_PAD_BOTTOM = 20;
 
 interface ScenarioCanvasInnerProps {
   scenarioIdKey: string;
   isEditMode: boolean;
+  isDirty: boolean;
+  savingDraft: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  inspectorOpen: boolean;
   graph: EditorGraphState;
   presets: ScenarioPresetDto[];
   showOrphans: boolean;
@@ -44,8 +74,11 @@ interface ScenarioCanvasInnerProps {
   focusNodeKey: string | null;
   activeAudioPath?: string | null;
   hasClipboard: boolean;
+  onEnterEditMode: () => void;
+  onRequestSave: () => void;
+  onRequestExitEditMode: () => void;
   onSelectNode: (nodeKey: string | null) => void;
-  onSelectGroup: (groupId: string | null) => void;
+  onSelectGroup: (groupId: string | null, memberKey?: string | null) => void;
   onSelectEdge: (edgeId: string | null) => void;
   onPlayVoice: (filePath: string, scriptText?: string | null, recordCode?: number | null) => void;
   onJumpScenario: (fileName: string) => void;
@@ -68,6 +101,7 @@ interface ScenarioCanvasInnerProps {
   onPasteAt: (rawPos: { x: number; y: number }) => void;
   onDeleteNodes: (nodeKeys: string[]) => void;
   onGroupNodes: (nodeKeys: string[]) => void;
+  onToggleGroupCollapse: (groupId: string) => void;
   onSaveSelectionAsPreset: (nodeKeys: string[], defaultName?: string) => void;
   onUngroup: (groupId: string) => void;
   onDuplicateGroup: (groupId: string) => void;
@@ -94,9 +128,78 @@ function isEditableInput(el: EventTarget | null): boolean {
   return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
 }
 
+/**
+ * Compute all edge IDs that lie on any directed path between any ordered pair (a ->* b)
+ * of the selected nodes! Handles non-adjacent nodes (e.g. START -> CALLEND) and DAGs/cycles cleanly.
+ */
+function computeFlowPathEdges(selectedKeys: string[], edges: ScenarioEdgeDto[]): Set<string> {
+  if (selectedKeys.length < 2) return new Set();
+
+  const fwdAdj = new Map<string, string[]>();
+  const revAdj = new Map<string, string[]>();
+  const activeEdges: ScenarioEdgeDto[] = [];
+
+  for (const e of edges) {
+    if (!e.enabled) continue;
+    activeEdges.push(e);
+    const fl = fwdAdj.get(e.source) || [];
+    fl.push(e.target);
+    fwdAdj.set(e.source, fl);
+    const rl = revAdj.get(e.target) || [];
+    rl.push(e.source);
+    revAdj.set(e.target, rl);
+  }
+
+  const bfs = (start: string, adj: Map<string, string[]>): Set<string> => {
+    const visited = new Set<string>([start]);
+    const q: string[] = [start];
+    while (q.length > 0) {
+      const cur = q.shift()!;
+      for (const nxt of adj.get(cur) || []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          q.push(nxt);
+        }
+      }
+    }
+    return visited;
+  };
+
+  const fwdReach = new Map<string, Set<string>>();
+  const revReach = new Map<string, Set<string>>();
+  for (const k of selectedKeys) {
+    fwdReach.set(k, bfs(k, fwdAdj));
+    revReach.set(k, bfs(k, revAdj));
+  }
+
+  const flowIds = new Set<string>();
+  for (const e of activeEdges) {
+    let onPath = false;
+    for (let i = 0; i < selectedKeys.length && !onPath; i++) {
+      const a = selectedKeys[i];
+      if (!fwdReach.get(a)!.has(e.source)) continue;
+      for (let j = 0; j < selectedKeys.length; j++) {
+        if (i === j) continue;
+        const b = selectedKeys[j];
+        if (revReach.get(b)!.has(e.target)) {
+          onPath = true;
+          break;
+        }
+      }
+    }
+    if (onPath) flowIds.add(e.id);
+  }
+  return flowIds;
+}
+
 const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   scenarioIdKey,
   isEditMode,
+  isDirty,
+  savingDraft,
+  canUndo,
+  canRedo,
+  inspectorOpen,
   graph,
   presets,
   showOrphans,
@@ -107,6 +210,9 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   focusNodeKey,
   activeAudioPath,
   hasClipboard,
+  onEnterEditMode,
+  onRequestSave,
+  onRequestExitEditMode,
   onSelectNode,
   onSelectGroup,
   onSelectEdge,
@@ -123,6 +229,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   onPasteAt,
   onDeleteNodes,
   onGroupNodes,
+  onToggleGroupCollapse,
   onSaveSelectionAsPreset,
   onUngroup,
   onDuplicateGroup,
@@ -141,11 +248,11 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   const [handleDir, setHandleDir] = useState<'lr' | 'tb'>('lr');
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
+  // Allow folding/unfolding groups visually even in View Mode without mutating model
+  const [viewCollapseOverride, setViewCollapseOverride] = useState<Record<string, boolean>>({});
 
   const searchInputRef = useRef<HTMLInputElement>(null);
-  // Disambiguate right-click pan drag vs right-click context menu!
   const rightDownPosRef = useRef<{ x: number; y: number } | null>(null);
-
   const nodesRef = useRef<Node[]>([]);
   const isDraggingRef = useRef(false);
   const multiSelectedRef = useRef<string[]>([]);
@@ -159,25 +266,47 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       {
         flowX: number;
         flowY: number;
+        groupId?: string;
         members: Array<{ key: string; modelX: number; modelY: number; visX: number; visY: number }>;
       }
     >
   >({});
 
+  // Reset view-only collapse overrides when switching scenarios
+  useEffect(() => {
+    setViewCollapseOverride({});
+  }, [scenarioIdKey]);
+
   // Close context menu when leaving edit mode
   useEffect(() => {
     if (!isEditMode) {
       setContextMenu(null);
-      setMultiSelectedIds([]);
-      multiSelectedRef.current = [];
     }
   }, [isEditMode]);
 
+  const handleGroupToggleCollapse = useCallback(
+    (groupId: string) => {
+      if (isEditMode) {
+        onToggleGroupCollapse(groupId);
+      } else {
+        setViewCollapseOverride((prev) => {
+          const grp = graph.groups.find((g) => g.id === groupId);
+          const cur = prev[groupId] ?? Boolean(grp?.collapsed);
+          return { ...prev, [groupId]: !cur };
+        });
+      }
+    },
+    [isEditMode, onToggleGroupCollapse, graph.groups]
+  );
+
   const groupById = useMemo(() => {
     const m = new Map<string, ScenarioGroupMeta>();
-    for (const g of graph.groups) m.set(g.id, g);
+    for (const g of graph.groups) {
+      const collapsed = isEditMode ? Boolean(g.collapsed) : viewCollapseOverride[g.id] ?? Boolean(g.collapsed);
+      m.set(g.id, { ...g, collapsed });
+    }
     return m;
-  }, [graph.groups]);
+  }, [graph.groups, isEditMode, viewCollapseOverride]);
 
   const nodeToGroupId = useMemo(() => {
     const m = new Map<string, string>();
@@ -186,6 +315,22 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     }
     return m;
   }, [graph.groups]);
+
+  // Only COLLAPSED groups hide their member nodes on the canvas; EXPANDED groups show member nodes inside WiseGroupFrame!
+  const nodeToCollapsedGroupId = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const g of groupById.values()) {
+      if (!g.collapsed) continue;
+      for (const k of g.nodeKeys) m.set(k, g.id);
+    }
+    return m;
+  }, [groupById]);
+
+  const edgeMetaById = useMemo(() => {
+    const m = new Map<string, ScenarioEdgeDto>();
+    for (const e of graph.edges) m.set(e.id, e);
+    return m;
+  }, [graph.edges]);
 
   const warningsByNode = useMemo(() => {
     const map: Record<string, string[]> = {};
@@ -234,7 +379,21 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   const matchedSet = useMemo(() => new Set(matchedKeys), [matchedKeys]);
   const orphanCount = useMemo(() => graph.nodes.filter((n) => n.is_orphan).length, [graph.nodes]);
 
-  const { computedNodes, computedEdges } = useMemo(() => {
+  // Multi-select full directed flow path tracing (works in BOTH View Mode & Edit Mode!)
+  const flowHighlightEdgeIds = useMemo(() => {
+    if (multiSelectedIds.length < 2) return new Set<string>();
+    const expandedKeys: string[] = [];
+    for (const id of multiSelectedIds) {
+      const grp = groupById.get(id);
+      if (grp) expandedKeys.push(...grp.nodeKeys);
+      else expandedKeys.push(id);
+    }
+    const uniq = Array.from(new Set(expandedKeys));
+    return computeFlowPathEdges(uniq, graph.edges);
+  }, [multiSelectedIds, groupById, graph.edges]);
+
+  // Build React Flow nodes (kept independent of multiSelectedIds so marquee/Ctrl+Click never clobber live positions!)
+  const { computedNodes, renderedIdSet } = useMemo(() => {
     const isFreshScenario = lastScenarioKeyRef.current !== scenarioIdKey;
     if (isFreshScenario) {
       const seedNodes: Node<WiseFlowNodeData>[] = graph.nodes.map((n) => ({
@@ -253,8 +412,9 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         id: e.id,
         source: e.source,
         target: e.target,
+        label: e.label,
       }));
-      const laidOut = applyFlowLayout(seedNodes, allEdges, 'dagre-lr');
+      const laidOut = applyFlowLayout(seedNodes, allEdges, 'dagre-lr', edgeMetaById);
       const nextVis: Record<string, { x: number; y: number }> = {};
       const nextModel: Record<string, { x: number; y: number }> = {};
       for (const ln of laidOut) nextVis[ln.id] = { x: ln.position.x, y: ln.position.y };
@@ -276,16 +436,62 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     const srcPos = handleDir === 'lr' ? Position.Right : Position.Bottom;
     const tgtPos = handleDir === 'lr' ? Position.Left : Position.Top;
     const multiSet = new Set(multiSelectedRef.current);
-
-    // 1. Ungrouped visible nodes
-    const ungroupedNodes = graph.nodes.filter(
-      (n) => !nodeToGroupId.has(n.key) && (showOrphans || !n.is_orphan)
-    );
-    const renderedIdSet = new Set<string>();
+    const idSet = new Set<string>();
     const finalNodes: Node[] = [];
 
-    for (const n of ungroupedNodes) {
-      renderedIdSet.add(n.key);
+    // 1. Expanded Group Bounding Frames (rendered BEHIND member nodes at zIndex: -1)
+    for (const g of groupById.values()) {
+      if (g.collapsed) continue;
+      const members = g.nodeKeys
+        .map((k) => graph.nodes.find((n) => n.key === k))
+        .filter((n): n is ScenarioNodeDto => Boolean(n));
+      if (members.length < 2) continue;
+      const allOrphans = members.every((m) => m.is_orphan);
+      if (!showOrphans && allOrphans) continue;
+
+      const memberSet = new Set(members.map((m) => m.key));
+      const positions = members.map((m) => visualPosRef.current[m.key] || { x: m.x * SCALE_X, y: m.y * SCALE_Y });
+      const minX = Math.min(...positions.map((p) => p.x));
+      const minY = Math.min(...positions.map((p) => p.y));
+      const maxX = Math.max(...positions.map((p) => p.x + DEFAULT_CARD_W));
+      const maxY = Math.max(...positions.map((p) => p.y + DEFAULT_CARD_H));
+
+      const fx = Math.round(minX - FRAME_PAD_X);
+      const fy = Math.round(minY - FRAME_PAD_TOP);
+      const fw = Math.round(maxX - minX + FRAME_PAD_X * 2);
+      const fh = Math.round(maxY - minY + FRAME_PAD_TOP + FRAME_PAD_BOTTOM);
+      visualPosRef.current[g.id] = { x: fx, y: fy };
+
+      const internalEdgeCount = graph.edges.filter((e) => memberSet.has(e.source) && memberSet.has(e.target)).length;
+      const memberWarns = members.flatMap((m) => warningsByNode[m.key] || []);
+
+      idSet.add(g.id);
+      finalNodes.push({
+        id: g.id,
+        type: 'wiseGroupFrame',
+        position: { x: fx, y: fy },
+        selected: g.id === selectedGroupId || multiSet.has(g.id),
+        zIndex: -1,
+        connectable: false,
+        data: {
+          group: g,
+          members,
+          internalEdgeCount,
+          frameWidth: fw,
+          frameHeight: fh,
+          hasWarning: memberWarns.length > 0,
+          warningMsg: memberWarns.join('\n'),
+          onToggleCollapse: handleGroupToggleCollapse,
+        } as WiseGroupFrameData,
+      });
+    }
+
+    // 2. Visible Regular Nodes (ungrouped + members of EXPANDED groups!)
+    const visibleRegularNodes = graph.nodes.filter(
+      (n) => !nodeToCollapsedGroupId.has(n.key) && (showOrphans || !n.is_orphan)
+    );
+    for (const n of visibleRegularNodes) {
+      idSet.add(n.key);
       const warns = warningsByNode[n.key] || [];
       const vpos = visualPosRef.current[n.key] || { x: n.x * SCALE_X, y: n.y * SCALE_Y };
       finalNodes.push({
@@ -293,6 +499,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         type: 'wiseNode',
         position: vpos,
         selected: n.key === selectedNodeKey || multiSet.has(n.key),
+        zIndex: 2,
         sourcePosition: srcPos,
         targetPosition: tgtPos,
         data: {
@@ -309,8 +516,9 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       });
     }
 
-    // 2. Group nodes (each collapsed visually into ONE crisp node card!)
-    for (const g of graph.groups) {
+    // 3. Collapsed Group Cards (compact single node card with 펼치기 button!)
+    for (const g of groupById.values()) {
+      if (!g.collapsed) continue;
       const members = g.nodeKeys
         .map((k) => graph.nodes.find((n) => n.key === k))
         .filter((n): n is ScenarioNodeDto => Boolean(n));
@@ -319,15 +527,13 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       const allOrphans = members.every((m) => m.is_orphan);
       if (!showOrphans && allOrphans) continue;
 
-      renderedIdSet.add(g.id);
+      idSet.add(g.id);
       const positions = members.map((m) => visualPosRef.current[m.key] || { x: m.x * SCALE_X, y: m.y * SCALE_Y });
       const avgX = Math.round(positions.reduce((acc, p) => acc + p.x, 0) / positions.length);
       const avgY = Math.round(positions.reduce((acc, p) => acc + p.y, 0) / positions.length);
       visualPosRef.current[g.id] = { x: avgX, y: avgY };
 
-      const internalEdgeCount = graph.edges.filter(
-        (e) => memberSet.has(e.source) && memberSet.has(e.target)
-      ).length;
+      const internalEdgeCount = graph.edges.filter((e) => memberSet.has(e.source) && memberSet.has(e.target)).length;
       const memberWarns = members.flatMap((m) => warningsByNode[m.key] || []);
 
       finalNodes.push({
@@ -335,6 +541,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         type: 'wiseGroupNode',
         position: { x: avgX, y: avgY },
         selected: g.id === selectedGroupId || multiSet.has(g.id),
+        zIndex: 3,
         sourcePosition: srcPos,
         targetPosition: tgtPos,
         data: {
@@ -343,22 +550,48 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           internalEdgeCount,
           hasWarning: memberWarns.length > 0,
           warningMsg: memberWarns.join('\n'),
+          onToggleCollapse: handleGroupToggleCollapse,
         } as WiseGroupFlowNodeData,
       });
     }
 
-    // 3. Project edges: hide purely internal group edges; map external <-> group edges onto the Group node!
+    return { computedNodes: finalNodes, renderedIdSet: idSet };
+  }, [
+    scenarioIdKey,
+    graph,
+    showOrphans,
+    handleDir,
+    groupById,
+    nodeToCollapsedGroupId,
+    edgeMetaById,
+    warningsByNode,
+    branchCountByNode,
+    selectedNodeKey,
+    selectedGroupId,
+    focusNodeKey,
+    matchedSet,
+    activeAudioPath,
+    onPlayVoice,
+    onJumpScenario,
+    handleGroupToggleCollapse,
+  ]);
+
+  // Build React Flow edges separately so multi-select path flow highlighting updates ONLY edges at 60fps!
+  const computedEdges = useMemo(() => {
+    const hasFlowTrace = flowHighlightEdgeIds.size > 0;
     const rawEdges: Edge[] = [];
     for (const e of graph.edges) {
-      const projSrc = nodeToGroupId.get(e.source) || e.source;
-      const projDst = nodeToGroupId.get(e.target) || e.target;
-      if (projSrc === projDst && nodeToGroupId.has(e.source)) {
-        // Purely internal to a single group — managed inside GroupInspector
+      const projSrc = nodeToCollapsedGroupId.get(e.source) || e.source;
+      const projDst = nodeToCollapsedGroupId.get(e.target) || e.target;
+      if (projSrc === projDst && nodeToCollapsedGroupId.has(e.source)) {
+        // Purely internal to a COLLAPSED group
         continue;
       }
       if (!renderedIdSet.has(projSrc) || !renderedIdSet.has(projDst)) continue;
       const isSel = e.id === selectedEdgeId;
-      const stroke = edgeColor(e.tag_type, e.tag_value, isSel);
+      const isFlow = flowHighlightEdgeIds.has(e.id);
+      const isActive = isSel || isFlow;
+      const stroke = edgeColor(e.tag_type, e.tag_value, isActive);
       const grpHint =
         projSrc !== e.source
           ? `[#${e.source}] ${e.label}`
@@ -372,38 +605,22 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         target: projDst,
         type: 'smoothstep',
         selected: isSel,
+        zIndex: isActive ? 10 : 1,
         label: grpHint,
-        animated: isSel || (e.tag_type === 'A' && (e.tag_value === 'define' || e.tag_value === 'holiday')),
+        animated: isActive || (e.tag_type === 'A' && (e.tag_value === 'define' || e.tag_value === 'holiday')),
         style: {
           stroke,
-          strokeWidth: isSel ? 2.8 : e.tag_type === 'N' ? 1.5 : 1.9,
-          opacity: e.enabled ? 0.94 : 0.32,
+          strokeWidth: isActive ? 2.8 : e.tag_type === 'N' ? 1.5 : 1.9,
+          opacity: isActive ? 1 : hasFlowTrace ? 0.2 : e.enabled ? 0.94 : 0.32,
         },
         markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 15, height: 15 },
-        labelStyle: { fontWeight: 700, fontSize: 10.5 },
+        labelStyle: { fontWeight: 700, fontSize: 10.5, opacity: isActive ? 1 : hasFlowTrace ? 0.3 : 1 },
         labelBgPadding: [6, 3] as [number, number],
         labelBgBorderRadius: 6,
       });
     }
-
-    return { computedNodes: finalNodes, computedEdges: rawEdges };
-  }, [
-    scenarioIdKey,
-    graph,
-    showOrphans,
-    handleDir,
-    nodeToGroupId,
-    warningsByNode,
-    branchCountByNode,
-    selectedNodeKey,
-    selectedGroupId,
-    selectedEdgeId,
-    focusNodeKey,
-    matchedSet,
-    activeAudioPath,
-    onPlayVoice,
-    onJumpScenario,
-  ]);
+    return rawEdges;
+  }, [graph.edges, nodeToCollapsedGroupId, renderedIdSet, selectedEdgeId, flowHighlightEdgeIds]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(computedNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(computedEdges);
@@ -418,8 +635,11 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         return old?.measured ? { ...n, measured: old.measured } : n;
       });
     });
+  }, [computedNodes, setNodes]);
+
+  useEffect(() => {
     setEdges(computedEdges);
-  }, [computedNodes, computedEdges, setNodes, setEdges]);
+  }, [computedEdges, setEdges]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -428,26 +648,35 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     return () => window.clearTimeout(t);
   }, [scenarioIdKey, fitView]);
 
-  // One-shot focus pan ONLY when focusNodeKey explicitly changes (never on node drag/selection!)
+  // One-shot focus pan ONLY when focusNodeKey explicitly changes
   useEffect(() => {
     if (!focusNodeKey) return;
-    const renderId = nodeToGroupId.get(focusNodeKey) || focusNodeKey;
+    const renderId = nodeToCollapsedGroupId.get(focusNodeKey) || focusNodeKey;
     const target = nodesRef.current.find((n) => n.id === renderId);
     if (target) {
       setCenter(target.position.x + 131, target.position.y + 62, { zoom: 1.0, duration: 240 });
     }
-  }, [focusNodeKey, nodeToGroupId, setCenter]);
+  }, [focusNodeKey, nodeToCollapsedGroupId, setCenter]);
 
   const runAutoLayout = useCallback(
     (mode: 'dagre-lr' | 'dagre-tb') => {
-      const seedNodes: Node<WiseFlowNodeData>[] = graph.nodes.map((n) => ({
-        id: n.key,
-        type: 'wiseNode',
-        position: visualPosRef.current[n.key] || { x: n.x * SCALE_X, y: n.y * SCALE_Y },
-        data: { node: n, branchCount: 0, hasWarning: false, onPlayVoice, __origPos: { x: n.x, y: n.y } },
+      const seedNodes: Node<WiseFlowNodeData>[] = graph.nodes.map((n) => {
+        const curRf = nodesRef.current.find((rn) => rn.id === n.key);
+        return {
+          id: n.key,
+          type: 'wiseNode',
+          position: visualPosRef.current[n.key] || { x: n.x * SCALE_X, y: n.y * SCALE_Y },
+          measured: curRf?.measured,
+          data: { node: n, branchCount: 0, hasWarning: false, onPlayVoice, __origPos: { x: n.x, y: n.y } },
+        };
+      });
+      const allEdges: Edge[] = graph.edges.map((e) => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        label: e.label,
       }));
-      const allEdges: Edge[] = graph.edges.map((e) => ({ id: e.id, source: e.source, target: e.target }));
-      const laidOut = applyFlowLayout(seedNodes, allEdges, mode);
+      const laidOut = applyFlowLayout(seedNodes, allEdges, mode, edgeMetaById);
       const moves: Array<{ key: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [];
       for (const ln of laidOut) {
         const orig = graph.nodes.find((n) => n.key === ln.id);
@@ -459,7 +688,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
       setHandleDir(mode === 'dagre-lr' ? 'lr' : 'tb');
       if (isEditMode && moves.length > 0) {
-        onMoveNodes(moves, mode === 'dagre-lr' ? '자동 정렬 (좌→우)' : '자동 정렬 (위→아래)');
+        onMoveNodes(moves, mode === 'dagre-lr' ? '자동 정렬 (좌우)' : '자동 정렬 (위아래)');
       } else {
         // View-only visual rearrange without mutating model
         setNodes((prev) =>
@@ -468,11 +697,26 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
             if (grp) {
               const pts = grp.nodeKeys.map((k) => visualPosRef.current[k]).filter(Boolean);
               if (pts.length > 0) {
+                if (grp.collapsed) {
+                  return {
+                    ...rn,
+                    position: {
+                      x: Math.round(pts.reduce((a, b) => a + b.x, 0) / pts.length),
+                      y: Math.round(pts.reduce((a, b) => a + b.y, 0) / pts.length),
+                    },
+                  };
+                }
+                const minX = Math.min(...pts.map((p) => p.x));
+                const minY = Math.min(...pts.map((p) => p.y));
+                const maxX = Math.max(...pts.map((p) => p.x + DEFAULT_CARD_W));
+                const maxY = Math.max(...pts.map((p) => p.y + DEFAULT_CARD_H));
                 return {
                   ...rn,
-                  position: {
-                    x: Math.round(pts.reduce((a, b) => a + b.x, 0) / pts.length),
-                    y: Math.round(pts.reduce((a, b) => a + b.y, 0) / pts.length),
+                  position: { x: Math.round(minX - FRAME_PAD_X), y: Math.round(minY - FRAME_PAD_TOP) },
+                  data: {
+                    ...rn.data,
+                    frameWidth: Math.round(maxX - minX + FRAME_PAD_X * 2),
+                    frameHeight: Math.round(maxY - minY + FRAME_PAD_TOP + FRAME_PAD_BOTTOM),
                   },
                 };
               }
@@ -484,19 +728,19 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
       window.requestAnimationFrame(() => fitView({ padding: 0.14, duration: 240 }));
     },
-    [graph.nodes, graph.edges, isEditMode, groupById, onMoveNodes, onPlayVoice, setNodes, fitView]
+    [graph.nodes, graph.edges, edgeMetaById, isEditMode, groupById, onMoveNodes, onPlayVoice, setNodes, fitView]
   );
 
   // Sync React Flow multi-selection (Left-drag marquee box or Ctrl+Click) without clobbering React Flow internal nodes
   const handleSelectionChange = useCallback(
     ({ nodes: selNodes }: OnSelectionChangeParams) => {
+      // Exclude expanded frame wrapper when its member nodes are also marquee-selected
       const ids = selNodes.map((n) => n.id);
       multiSelectedRef.current = ids;
       setMultiSelectedIds((prev) => {
         if (prev.length === ids.length && prev.every((v, i) => v === ids[i])) return prev;
         return ids;
       });
-      // When 2+ nodes are multi-selected, tuck away single-node/edge inspector so it never covers selected nodes
       if (ids.length >= 2) {
         onSelectNode(null);
         onSelectGroup(null);
@@ -547,11 +791,11 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         if (selectedNodeKey) onSelectNode(null);
         if (selectedGroupId) onSelectGroup(null);
         if (selectedEdgeId) onSelectEdge(null);
+        multiSelectedRef.current = [];
         setMultiSelectedIds([]);
         return;
       }
 
-      // Edit-only shortcuts (blocked in View Mode or inside inputs)
       if (!isEditMode || isEditableInput(e.target)) return;
 
       if (mod && key === 'z' && !e.shiftKey) {
@@ -648,24 +892,26 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     [isEditMode, onConnectEndpoints]
   );
 
-  // Multi-node & Group atomic drag tracking (handles both Node drag AND Selection-Box drag!)
+  // Cohesive Multi-Node & Group (both Collapsed Card AND Expanded Frame + Members!) drag tracking
   const startDragTracking = useCallback(
     (list: Node[]) => {
       if (!isEditMode || list.length === 0) return;
       isDraggingRef.current = true;
       const next: typeof dragStartRef.current = {};
+
       for (const dn of list) {
         if (!Number.isFinite(dn.position.x) || !Number.isFinite(dn.position.y)) continue;
-        const grp = groupById.get(dn.id);
-        if (grp) {
-          const members = grp.nodeKeys
+        // If dragging either a Group (Frame or Card) OR a member belonging to a Group -> drag the ENTIRE Group together!
+        const ownGrp = groupById.get(dn.id) || (nodeToGroupId.get(dn.id) ? groupById.get(nodeToGroupId.get(dn.id)!) : undefined);
+        if (ownGrp) {
+          const members = ownGrp.nodeKeys
             .map((k) => graph.nodes.find((n) => n.key === k))
             .filter((n): n is ScenarioNodeDto => Boolean(n))
             .map((m) => {
               const vp = visualPosRef.current[m.key] || { x: m.x * SCALE_X, y: m.y * SCALE_Y };
               return { key: m.key, modelX: m.x, modelY: m.y, visX: vp.x, visY: vp.y };
             });
-          next[dn.id] = { flowX: dn.position.x, flowY: dn.position.y, members };
+          next[dn.id] = { flowX: dn.position.x, flowY: dn.position.y, groupId: ownGrp.id, members };
         } else {
           const m = graph.nodes.find((n) => n.key === dn.id);
           if (m) {
@@ -679,7 +925,40 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
       dragStartRef.current = next;
     },
-    [isEditMode, groupById, graph.nodes]
+    [isEditMode, groupById, nodeToGroupId, graph.nodes]
+  );
+
+  // Live visual sync during drag: if dragging an expanded group frame or any member inside it, glide ALL siblings + frame smoothly together!
+  const handleNodeDrag = useCallback(
+    (_evt: unknown, primaryNode: Node) => {
+      if (!isEditMode) return;
+      const start = dragStartRef.current[primaryNode.id];
+      if (!start || !start.groupId) return;
+      const grp = groupById.get(start.groupId);
+      if (!grp || grp.collapsed) return;
+
+      const dx = primaryNode.position.x - start.flowX;
+      const dy = primaryNode.position.y - start.flowY;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+
+      const memberStartByKey = new Map(start.members.map((m) => [m.key, m]));
+      const frameOrig = visualPosRef.current[grp.id];
+
+      setNodes((prev) =>
+        prev.map((rn) => {
+          if (rn.id === primaryNode.id) return rn;
+          if (rn.id === grp.id && frameOrig) {
+            return { ...rn, position: { x: frameOrig.x + dx, y: frameOrig.y + dy } };
+          }
+          const ms = memberStartByKey.get(rn.id);
+          if (ms) {
+            return { ...rn, position: { x: ms.visX + dx, y: ms.visY + dy } };
+          }
+          return rn;
+        })
+      );
+    },
+    [isEditMode, groupById, setNodes]
   );
 
   const finishDragTracking = useCallback(
@@ -691,6 +970,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
       const moves: Array<{ key: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [];
       const seenKeys = new Set<string>();
+      let movedGroupName: string | undefined;
 
       for (const dn of list) {
         if (!Number.isFinite(dn.position.x) || !Number.isFinite(dn.position.y)) continue;
@@ -699,17 +979,15 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         const dxFlow = dn.position.x - start.flowX;
         const dyFlow = dn.position.y - start.flowY;
         if (!Number.isFinite(dxFlow) || !Number.isFinite(dyFlow) || Math.hypot(dxFlow, dyFlow) < 3) continue;
-        const isGroup = groupById.has(dn.id);
 
-        if (isGroup) {
-          visualPosRef.current[dn.id] = { x: dn.position.x, y: dn.position.y };
+        if (start.groupId) {
+          const grp = groupById.get(start.groupId);
+          if (grp) movedGroupName = grp.name;
           for (const mem of start.members) {
             if (seenKeys.has(mem.key)) continue;
             seenKeys.add(mem.key);
-            const nextVisX = mem.visX + dxFlow;
-            const nextVisY = mem.visY + dyFlow;
-            const toX = Math.round(nextVisX / SCALE_X);
-            const toY = Math.round(nextVisY / SCALE_Y);
+            const toX = Math.round((mem.visX + dxFlow) / SCALE_X);
+            const toY = Math.round((mem.visY + dyFlow) / SCALE_Y);
             visualPosRef.current[mem.key] = { x: toX * SCALE_X, y: toY * SCALE_Y };
             moves.push({ key: mem.key, from: { x: mem.modelX, y: mem.modelY }, to: { x: toX, y: toY } });
           }
@@ -725,10 +1003,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
       dragStartRef.current = {};
       if (moves.length > 0) {
-        const lbl =
-          list.length === 1 && groupById.has(list[0].id)
-            ? `그룹 이동 (${groupById.get(list[0].id)!.name})`
-            : undefined;
+        const lbl = list.length === 1 && movedGroupName ? `그룹 이동 (${movedGroupName})` : undefined;
         onMoveNodes(moves, lbl);
       }
     },
@@ -775,17 +1050,20 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     const grp = findGroupForNode(graph.groups, k);
     if (grp) {
       onSelectNode(null);
-      onSelectGroup(grp.id);
+      onSelectGroup(grp.id, k);
     } else {
       onSelectGroup(null);
       onSelectNode(k);
     }
-    const renderId = grp ? grp.id : k;
-    const target = nodes.find((n) => n.id === renderId);
+    const renderId = nodeToCollapsedGroupId.get(k) || k;
+    const target = nodesRef.current.find((n) => n.id === renderId);
     if (target) {
       setCenter(target.position.x + 131, target.position.y + 62, { zoom: 1.0, duration: 240 });
     }
   };
+
+  // Shift top-right controls left when an Inspector drawer is open inside <main>
+  const rightOverlayInset = inspectorOpen ? 382 : 12;
 
   return (
     <div
@@ -806,22 +1084,29 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         onSelectionChange={handleSelectionChange}
         onConnect={handleConnect}
         onNodeDragStart={handleNodeDragStart}
+        onNodeDrag={handleNodeDrag}
         onNodeDragStop={handleNodeDragStop}
         onSelectionDragStart={handleSelectionDragStart}
         onSelectionDragStop={handleSelectionDragStop}
         onNodeClick={(evt, rfNode) => {
           setContextMenu(null);
-          // When Ctrl+Clicking for multi-select, don't flash single Inspector open
           if (evt.ctrlKey || evt.metaKey) return;
           multiSelectedRef.current = [];
           setMultiSelectedIds([]);
           onSelectEdge(null);
           if (groupById.has(rfNode.id)) {
             onSelectNode(null);
-            onSelectGroup(rfNode.id);
+            onSelectGroup(rfNode.id, null);
           } else {
-            onSelectGroup(null);
-            onSelectNode(rfNode.id);
+            const parentGrpId = nodeToGroupId.get(rfNode.id);
+            if (parentGrpId) {
+              // Member inside an expanded group -> open GroupInspector directly on that member!
+              onSelectNode(null);
+              onSelectGroup(parentGrpId, rfNode.id);
+            } else {
+              onSelectGroup(null);
+              onSelectNode(rfNode.id);
+            }
           }
         }}
         onEdgeClick={(_e, edge) => {
@@ -842,7 +1127,6 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           e.preventDefault();
           if (wasRightPanDrag(e.clientX, e.clientY)) return;
           if (!isEditMode) return;
-          // If 2+ regular nodes are currently multi-selected, offer Group/Preset menu!
           const selRegular = multiSelectedIds.filter((id) => !groupById.has(id));
           if (selRegular.length >= 2) {
             setContextMenu({ kind: 'selection', clientX: e.clientX, clientY: e.clientY, nodeKeys: selRegular });
@@ -860,16 +1144,23 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           e.preventDefault();
           if (wasRightPanDrag(e.clientX, e.clientY)) return;
           if (!isEditMode) return;
-          // If right-clicked node is part of an active multi-selection of 2+ regular nodes -> show multi-select menu!
           const selRegular = multiSelectedIds.filter((id) => !groupById.has(id));
           if (selRegular.length >= 2 && selRegular.includes(rfNode.id)) {
             setContextMenu({ kind: 'selection', clientX: e.clientX, clientY: e.clientY, nodeKeys: selRegular });
             return;
           }
-          const grp = groupById.get(rfNode.id);
-          if (grp) {
-            setContextMenu({ kind: 'group', clientX: e.clientX, clientY: e.clientY, group: grp });
+          const directGrp = groupById.get(rfNode.id);
+          if (directGrp) {
+            setContextMenu({ kind: 'group', clientX: e.clientX, clientY: e.clientY, group: directGrp });
             return;
+          }
+          const parentGrpId = nodeToGroupId.get(rfNode.id);
+          if (parentGrpId) {
+            const pg = groupById.get(parentGrpId);
+            if (pg) {
+              setContextMenu({ kind: 'group', clientX: e.clientX, clientY: e.clientY, group: pg });
+              return;
+            }
           }
           const n = graph.nodes.find((item) => item.key === rfNode.id);
           if (!n) return;
@@ -901,9 +1192,9 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           if (!ed) return;
           setContextMenu({ kind: 'edge', clientX: e.clientX, clientY: e.clientY, edge: ed });
         }}
-        // Mouse controls per user spec: Right-drag = Pan, Left-drag = Multi-select marquee, Ctrl+Click = Multi-select
+        // Right-drag = Pan (both modes); Left-drag = Marquee multi-select (flow-trace in View Mode, group/move in Edit Mode); Ctrl+Click = Multi-select
         panOnDrag={[2]}
-        selectionOnDrag={isEditMode}
+        selectionOnDrag={true}
         selectionMode={SelectionMode.Partial}
         multiSelectionKeyCode={['Control', 'Meta']}
         nodesConnectable={isEditMode}
@@ -924,6 +1215,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           maskColor={isDark ? 'rgba(9, 12, 22, 0.72)' : 'rgba(243, 244, 250, 0.72)'}
           style={{ width: 146, height: 96 }}
           nodeColor={(n) => {
+            if (n.type === 'wiseGroupFrame') return isDark ? 'rgba(167,139,250,0.28)' : 'rgba(124,58,237,0.16)';
             if (n.type === 'wiseGroupNode') return isDark ? '#a78bfa' : '#7c3aed';
             const d = n.data as unknown as WiseFlowNodeData | undefined;
             if (d?.node?.is_orphan) return isDark ? '#64748b' : '#94a3b8';
@@ -933,185 +1225,314 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         />
       </ReactFlow>
 
-      {/* Unified Top-Left Floating Canvas Pill (never collides with Controls/MiniMap/Inspector) */}
+      {/* Unified Inside-Canvas Top Overlay Strip (Left: Search + Icon Layout, Center: Edit-Only Undo/Redo, Right: Prominent Edit/Save/Exit; flex-wrap guarantees 0px overlap even with both side panels open!) */}
       <div
         style={{
           position: 'absolute',
-          top: 12,
-          left: 12,
-          zIndex: 15,
+          top: 10,
+          left: 10,
+          right: rightOverlayInset,
+          zIndex: 16,
+          pointerEvents: 'none',
           display: 'flex',
           alignItems: 'center',
+          justifyContent: 'space-between',
           flexWrap: 'wrap',
-          gap: 6,
-          maxWidth: 'calc(100% - 24px)',
+          gap: '6px 8px',
+          transition: 'right 160ms ease',
         }}
       >
-        {!searchOpen ? (
-          <button
-            type="button"
-            className="studio-btn is-sm"
-            style={{ background: 'var(--surface)', boxShadow: 'var(--shadow-card)', height: 30 }}
-            onClick={() => {
-              setSearchOpen(true);
-              window.setTimeout(() => searchInputRef.current?.focus(), 20);
-            }}
-            title="노드 검색 (Ctrl+K)"
-          >
-            <Search size={12} />
-            <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-              Ctrl+K
-            </span>
-          </button>
-        ) : (
+        {/* Top-Left: Search + Compact Icon-Only Layout Controls + Flow-Trace Pill */}
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5, pointerEvents: 'auto' }}>
+          {!searchOpen ? (
+            <button
+              type="button"
+              className="studio-btn is-sm"
+              style={{ background: 'var(--surface)', boxShadow: 'var(--shadow-card)', height: 28, padding: '0 7px' }}
+              onClick={() => {
+                setSearchOpen(true);
+                window.setTimeout(() => searchInputRef.current?.focus(), 20);
+              }}
+              title="노드 검색 (Ctrl+K)"
+            >
+              <Search size={12} />
+              <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                Ctrl+K
+              </span>
+            </button>
+          ) : (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '2px 8px',
+                height: 28,
+                borderRadius: 8,
+                background: 'var(--surface)',
+                border: '1px solid var(--primary)',
+                boxShadow: 'var(--shadow-hover)',
+              }}
+            >
+              <Search size={12} style={{ color: 'var(--primary)' }} />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={nodeQuery}
+                onChange={(e) => setNodeQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && matchedKeys.length > 0) jumpToKey(matchedKeys[0]);
+                  else if (e.key === 'Escape') {
+                    setNodeQuery('');
+                    setSearchOpen(false);
+                  }
+                }}
+                placeholder="노드·멘트·#ID"
+                style={{
+                  width: 126,
+                  border: 'none',
+                  background: 'transparent',
+                  color: 'var(--text)',
+                  fontSize: 12,
+                  outline: 'none',
+                }}
+              />
+              {nodeQuery && (
+                <>
+                  <span className="pill pill-chip mono" style={{ fontSize: 10, padding: '1px 5px' }}>
+                    {matchedKeys.length}
+                  </span>
+                  {matchedKeys.slice(0, 3).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className="studio-btn is-sm mono"
+                      style={{ height: 20, padding: '0 5px', fontSize: 10 }}
+                      onClick={() => jumpToKey(k)}
+                    >
+                      #{k}
+                    </button>
+                  ))}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setNodeQuery('');
+                  setSearchOpen(false);
+                }}
+                style={{ border: 'none', background: 'transparent', color: 'var(--muted)', cursor: 'pointer', display: 'flex' }}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
+
+          {/* Requirement #1: "정렬" label + 2 icon-only direction arrow buttons (↔ / ↕) */}
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 6,
-              padding: '2px 8px',
-              height: 30,
+              gap: 1,
+              padding: '2px 4px',
+              height: 28,
               borderRadius: 8,
               background: 'var(--surface)',
-              border: '1px solid var(--primary)',
-              boxShadow: 'var(--shadow-hover)',
+              border: '1px solid var(--border)',
+              boxShadow: 'var(--shadow-card)',
             }}
           >
-            <Search size={12} style={{ color: 'var(--primary)' }} />
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={nodeQuery}
-              onChange={(e) => setNodeQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && matchedKeys.length > 0) jumpToKey(matchedKeys[0]);
-                else if (e.key === 'Escape') {
-                  setNodeQuery('');
-                  setSearchOpen(false);
-                }
-              }}
-              placeholder="노드·멘트·#ID"
+            <span
               style={{
-                width: 138,
-                border: 'none',
-                background: 'transparent',
-                color: 'var(--text)',
-                fontSize: 12,
-                outline: 'none',
+                fontSize: 10.5,
+                fontWeight: 700,
+                color: 'var(--muted)',
+                padding: '0 3px',
+                userSelect: 'none',
               }}
-            />
-            {nodeQuery && (
-              <>
-                <span className="pill pill-chip mono" style={{ fontSize: 10, padding: '1px 5px' }}>
-                  {matchedKeys.length}
-                </span>
-                {matchedKeys.slice(0, 3).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    className="studio-btn is-sm mono"
-                    style={{ height: 20, padding: '0 5px', fontSize: 10 }}
-                    onClick={() => jumpToKey(k)}
-                  >
-                    #{k}
-                  </button>
-                ))}
-              </>
-            )}
+            >
+              정렬
+            </span>
             <button
               type="button"
-              onClick={() => {
-                setNodeQuery('');
-                setSearchOpen(false);
-              }}
-              style={{ border: 'none', background: 'transparent', color: 'var(--muted)', cursor: 'pointer', display: 'flex' }}
+              className="studio-btn is-sm is-icon wise-icon-tooltip"
+              data-tip="좌우 정렬"
+              aria-label="좌우 정렬"
+              style={{ border: 'none', background: 'transparent', width: 22, height: 22 }}
+              onClick={() => runAutoLayout('dagre-lr')}
             >
-              <X size={12} />
+              <MoveHorizontal size={13} />
             </button>
+            <button
+              type="button"
+              className="studio-btn is-sm is-icon wise-icon-tooltip"
+              data-tip="위아래 정렬"
+              aria-label="위아래 정렬"
+              style={{ border: 'none', background: 'transparent', width: 22, height: 22 }}
+              onClick={() => runAutoLayout('dagre-tb')}
+            >
+              <MoveVertical size={13} />
+            </button>
+            <div style={{ width: 1, height: 13, background: 'var(--border)', margin: '0 2px' }} />
+            <button
+              type="button"
+              className="studio-btn is-sm is-icon wise-icon-tooltip"
+              data-tip="전체 맞춤"
+              aria-label="전체 맞춤"
+              style={{ border: 'none', background: 'transparent', width: 22, height: 22 }}
+              onClick={() => fitView({ padding: 0.14, duration: 220 })}
+            >
+              <Crosshair size={12} />
+            </button>
+            <button
+              type="button"
+              className="studio-btn is-sm is-icon wise-icon-tooltip"
+              data-tip="100%"
+              aria-label="100%"
+              style={{ border: 'none', background: 'transparent', width: 22, height: 22 }}
+              onClick={() => zoomTo(0.95, { duration: 220 })}
+            >
+              <Maximize2 size={11} />
+            </button>
+            {orphanCount > 0 && (
+              <>
+                <div style={{ width: 1, height: 13, background: 'var(--border)', margin: '0 2px' }} />
+                <button
+                  type="button"
+                  className="studio-btn is-sm mono"
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    height: 22,
+                    padding: '0 5px',
+                    fontSize: 10.5,
+                    color: showOrphans ? 'var(--text)' : 'var(--muted)',
+                  }}
+                  onClick={onToggleOrphans}
+                  title="고아 노드 표시 토글"
+                >
+                  {showOrphans ? <Eye size={11} /> : <EyeOff size={11} />}
+                  고아 {orphanCount}
+                </button>
+              </>
+            )}
           </div>
-        )}
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 2,
-            padding: '2px 4px',
-            height: 30,
-            borderRadius: 8,
-            background: 'var(--surface)',
-            border: '1px solid var(--border)',
-            boxShadow: 'var(--shadow-card)',
-          }}
-        >
-          <button
-            type="button"
-            className="studio-btn is-sm"
-            style={{ border: 'none', background: 'transparent', height: 24, padding: '0 7px', fontSize: 11.5 }}
-            onClick={() => runAutoLayout('dagre-lr')}
-            title="좌→우 자동 정렬"
-          >
-            <LayoutGrid size={12} />
-            좌→우
-          </button>
-          <button
-            type="button"
-            className="studio-btn is-sm"
-            style={{ border: 'none', background: 'transparent', height: 24, padding: '0 7px', fontSize: 11.5 }}
-            onClick={() => runAutoLayout('dagre-tb')}
-            title="위→아래 자동 정렬"
-          >
-            위→아래
-          </button>
-          <div style={{ width: 1, height: 14, background: 'var(--border)' }} />
-          <button
-            type="button"
-            className="studio-btn is-sm"
-            style={{ border: 'none', background: 'transparent', height: 24, padding: '0 6px' }}
-            onClick={() => fitView({ padding: 0.14, duration: 220 })}
-            title="전체 맞춤"
-          >
-            <Crosshair size={12} />
-          </button>
-          <button
-            type="button"
-            className="studio-btn is-sm mono"
-            style={{ border: 'none', background: 'transparent', height: 24, padding: '0 6px' }}
-            onClick={() => zoomTo(0.95, { duration: 220 })}
-            title="100%"
-          >
-            <Maximize2 size={11} />
-          </button>
-          {orphanCount > 0 && (
-            <>
-              <div style={{ width: 1, height: 14, background: 'var(--border)' }} />
-              <button
-                type="button"
-                className="studio-btn is-sm mono"
-                style={{
-                  border: 'none',
-                  background: 'transparent',
-                  height: 24,
-                  padding: '0 7px',
-                  fontSize: 11,
-                  color: showOrphans ? 'var(--text)' : 'var(--muted)',
-                }}
-                onClick={onToggleOrphans}
-                title="고아 노드 표시 토글"
-              >
-                {showOrphans ? <Eye size={12} /> : <EyeOff size={12} />}
-                고아 {orphanCount}
-              </button>
-            </>
+          {multiSelectedIds.length >= 2 && (
+            <span className="pill pill-chip mono" style={{ height: 24, fontSize: 10.5, boxShadow: 'var(--shadow-card)' }}>
+              {multiSelectedIds.length}개 선택
+              {flowHighlightEdgeIds.size > 0 ? ` · 흐름 ${flowHighlightEdgeIds.size}선` : ''}
+            </span>
           )}
         </div>
 
-        {/* Subtle multi-select badge when 2+ nodes selected */}
-        {isEditMode && multiSelectedIds.length >= 2 && (
-          <span className="pill pill-chip mono" style={{ height: 26, fontSize: 11, boxShadow: 'var(--shadow-card)' }}>
-            {multiSelectedIds.length}개 선택됨
-          </span>
+        {/* Top-Center Inside Editor (Requirement #4 & #7): Edit-Mode ONLY Icon-Only Undo / Redo */}
+        {isEditMode && (
+          <div style={{ margin: '0 auto', pointerEvents: 'auto' }}>
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 2,
+                padding: '2px 4px',
+                height: 28,
+                borderRadius: 9,
+                background: 'var(--surface)',
+                border: '1px solid var(--border)',
+                boxShadow: 'var(--shadow-card)',
+              }}
+            >
+              <button
+                type="button"
+                className="studio-btn is-sm is-icon wise-icon-tooltip"
+                data-tip="되돌리기"
+                aria-label="되돌리기"
+                style={{ border: 'none', background: 'transparent', width: 24, height: 22 }}
+                disabled={!canUndo}
+                onClick={onUndo}
+              >
+                <Undo2 size={14} />
+              </button>
+              <div style={{ width: 1, height: 13, background: 'var(--border)' }} />
+              <button
+                type="button"
+                className="studio-btn is-sm is-icon wise-icon-tooltip"
+                data-tip="다시실행"
+                aria-label="다시실행"
+                style={{ border: 'none', background: 'transparent', width: 24, height: 22 }}
+                disabled={!canRedo}
+                onClick={onRedo}
+              >
+                <Redo2 size={14} />
+              </button>
+            </div>
+          </div>
         )}
+
+        {/* Top-Right Inside Editor (Requirement #4 & #8): Prominent Edit Mode Entry / Save / Exit to View Mode */}
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 5, pointerEvents: 'auto' }}>
+          {!isEditMode ? (
+            <button
+              type="button"
+              className="studio-btn is-sm is-primary"
+              style={{
+                height: 30,
+                padding: '0 12px',
+                fontWeight: 700,
+                boxShadow: 'var(--shadow-hover)',
+              }}
+              onClick={onEnterEditMode}
+            >
+              <Edit3 size={12} />
+              수정
+            </button>
+          ) : (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: 2,
+                borderRadius: 9,
+                background: 'var(--surface)',
+                border: '1px solid color-mix(in srgb, var(--primary) 35%, var(--border))',
+                boxShadow: 'var(--shadow-hover)',
+              }}
+            >
+              <button
+                type="button"
+                className="studio-btn is-sm is-primary"
+                style={{ height: 26, padding: '0 9px', fontSize: 11.5, fontWeight: 700 }}
+                disabled={savingDraft || !isDirty}
+                onClick={onRequestSave}
+              >
+                <Save size={11} />
+                {savingDraft ? '저장...' : '저장'}
+                {isDirty && (
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 999,
+                      background: '#fde047',
+                      display: 'inline-block',
+                    }}
+                  />
+                )}
+              </button>
+              <button
+                type="button"
+                className="studio-btn is-sm"
+                style={{ height: 26, padding: '0 8px', fontSize: 11.5 }}
+                onClick={onRequestExitEditMode}
+                title="편집 종료 후 조회 모드로 돌아가기"
+              >
+                <LogOut size={11} />
+                조회로
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Dedicated Edit-Mode Context Menu */}
@@ -1140,8 +1561,9 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           onInspectGroup={(gid) => {
             onSelectEdge(null);
             onSelectNode(null);
-            onSelectGroup(gid);
+            onSelectGroup(gid, null);
           }}
+          onToggleGroupCollapse={handleGroupToggleCollapse}
           onUngroup={onUngroup}
           onDuplicateGroup={onDuplicateGroup}
           onCopyGroup={onCopyGroup}

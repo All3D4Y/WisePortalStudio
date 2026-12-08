@@ -11,6 +11,8 @@ import {
   Layers,
   Link2,
   Lock,
+  Maximize2,
+  Minimize2,
   Plus,
   Trash2,
   Ungroup,
@@ -33,6 +35,8 @@ interface GroupInspectorProps {
   compiledForms: Record<string, string>;
   masters: EditorMasterPickers;
   readOnly?: boolean;
+  initialMemberKey?: string | null;
+  onToggleCollapse?: (groupId: string) => void;
   onRenameGroup: (groupId: string, name: string) => void;
   onUngroup: (groupId: string) => void;
   onDuplicateGroup: (groupId: string) => void;
@@ -59,6 +63,8 @@ export const GroupInspector: React.FC<GroupInspectorProps> = ({
   compiledForms,
   masters,
   readOnly = false,
+  initialMemberKey = null,
+  onToggleCollapse,
   onRenameGroup,
   onUngroup,
   onDuplicateGroup,
@@ -76,7 +82,7 @@ export const GroupInspector: React.FC<GroupInspectorProps> = ({
   onClose,
 }) => {
   const [nameDraft, setNameDraft] = useState(group.name);
-  const [activeMemberKey, setActiveMemberKey] = useState<string | null>(null);
+  const [activeMemberKey, setActiveMemberKey] = useState<string | null>(initialMemberKey);
   const [internalOpen, setInternalOpen] = useState(false);
   const [externalOpen, setExternalOpen] = useState(false);
   const [addSrcKey, setAddSrcKey] = useState('');
@@ -87,10 +93,10 @@ export const GroupInspector: React.FC<GroupInspectorProps> = ({
   }, [group.id, group.name]);
 
   useEffect(() => {
-    setActiveMemberKey(null);
+    setActiveMemberKey(initialMemberKey || null);
     setInternalOpen(false);
     setExternalOpen(false);
-  }, [group.id]);
+  }, [group.id, initialMemberKey]);
 
   const memberSet = useMemo(() => new Set(group.nodeKeys), [group.nodeKeys]);
 
@@ -214,6 +220,16 @@ export const GroupInspector: React.FC<GroupInspectorProps> = ({
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {onToggleCollapse && (
+            <button
+              type="button"
+              className="studio-btn is-icon"
+              title={group.collapsed ? '그룹 펼치기' : '그룹 접기'}
+              onClick={() => onToggleCollapse(group.id)}
+            >
+              {group.collapsed ? <Maximize2 size={14} /> : <Minimize2 size={14} />}
+            </button>
+          )}
           {!readOnly && (
             <>
               <button

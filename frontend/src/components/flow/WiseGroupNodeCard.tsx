@@ -1,6 +1,6 @@
 import React from 'react';
 import { Handle, NodeProps, Position } from '@xyflow/react';
-import { AlertTriangle, Layers } from 'lucide-react';
+import { AlertTriangle, Layers, Maximize2 } from 'lucide-react';
 import { ScenarioGroupMeta, ScenarioNodeDto } from '../../types/studio';
 
 export interface WiseGroupFlowNodeData extends Record<string, unknown> {
@@ -9,6 +9,7 @@ export interface WiseGroupFlowNodeData extends Record<string, unknown> {
   internalEdgeCount: number;
   hasWarning: boolean;
   warningMsg?: string;
+  onToggleCollapse?: (groupId: string) => void;
 }
 
 export const WiseGroupNodeCard: React.FC<NodeProps> = ({ data, selected, sourcePosition, targetPosition }) => {
@@ -80,6 +81,25 @@ export const WiseGroupNodeCard: React.FC<NodeProps> = ({ data, selected, sourceP
               <AlertTriangle size={13} />
             </span>
           )}
+          <button
+            type="button"
+            className="studio-btn is-sm nodrag nopan"
+            style={{
+              height: 22,
+              padding: '0 6px',
+              fontSize: 10.5,
+              borderRadius: 6,
+              background: 'var(--surface)',
+            }}
+            title="그룹 펼치기 (영역 박스로 확장)"
+            onClick={(e) => {
+              e.stopPropagation();
+              d.onToggleCollapse?.(g.id);
+            }}
+          >
+            <Maximize2 size={10} />
+            펼치기
+          </button>
         </div>
       </div>
 
