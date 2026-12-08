@@ -26,13 +26,15 @@ if command -v semanage >/dev/null 2>&1; then
   else
     echo "SELINUX_PORT_9444_OK"
   fi
+  semanage fcontext -a -t bin_t "${ROOT}/backend/.venv/bin(/.*)?" 2>/dev/null || \
+    semanage fcontext -m -t bin_t "${ROOT}/backend/.venv/bin(/.*)?"
   semanage fcontext -a -t httpd_sys_content_t "${ROOT}/frontend/dist(/.*)?" 2>/dev/null || \
     semanage fcontext -m -t httpd_sys_content_t "${ROOT}/frontend/dist(/.*)?"
   semanage fcontext -a -t httpd_sys_content_t "${ROOT}/ssl(/.*)?" 2>/dev/null || \
     semanage fcontext -m -t httpd_sys_content_t "${ROOT}/ssl(/.*)?"
   semanage fcontext -a -t httpd_log_t "${ROOT}/logs(/.*)?" 2>/dev/null || \
     semanage fcontext -m -t httpd_log_t "${ROOT}/logs(/.*)?"
-  restorecon -Rv "$ROOT/frontend/dist" "$ROOT/ssl" "$ROOT/logs" >/dev/null
+  restorecon -Rv "$ROOT/backend/.venv/bin" "$ROOT/frontend/dist" "$ROOT/ssl" "$ROOT/logs" >/dev/null
   echo "SELINUX_CONTEXT_OK"
 fi
 
