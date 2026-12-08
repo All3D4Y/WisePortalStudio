@@ -1,0 +1,350 @@
+export type UserRole = 'ADMIN' | 'EDITOR' | 'VIEWER';
+
+export interface UserDto {
+  id: number;
+  username: string;
+  display_name: string;
+  role: UserRole;
+  is_active: boolean;
+  last_login_at: string | null;
+  created_at: string | null;
+}
+
+export interface SystemStatusDto {
+  service: string;
+  version: string;
+  milestone: number;
+  read_only: boolean;
+  oracle: {
+    host: string;
+    service_name: string;
+    user: string;
+    charset: string;
+    configured: boolean;
+    connected: boolean;
+    mode: string;
+    version: string | null;
+    error: string | null;
+    hint?: string;
+  };
+  ds: {
+    host: string;
+    reachable: boolean;
+    latency_ms: number;
+    message: string;
+    download_path: string;
+    backup_path: string;
+    mode: string;
+  };
+  cache: {
+    scenarios_xml: number;
+    scenarios_vxml: number;
+    voices_vce: number;
+  };
+  tts: {
+    provider: string;
+    ready: boolean;
+  };
+}
+
+export interface ScenarioTreeItem {
+  site_code: number;
+  scenario_code: number;
+  file_name: string;
+  scenario_name: string;
+  node_count?: number;
+  warning_count?: number;
+  cached: boolean;
+  match_reasons: string[];
+}
+
+export interface ScenarioTreeGroup {
+  group_code: number;
+  group_name: string;
+  scenarios: ScenarioTreeItem[];
+}
+
+export interface ScenarioTreeSite {
+  site_code: number;
+  site_name: string;
+  groups: ScenarioTreeGroup[];
+}
+
+export interface ScenarioTreeResponse {
+  source_mode: string;
+  oracle_connected: boolean;
+  site_count: number;
+  scenario_count: number;
+  cached_count: number;
+  sites: ScenarioTreeSite[];
+}
+
+export interface VoiceRefDto {
+  record_file_code: number | null;
+  seq: number;
+  kind: string;
+  subkind: string;
+  file_path: string;
+  var_name: string;
+  source_field: string;
+  script_text: string | null;
+}
+
+export interface ScenarioNodeDto {
+  key: string;
+  tablekind: number;
+  kind_code: string;
+  kind_label: string;
+  category: string;
+  tabletext: string;
+  memo: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  is_orphan: boolean;
+  is_memo: boolean;
+  component_tag: string | null;
+  common: Record<string, string>;
+  properties: Record<string, Record<string, string>>;
+  voices: VoiceRefDto[];
+  variables: Array<Record<string, string>>;
+  transfer_info: Record<string, string> | null;
+  link_scenario: string | null;
+  server_comm: Record<string, unknown> | null;
+  raw_xml: string;
+}
+
+export interface ScenarioEdgeDto {
+  id: string;
+  source: string;
+  target: string;
+  org_kind: number;
+  dst_kind: number;
+  text: string;
+  tag: string;
+  tag_type: string;
+  tag_index: string;
+  tag_value: string;
+  condition: string;
+  condition_expr: string;
+  label: string;
+  enabled: boolean;
+  points: Array<{ x: number; y: number }>;
+}
+
+export interface ValidationWarningDto {
+  code: string;
+  severity: 'warn' | 'error' | 'info';
+  node_key: string | null;
+  message: string;
+  detail?: Record<string, unknown>;
+}
+
+export interface GoldenFormResultDto {
+  form_id: string;
+  status: string;
+  oracle_dependent: boolean;
+  diff_lines: string[];
+}
+
+export interface GoldenResultDto {
+  site_code: number;
+  scenario_code: number;
+  file_name: string;
+  total_ref_forms: number;
+  total_compiled_forms: number;
+  exact_match_forms: number;
+  structural_match_forms: number;
+  oracle_deferred_forms: number;
+  diff_forms: number;
+  match_rate: number;
+  parse_error: string | null;
+  forms: GoldenFormResultDto[];
+  unified_diff: string;
+}
+
+export interface ScenarioDetailDto {
+  site_code: number;
+  scenario_code: number;
+  file_name: string;
+  encoding: string;
+  scenario_flow: string;
+  start_key: string | null;
+  from_cache: boolean;
+  xml_size: number;
+  vxml_size: number;
+  vxml_error: string | null;
+  stats: {
+    node_count: number;
+    edge_count: number;
+    orphan_count: number;
+    warning_count: number;
+    unique_voice_count: number;
+    linked_scenarios: string[];
+    tablekind_counts: Record<string, number>;
+  };
+  nodes: ScenarioNodeDto[];
+  edges: ScenarioEdgeDto[];
+  warnings: ValidationWarningDto[];
+  start_err_defaults: Record<string, string>;
+  compiled_forms: Record<string, string>;
+  golden: GoldenResultDto | null;
+  raw_xml: string;
+  compiled_vxml: string;
+  reference_vxml: string | null;
+}
+
+export interface VoiceUsageItem {
+  site_code: number;
+  scenario_code: number;
+  file_name: string;
+  node_key: string;
+  node_label: string;
+  node_memo: string;
+  source_field: string;
+  is_orphan: boolean;
+}
+
+export interface VoiceCatalogItem {
+  record_file_code: number | null;
+  file_path: string;
+  record_dir: string;
+  file_name: string;
+  class_name: string;
+  script_text: string;
+  usage_count: number;
+  usages: VoiceUsageItem[];
+  source: string;
+}
+
+export interface VoiceCatalogResponse {
+  source_mode: string;
+  total: number;
+  items: VoiceCatalogItem[];
+}
+
+export interface HolidayMatrixResponse {
+  oracle_connected: boolean;
+  year: string;
+  site_count?: number;
+  date_count?: number;
+  sites: Array<{ site_code: number; site_name: string }>;
+  dates: Array<{
+    date: string;
+    formatted_date: string;
+    summary_desc: string;
+    present_count: number;
+    missing_count: number;
+    missing_sites: number[];
+    cells: Record<string, { holiday_type: string; type_label: string; desc: string }>;
+  }>;
+  message?: string;
+}
+
+export interface MasterTableResponse {
+  kind: string;
+  table_name: string;
+  oracle_connected: boolean;
+  total: number;
+  items: Array<Record<string, unknown>>;
+  message?: string;
+}
+
+export interface ScanReportDto {
+  report_id?: number;
+  created_at?: string;
+  created_by?: string;
+  source_mode: string;
+  oracle_connected: boolean;
+  total_scenarios: number;
+  scanned_ok: number;
+  failed_count: number;
+  tablekind_stats: Array<{
+    tablekind: number;
+    code: string;
+    label: string;
+    category: string;
+    node_count: number;
+    scenario_count: number;
+  }>;
+  orphan_count: number;
+  orphan_nodes: Array<{
+    site_code: number;
+    scenario_code: number;
+    file_name: string;
+    node_key: string;
+    message: string;
+  }>;
+  holiday_warning_count: number;
+  holiday_warnings: Array<{
+    site_code: number;
+    scenario_code: number;
+    file_name: string;
+    node_key: string;
+    code: string;
+    message: string;
+    detail?: Record<string, unknown>;
+  }>;
+  missing_voice_count: number;
+  missing_voices: Array<{
+    site_code: number;
+    scenario_code: number;
+    file_name: string;
+    node_key: string;
+    code: string;
+    message: string;
+  }>;
+  golden_summary: {
+    tested_scenarios: number;
+    perfect_scenarios: number;
+    total_ref_forms: number;
+    matched_forms: number;
+    exact_forms: number;
+    oracle_deferred_forms: number;
+    diff_forms: number;
+    overall_match_rate: number;
+  };
+  golden_scenarios: Array<{
+    site_code: number;
+    scenario_code: number;
+    file_name: string;
+    ref_forms: number;
+    compiled_forms: number;
+    exact_forms: number;
+    oracle_deferred_forms: number;
+    diff_forms: number;
+    match_rate: number;
+    parse_error: string | null;
+    diff_form_ids: string[];
+  }>;
+  failed_scenarios: Array<{
+    site_code: number;
+    scenario_code: number;
+    file_name: string;
+    error: string;
+  }>;
+}
+
+export interface AuditLogDto {
+  id: number;
+  created_at: string;
+  username: string;
+  role: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  status: string;
+  summary: string;
+  diff_json: string | null;
+  client_ip: string | null;
+}
+
+export type NavTabId =
+  | 'scenarios'
+  | 'voices'
+  | 'holidays'
+  | 'masters'
+  | 'analyzer'
+  | 'audit'
+  | 'users';

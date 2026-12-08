@@ -1,0 +1,163 @@
+import {
+  AuditLogDto,
+  HolidayMatrixResponse,
+  MasterTableResponse,
+  ScanReportDto,
+  ScenarioDetailDto,
+  ScenarioTreeResponse,
+  SystemStatusDto,
+  UserDto,
+  VoiceCatalogResponse,
+} from '../types/studio';
+
+const ACCESS_KEY = `wise_ivr_access:${window.location.origin}`;
+const REFRESH_KEY = `wise_ivr_refresh:${window.location.origin}`;
+
+export function getAccessToken(): string | null {
+  return localStorage.getItem(ACCESS_KEY);
+}
+
+export function setTokens(access: string, refresh: string) {
+  localStorage.setItem(ACCESS_KEY, access);
+  localStorage.setItem(REFRESH_KEY, refresh);
+}
+
+export function clearTokens() {
+  localStorage.removeItem(ACCESS_KEY);
+  localStorage.removeItem(REFRESH_KEY);
+}
+
+export function buildVoiceStreamUrl(filePath: string, forceRefresh = false): string {
+  const token = getAccessToken() || '';
+  const qs = new URLSearchParams({
+    path: filePath,
+    token,
+    ...(forceRefresh ? { force_refresh: 'true' } : {}),
+  });
+  return `/api/voices/stream?${qs.toString()}`;
+}
+
+async function tryRefresh(): Promise<boolean> {
+  const rt = localStorage.getItem(REFRESH_KEY);
+  if (!rt) return false;
+  try {
+    const res = await fetch('/api/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: rt }),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    setTokens(data.access_token, data.refresh_token);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}, retryAuth = true): Promise<T> {
+  const token = getAccessToken();
+  const headers: Record<string, string> = {
+    ...(init.headers as Record<string, string>),
+  };
+  if (init.body && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(path, { ...init, headers });
+  if (res.status === 401 && retryAuth && !path.startsWith('/api/auth/')) {
+    const refreshed = await tryRefresh();
+    if (refreshed) {
+      return request<T>(path, init, false);
+    }
+    clearTokens();
+    window.dispatchEvent(new Event('wise-auth-expired'));
+  }
+
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const err = await res.json();
+      if (err?.detail) msg = String(err.detail);
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  // Auth
+  login: (username: string, password: string) =>
+    request<{ access_token: string; refresh_token: string; user: UserDto }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  me: () => request<UserDto>('/api/auth/me'),
+  changePassword: (current_password: string, new_password: string) =>
+    request<{ ok: boolean }>('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    }),
+
+  // System
+  systemStatus: () => request<SystemStatusDto>('/api/system/status'),
+
+  // Scenarios
+  scenarioTree: (search = '') =>
+    request<ScenarioTreeResponse>(`/api/scenarios/tree?search=${encodeURIComponent(search)}`),
+  scenarioDetail: (siteCode: number, scenarioCode: number, forceRefresh = false) =>
+    request<ScenarioDetailDto>(
+      `/api/scenarios/${siteCode}/${scenarioCode}?force_refresh=${forceRefresh ? 'true' : 'false'}`
+    ),
+  fetchScenarioFromDs: (site_code: number, scenario_code: number, server_code = 0, force_refresh = true) =>
+    request<ScenarioDetailDto>('/api/scenarios/fetch-ds', {
+      method: 'POST',
+      body: JSON.stringify({ site_code, scenario_code, server_code, force_refresh }),
+    }),
+  latestScan: () => request<{ has_report: boolean; report: ScanReportDto | null }>('/api/scenarios/scan/latest'),
+  runBatchScan: (payload: { force_refresh?: boolean; crawl_links?: boolean; max_crawl?: number }) =>
+    request<ScanReportDto>('/api/scenarios/scan', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Voices
+  voices: (search = '') =>
+    request<VoiceCatalogResponse>(`/api/voices?search=${encodeURIComponent(search)}`),
+
+  // Holidays
+  holidayMatrix: (year: string) =>
+    request<HolidayMatrixResponse>(`/api/holidays/matrix?year=${encodeURIComponent(year)}`),
+
+  // Masters
+  masterTable: (kind: string, search = '') =>
+    request<MasterTableResponse>(`/api/masters/${encodeURIComponent(kind)}?search=${encodeURIComponent(search)}`),
+
+  // Audit
+  auditLogs: (params: { keyword?: string; action?: string; status?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params.keyword) qs.set('keyword', params.keyword);
+    if (params.action) qs.set('action', params.action);
+    if (params.status) qs.set('status', params.status);
+    qs.set('limit', String(params.limit ?? 200));
+    return request<{ total: number; actions: string[]; items: AuditLogDto[] }>(`/api/audit?${qs.toString()}`);
+  },
+
+  // Users (ADMIN)
+  users: () => request<{ total: number; items: UserDto[] }>('/api/users'),
+  createUser: (payload: { username: string; display_name: string; password: string; role: string }) =>
+    request<UserDto>('/api/users', { method: 'POST', body: JSON.stringify(payload) }),
+  updateUser: (
+    userId: number,
+    payload: { display_name?: string; role?: string; is_active?: boolean; password?: string }
+  ) =>
+    request<UserDto>(`/api/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+};
