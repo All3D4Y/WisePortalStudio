@@ -215,9 +215,13 @@ def compile_node_form(
         var_name = fd.get("VarName", "")
         lines.append(f'    <assign name="{_xml_attr(var_name)}" expr="inputdigit" />')
 
+        over_edge = None
         for e in out_edges:
             if e.tag_type == "D" and e.tag_value:
-                lines.append(f'    <choice dtmf="{_xml_attr(e.tag_value)}" next="#{_xml_attr(e.target)}" />')
+                if e.tag_value.upper() == "OVER":
+                    over_edge = e
+                else:
+                    lines.append(f'    <choice dtmf="{_xml_attr(e.tag_value)}" next="#{_xml_attr(e.target)}" />')
 
         # Inherit ERR prompts from START4/ERR when node's own ERR field is empty
         has_custom_time_err = bool(err.get("ErrTimeOver"))
@@ -231,12 +235,13 @@ def compile_node_form(
         err_time_node_v = parse_select_voice(err_time_node_raw, "ErrTimeOver")
         err_count_v = parse_select_voice(err_count_raw, "ErrCountOver")
         last_bargein = _bargein_bool(err.get("ErrLastBargein", start_err_defaults.get("ErrLastBargein", "0")), "false")
+        end_action = f'        <goto next="#{_xml_attr(over_edge.target)}" />' if over_edge else "        <disconnect />"
 
         # <nomatch>
         lines.append("    <nomatch>")
         lines.append("      <repromptend>")
         lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
-        lines.append("        <disconnect />")
+        lines.append(end_action)
         lines.append("      </repromptend>")
         if err_time_default_v or err_input_v:
             lines.append("      <if cond=\"DIGIT_STOPREASON == 'TIMEOUT'\">")
@@ -252,7 +257,7 @@ def compile_node_form(
         lines.append("      <repromptend>")
         if not has_custom_time_err and err_count_v:
             lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
-        lines.append("        <disconnect />")
+        lines.append(end_action)
         lines.append("      </repromptend>")
         lines.extend(_render_audio_tags(err_time_node_v, "      "))
         lines.append("      <reprompt />")
