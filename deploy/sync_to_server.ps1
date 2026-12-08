@@ -32,8 +32,9 @@ try {
     Write-Output "SYNC_OK: $LocalRoot -> wise-240:$RemoteRoot"
 
     if ($CommitMessage -ne "") {
-        $safeMsg = $CommitMessage.Replace('"', '\"')
-        ssh -o BatchMode=yes wise-240 "cd $RemoteRoot && git add -A && (git diff --cached --quiet && echo 'GIT_NO_CHANGES' || git commit -m `"$safeMsg`")"
+        $b64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($CommitMessage))
+        ssh -o BatchMode=yes wise-240 "cd $RemoteRoot && git add -A && if git diff --cached --quiet; then echo GIT_NO_CHANGES; else echo $b64 | base64 -d | git commit -F -; fi"
+        if ($LASTEXITCODE -ne 0) { throw "Remote git commit failed with exit code $LASTEXITCODE" }
     }
 } finally {
     Pop-Location
