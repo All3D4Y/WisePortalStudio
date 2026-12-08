@@ -351,16 +351,31 @@ class OracleReadOnlyRepository:
     def get_variables(self) -> List[Dict[str, Any]]:
         if not self.is_configured:
             return []
-        return self.query(
-            """
-            SELECT v.SITE_CODE, st.SITE_NAME, v.VARIABLE_NAME, v.VARIABLE_TYPE,
-                   v.VARIABLE_LENGTH, v.VARIABLE_DESC, v.GROUP_CODE
-            FROM MASTER_VARIABLE v
-            LEFT JOIN MASTER_SITE st ON v.SITE_CODE = st.SITE_CODE
-            WHERE NVL(v.DEL_YN, 0) = 0
-            ORDER BY v.SITE_CODE, v.VARIABLE_NAME
-            """
+        return self._cached(
+            "variables",
+            120.0,
+            lambda: self.query(
+                """
+                SELECT v.SITE_CODE, st.SITE_NAME, v.VARIABLE_NAME, v.VARIABLE_TYPE,
+                       v.VARIABLE_LENGTH, v.VARIABLE_DESC, v.GROUP_CODE
+                FROM MASTER_VARIABLE v
+                LEFT JOIN MASTER_SITE st ON v.SITE_CODE = st.SITE_CODE
+                WHERE NVL(v.DEL_YN, 0) = 0
+                ORDER BY v.SITE_CODE, v.VARIABLE_NAME
+                """
+            ),
         )
+
+    def get_variable_names_by_site(self) -> Dict[int, set]:
+        if not self.is_configured:
+            return {}
+        out: Dict[int, set] = {}
+        for v in self.get_variables():
+            sc = int(v["site_code"])
+            name = str(v.get("variable_name") or "").strip()
+            if name:
+                out.setdefault(sc, set()).add(name)
+        return out
 
     def get_packets(self) -> List[Dict[str, Any]]:
         if not self.is_configured:

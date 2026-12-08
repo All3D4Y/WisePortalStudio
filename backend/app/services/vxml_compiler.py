@@ -164,6 +164,7 @@ def compile_node_form(
     start_err_defaults: Dict[str, str],
     uui_resolver: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
     packet_resolver: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
+    known_vars: Optional[Set[str]] = None,
 ) -> str:
     """Compile a single Deotis node into its VXML 2.0 `<form id="...">` XML block."""
     memory = "true" if node.common.get("itemLocationMemory") == "1" else "false"
@@ -286,7 +287,7 @@ def compile_node_form(
         # <noinput>
         lines.append("    <noinput>")
         lines.append("      <repromptend>")
-        if not has_custom_time_err and err_count_v:
+        if (not has_custom_time_err or bool(err.get("ErrCountOver"))) and err_count_v:
             lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
         lines.append(end_action)
         lines.append("      </repromptend>")
@@ -298,7 +299,7 @@ def compile_node_form(
         pv = node.properties.get("PLAYVOICE", {})
         inp = node.properties.get("INPUTDTMF", {})
         err = node.properties.get("ERR", {})
-        max_len = inp.get("VarLength") or inp.get("MaxDigit") or inp.get("DigitLength") or "1"
+        max_len = (inp.get("VarLength") or inp.get("MaxDigit") or inp.get("DigitLength") or "").strip()
         end_digits = inp.get("EndDigits", "")
         end_check = _bargein_bool(inp.get("EndCheck", "0"), "false")
         max_time = err.get("ErrMaxTime") or start_err_defaults.get("ErrMaxTime") or "5"
@@ -316,7 +317,8 @@ def compile_node_form(
 
         lines.append(f'    <property name="timeout" value="{_xml_attr(max_time)}s" />')
         lines.append(f'    <property name="count" value="{_xml_attr(max_count)}" />')
-        lines.append(f'    <property name="maxdigits" value="{_xml_attr(max_len)}" />')
+        if max_len:
+            lines.append(f'    <property name="maxdigits" value="{_xml_attr(max_len)}" />')
         if end_digits:
             lines.append(f'    <property name="enddigit" value="{_xml_attr(end_digits)}" last="{end_check}" />')
 
@@ -346,7 +348,7 @@ def compile_node_form(
 
         lines.append("    <noinput>")
         lines.append("      <repromptend>")
-        if not has_custom_time_err and err_count_v:
+        if (not has_custom_time_err or bool(err.get("ErrCountOver"))) and err_count_v:
             lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
         lines.append(end_action)
         lines.append("      </repromptend>")
@@ -450,7 +452,7 @@ def compile_node_form(
             lines.append("      </block>")
         else:
             lines.append(f'      <block clear="{clear}" />')
-        if pop_data:
+        if pop_data and uui_expr:
             lines.append(
                 f'      <attach name="uui" type="value" token="{_xml_attr(uui_token)}" expr="{_xml_attr(uui_expr)}" />'
             )
@@ -609,8 +611,9 @@ def compile_node_form(
         normal_vars = [v for v in node.variables if v.get("flag1") != "initValueNew"]
         init_vars = [v for v in node.variables if v.get("flag1") == "initValueNew"]
         for v in normal_vars:
-            if v.get("name"):
-                lines.append(f'    <value name="{_xml_attr(v["name"])}" />')
+            vname = v.get("name")
+            if vname and (known_vars is None or vname in known_vars):
+                lines.append(f'    <value name="{_xml_attr(vname)}" />')
         for v in normal_vars:
             if v.get("name"):
                 lines.append(f'    <assign name="{_xml_attr(v["name"])}" expr="{_xml_attr(v.get("expr", ""))}" />')
@@ -654,6 +657,7 @@ def compile_scenario_to_vxml(
     parsed: ParsedScenario,
     uui_resolver: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
     packet_resolver: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
+    known_vars: Optional[Set[str]] = None,
 ) -> Tuple[str, Dict[str, str]]:
     """Compile a ParsedScenario into full Deotis VXML 2.0 text + per-form lookup map."""
     outgoing = _extract_outgoing(parsed)
@@ -668,6 +672,7 @@ def compile_scenario_to_vxml(
             start_err_defaults=parsed.start_err_defaults,
             uui_resolver=uui_resolver,
             packet_resolver=packet_resolver,
+            known_vars=known_vars,
         )
         forms_map[node.key] = f_xml
         form_blocks.append(f_xml)

@@ -172,26 +172,16 @@ class ScenarioStudioService:
     def _make_resolvers(self, site_code: int):
         uui_lookup = self.oracle.get_uui_lookup() if self.oracle.is_configured else {}
         pkt_lookup = self.oracle.get_packet_lookup() if self.oracle.is_configured else {}
+        vars_by_site = self.oracle.get_variable_names_by_site() if self.oracle.is_configured else {}
 
         def uui_resolver(pop_data: str) -> Optional[Dict[str, Any]]:
-            code = str(pop_data).strip()
-            if (site_code, code) in uui_lookup:
-                return uui_lookup[(site_code, code)]
-            for (_sc, k), val in uui_lookup.items():
-                if k == code:
-                    return val
-            return None
+            return uui_lookup.get((site_code, str(pop_data).strip()))
 
         def packet_resolver(pkt_code: str) -> Optional[Dict[str, Any]]:
-            code = str(pkt_code).strip()
-            if (site_code, code) in pkt_lookup:
-                return pkt_lookup[(site_code, code)]
-            for (_sc, k), val in pkt_lookup.items():
-                if k == code:
-                    return val
-            return None
+            return pkt_lookup.get((site_code, str(pkt_code).strip()))
 
-        return (uui_resolver if uui_lookup else None), (packet_resolver if pkt_lookup else None)
+        known_vars = vars_by_site.get(site_code) if vars_by_site else None
+        return (uui_resolver if uui_lookup else None), (packet_resolver if pkt_lookup else None), known_vars
 
     def load_scenario(
         self,
@@ -220,9 +210,9 @@ class ScenarioStudioService:
             voice_script_map=by_code,
             voice_path_map=by_path,
         )
-        uui_res, pkt_res = self._make_resolvers(site_code)
+        uui_res, pkt_res, known_vars = self._make_resolvers(site_code)
         compiled_vxml, forms_map = compile_scenario_to_vxml(
-            parsed, uui_resolver=uui_res, packet_resolver=pkt_res
+            parsed, uui_resolver=uui_res, packet_resolver=pkt_res, known_vars=known_vars
         )
 
         golden = None
@@ -553,30 +543,20 @@ class ScenarioStudioService:
                     except (ValueError, TypeError):
                         pass
 
-        # Preload UUI & Packet tables once for the entire batch
+        # Preload UUI, Packet, and Variable tables once for the entire batch
         uui_lookup = self.oracle.get_uui_lookup() if self.oracle.is_configured else {}
         pkt_lookup = self.oracle.get_packet_lookup() if self.oracle.is_configured else {}
+        vars_by_site = self.oracle.get_variable_names_by_site() if self.oracle.is_configured else {}
 
         def _resolvers_for(sc_num: int):
             def uui_res(pop_data: str) -> Optional[Dict[str, Any]]:
-                code = str(pop_data).strip()
-                if (sc_num, code) in uui_lookup:
-                    return uui_lookup[(sc_num, code)]
-                for (_s, k), val in uui_lookup.items():
-                    if k == code:
-                        return val
-                return None
+                return uui_lookup.get((sc_num, str(pop_data).strip()))
 
             def pkt_res(pkt_code: str) -> Optional[Dict[str, Any]]:
-                code = str(pkt_code).strip()
-                if (sc_num, code) in pkt_lookup:
-                    return pkt_lookup[(sc_num, code)]
-                for (_s, k), val in pkt_lookup.items():
-                    if k == code:
-                        return val
-                return None
+                return pkt_lookup.get((sc_num, str(pkt_code).strip()))
 
-            return (uui_res if uui_lookup else None), (pkt_res if pkt_lookup else None)
+            kv = vars_by_site.get(sc_num) if vars_by_site else None
+            return (uui_res if uui_lookup else None), (pkt_res if pkt_lookup else None), kv
 
         visited = set((s, sc) for s, sc, _ in targets)
         queue = list(targets)
@@ -670,9 +650,11 @@ class ScenarioStudioService:
                     elif w.code in ("MISSING_VOICE_REF", "EMPTY_VOICE_NODE"):
                         missing_voice_report.append(rec)
 
-                # Compile & Golden Test against DS .vxml (using Oracle UUI/Packet resolvers when connected!)
-                uui_res, pkt_res = _resolvers_for(site_c)
-                compiled, _ = compile_scenario_to_vxml(parsed, uui_resolver=uui_res, packet_resolver=pkt_res)
+                # Compile & Golden Test against DS .vxml (using Oracle UUI/Packet/Variable resolvers!)
+                uui_res, pkt_res, known_vars = _resolvers_for(site_c)
+                compiled, _ = compile_scenario_to_vxml(
+                    parsed, uui_resolver=uui_res, packet_resolver=pkt_res, known_vars=known_vars
+                )
                 try:
                     rv = self.ds.download_scenario_vxml(site_c, sce_c, force_refresh=force_refresh)
                     if not rv.from_cache and delay_s > 0:
