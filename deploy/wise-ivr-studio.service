@@ -1,0 +1,17 @@
+[Unit]
+Description=WISE IVR Studio Backend (FastAPI + Uvicorn, Milestone 1 Read-Only)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/data/new-neo-scenario-editor/backend
+EnvironmentFile=/data/new-neo-scenario-editor/backend/.env
+ExecStart=/data/new-neo-scenario-editor/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8100 --workers 1
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
