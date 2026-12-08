@@ -38,7 +38,7 @@ def deotis_cond_escape(expr: str) -> str:
 
 
 def _xml_attr(val: str) -> str:
-    return escape(val, {'"': "&quot;"})
+    return escape(val, {'"': "&quot;", "\r": "&#xD;", "\n": "&#xA;"})
 
 
 def _bargein_bool(val: str, default: str = "false") -> str:
@@ -51,7 +51,7 @@ def _bargein_bool(val: str, default: str = "false") -> str:
 
 def _format_time_cond(tag_value: str) -> str:
     digits = tag_value.strip()
-    if len(digits) == 8 and digits.isdigit():
+    if len(digits) == 8:
         return f"{digits[:4]}-{digits[4:]}"
     return digits
 
@@ -61,6 +61,7 @@ def _render_voice_items(
     indent: str,
     bargein_switch: Optional[str] = None,
     bargein_dtmf: Optional[str] = None,
+    async_mode: bool = False,
 ) -> Tuple[List[str], List[str]]:
     """Render <audio> or <sayas><value/></sayas> tags and collect referenced TTS variables."""
     lines: List[str] = []
@@ -75,13 +76,31 @@ def _render_voice_items(
                 lines.append(f'{indent}  <value expr="{_xml_attr(v.file_path)}" />')
                 lines.append(f"{indent}</sayas>")
             continue
+        if sub_up == "VOC_VAR":
+            # Dynamic vox filename stored in a variable — renders as <audio type="vox" />, no <value/> decl
+            vname = v.var_name or v.file_path.split("-", 1)[0].strip()
+            if vname:
+                attrs = [f'src="{_xml_attr(vname)}"', 'type="vox"']
+                if bargein_switch is not None:
+                    attrs.append(f'bargeinswitch="{bargein_switch}"')
+                if bargein_dtmf is not None:
+                    attrs.append(f'bargeindtmf="{bargein_dtmf}"')
+                if async_mode:
+                    attrs.append('mode="async"')
+                lines.append(f"{indent}<audio {' '.join(attrs)} />")
+            continue
         if sub_up == "VARIABLE" or (v.kind.lower() != "file" and v.var_name):
             vname = v.var_name or v.file_path.split("--")[0]
             if vname:
                 if vname not in sayas_vars:
                     sayas_vars.append(vname)
                 sclass = v.kind.lower() or "text"
-                lines.append(f'{indent}<sayas class="{_xml_attr(sclass)}">')
+                s_attrs = [f'class="{_xml_attr(sclass)}"']
+                if v.front:
+                    s_attrs.append(f'front="{_xml_attr(v.front)}"')
+                if v.back:
+                    s_attrs.append(f'back="{_xml_attr(v.back)}"')
+                lines.append(f"{indent}<sayas {' '.join(s_attrs)}>")
                 lines.append(f'{indent}  <value expr="{_xml_attr(vname)}" />')
                 lines.append(f"{indent}</sayas>")
             continue
@@ -92,6 +111,8 @@ def _render_voice_items(
             attrs.append(f'bargeinswitch="{bargein_switch}"')
         if bargein_dtmf is not None:
             attrs.append(f'bargeindtmf="{bargein_dtmf}"')
+        if async_mode:
+            attrs.append('mode="async"')
         lines.append(f"{indent}<audio {' '.join(attrs)} />")
     return lines, sayas_vars
 
@@ -101,26 +122,58 @@ def _render_audio_tags(
     indent: str,
     bargein_switch: Optional[str] = None,
     bargein_dtmf: Optional[str] = None,
+    async_mode: bool = False,
 ) -> List[str]:
-    lines, _ = _render_voice_items(voices, indent, bargein_switch=bargein_switch, bargein_dtmf=bargein_dtmf)
+    lines, _ = _render_voice_items(
+        voices,
+        indent,
+        bargein_switch=bargein_switch,
+        bargein_dtmf=bargein_dtmf,
+        async_mode=async_mode,
+    )
     return lines
 
 
-def _collect_vars_from_expr(expr: str) -> List[str]:
-    """Extract candidate variable identifiers from condition expressions."""
-    # Strip string literals first
+_DEOTIS_KEYWORDS: Set[str] = {
+    "and", "or", "not", "true", "false", "null", "day", "time", "dnis",
+    "ANI", "DNIS", "DATE", "TIME", "CALLDATA", "DIGIT_STOPREASON", "WAIT",
+    "RECV", "STR", "FIX", "SOUND", "TIMEOUT", "MOBILEDATA",
+    "MACHINECODE", "SMARTARSCONNECTED",
+    # Deotis built-in string/utility functions
+    "MID", "LEFT", "RIGHT", "TRIM", "LTRIM", "RTRIM", "LEN", "LENGTH",
+    "GETINI", "REPLACE", "SUBSTR", "SUBSTRING", "INSTR", "INDEXOF",
+    "UPPER", "LOWER", "DIGITS", "TOUPPER", "TOLOWER", "FORMAT",
+}
+
+
+def _collect_vars_from_expr(expr: str, known_vars: Optional[Set[str]] = None) -> List[str]:
+    """Extract variable identifiers from Deotis expressions, filtering builtins & known_vars."""
     stripped = re.sub(r"'[^']*'", " ", expr)
     tokens = re.findall(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b", stripped)
-    keywords = {
-        "and", "or", "not", "true", "false", "null", "day", "time", "dnis",
-        "ANI", "DNIS", "DATE", "TIME", "CALLDATA", "DIGIT_STOPREASON", "WAIT",
-        "RECV", "STR", "SOUND", "TIMEOUT",
-    }
     seen: List[str] = []
     for t in tokens:
-        if t not in keywords and t not in seen:
+        if t in _DEOTIS_KEYWORDS or t.upper() in _DEOTIS_KEYWORDS:
+            continue
+        if known_vars is not None and t not in known_vars:
+            continue
+        if t not in seen:
             seen.append(t)
     return seen
+
+
+def _extract_vars_from_packed_expr(expr: str, token: str, known_vars: Optional[Set[str]]) -> List[str]:
+    """Extract variable tokens from `NNNN:val|NNNN:val` UUI/Packet expressions."""
+    if not expr or not known_vars:
+        return []
+    sep = token or "|"
+    found: List[str] = []
+    for seg in expr.split(sep):
+        if ":" in seg:
+            _, val = seg.split(":", 1)
+            val = val.strip()
+            if val in known_vars and val not in found:
+                found.append(val)
+    return found
 
 
 def _transfer_mode_str(code: str) -> str:
@@ -137,25 +190,39 @@ def _extract_outgoing(parsed: ParsedScenario) -> Dict[str, List[ScenarioEdge]]:
 
 
 def _reachable_order(parsed: ParsedScenario, outgoing: Dict[str, List[ScenarioEdge]]) -> List[ScenarioNode]:
-    """Return executable nodes reachable from START4 in BFS traversal order."""
+    """Return executable nodes reachable from START4 in Deotis recursive DFS traversal order."""
     nmap = parsed.node_map
     if not parsed.start_key or parsed.start_key not in nmap:
-        return [n for n in parsed.nodes if not n.is_memo and n.tablekind != 0]
+        return [n for n in parsed.nodes if not n.is_memo and n.tablekind not in (0, 14)]
 
     visited: Set[str] = {parsed.start_key}
     order: List[ScenarioNode] = []
-    q: deque[str] = deque([parsed.start_key])
-    while q:
-        curr = q.popleft()
+
+    def _dfs(curr: str) -> None:
         for e in outgoing.get(curr, []):
             nxt = e.target
             if nxt in nmap and nxt not in visited:
                 visited.add(nxt)
                 node = nmap[nxt]
-                if not node.is_memo and node.tablekind != 0:
+                if not node.is_memo and node.tablekind not in (0, 14):
                     order.append(node)
-                q.append(nxt)
+                _dfs(nxt)
+
+    _dfs(parsed.start_key)
     return order
+
+
+def _goto_tag(target_key: str, indent: str, node_map: Optional[Dict[str, ScenarioNode]] = None) -> str:
+    """Emit `<goto next="#id" />` or `<goto link="@file.vxml#idx" />` for LINKCOMPONENT4 targets."""
+    if node_map:
+        tgt = node_map.get(target_key)
+        if tgt is not None and tgt.tablekind == 14 and tgt.link_component:
+            sfile = tgt.link_component.get("scenario_file", "")
+            cidx = tgt.link_component.get("component_index", "")
+            if sfile:
+                link_val = f"@{sfile}#{cidx}" if cidx else f"@{sfile}"
+                return f'{indent}<goto link="{_xml_attr(link_val)}" />'
+    return f'{indent}<goto next="#{_xml_attr(target_key)}" />'
 
 
 def compile_node_form(
@@ -165,6 +232,7 @@ def compile_node_form(
     uui_resolver: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
     packet_resolver: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
     known_vars: Optional[Set[str]] = None,
+    node_map: Optional[Dict[str, ScenarioNode]] = None,
 ) -> str:
     """Compile a single Deotis node into its VXML 2.0 `<form id="...">` XML block."""
     memory = "true" if node.common.get("itemLocationMemory") == "1" else "false"
@@ -183,7 +251,8 @@ def compile_node_form(
         svc_dn = node.common.get("itemDN", "")
         svc_ani = node.common.get("itemANI", "")
         svc_dig = node.common.get("itemDigitAtService", "")
-        svc_rsn = node.common.get("itemReasonAtService", "0")
+        raw_rsn = (node.common.get("itemReasonAtService") or "0").strip()
+        svc_rsn = str(int(raw_rsn) + 1) if raw_rsn.isdigit() else (raw_rsn or "1")
         svc_dst = node.common.get("itemQueueNumToAgent", "0")
         svc_uui = node.common.get("itemPopupInfoToAgent", "")
         lines.append(
@@ -201,8 +270,11 @@ def compile_node_form(
         clear = _bargein_bool(pv.get("ClearDTMF", "0"), "false")
         bs = _bargein_bool(pv.get("BargeinSwitch", "0"), "false")
         bd = _bargein_bool(pv.get("BargeinDTMF", "1"), "true")
+        async_mode = pv.get("Async", "0") == "1"
         pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
-        audio_lines, sayas_vars = _render_voice_items(pv_voices, "      ", bargein_switch=bs, bargein_dtmf=bd)
+        audio_lines, sayas_vars = _render_voice_items(
+            pv_voices, "      ", bargein_switch=bs, bargein_dtmf=bd, async_mode=async_mode
+        )
         for sv in sayas_vars:
             lines.append(f'    <value name="{_xml_attr(sv)}" />')
         if audio_lines:
@@ -212,7 +284,7 @@ def compile_node_form(
         else:
             lines.append(f'    <block clear="{clear}" />')
         if next_edge:
-            lines.append(f'    <goto next="#{_xml_attr(next_edge.target)}" />')
+            lines.append(_goto_tag(next_edge.target, "    ", node_map))
 
     elif tk == 2:  # FLOWDTMF4
         pv = node.properties.get("PLAYVOICE", {})
@@ -225,9 +297,12 @@ def compile_node_form(
         clear = _bargein_bool(pv.get("ClearDTMF", "0"), "false")
         bs = _bargein_bool(pv.get("BargeinSwitch", "0"), "false")
         bd = _bargein_bool(pv.get("BargeinDTMF", "1"), "true")
+        async_mode = pv.get("Async", "0") == "1"
 
         pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
-        audio_lines, sayas_vars = _render_voice_items(pv_voices, "        ", bargein_switch=bs, bargein_dtmf=bd)
+        audio_lines, sayas_vars = _render_voice_items(
+            pv_voices, "        ", bargein_switch=bs, bargein_dtmf=bd, async_mode=async_mode
+        )
         for sv in sayas_vars:
             lines.append(f'    <value name="{_xml_attr(sv)}" />')
 
@@ -247,37 +322,51 @@ def compile_node_form(
         lines.append(f'    <assign name="{_xml_attr(var_name)}" expr="inputdigit" />')
 
         over_edge = None
+        time_edge = None
+        else_edge = None
         for e in out_edges:
-            if e.tag_type == "D" and e.tag_value:
-                if e.tag_value.upper() == "OVER":
+            if e.tag_type == "D":
+                tv_up = e.tag_value.upper()
+                if not e.tag_value:
+                    else_edge = e
+                elif tv_up == "OVER":
                     over_edge = e
+                elif tv_up == "TIME":
+                    time_edge = e
                 else:
                     lines.append(f'    <choice dtmf="{_xml_attr(e.tag_value)}" next="#{_xml_attr(e.target)}" />')
 
-        # Inherit ERR prompts from START4/ERR when node's own ERR field is empty
+        # Inherit ERR prompts from START4/ERR:
+        # - <nomatch> inherits START4's ErrInput/ErrTimeOver/ErrCountOver when node has no custom ErrInput.
+        # - <noinput> uses node's ErrTimeOver (and only node's ErrCountOver if custom ErrTimeOver set).
+        has_custom_input_err = bool(err.get("ErrInput"))
         has_custom_time_err = bool(err.get("ErrTimeOver"))
         err_input_raw = err.get("ErrInput") or start_err_defaults.get("ErrInput") or ""
-        err_time_default_raw = start_err_defaults.get("ErrTimeOver") or err.get("ErrTimeOver") or ""
-        err_time_node_raw = err.get("ErrTimeOver") or start_err_defaults.get("ErrTimeOver") or ""
+        err_time_noinput_raw = err.get("ErrTimeOver") or start_err_defaults.get("ErrTimeOver") or ""
+        err_time_nomatch_raw = (
+            (err.get("ErrTimeOver") or "")
+            if has_custom_input_err
+            else (start_err_defaults.get("ErrTimeOver") or "")
+        )
         err_count_raw = err.get("ErrCountOver") or start_err_defaults.get("ErrCountOver") or ""
 
         err_input_v = parse_select_voice(err_input_raw, "ErrInput")
-        err_time_default_v = parse_select_voice(err_time_default_raw, "ErrTimeOver")
-        err_time_node_v = parse_select_voice(err_time_node_raw, "ErrTimeOver")
+        err_time_noinput_v = parse_select_voice(err_time_noinput_raw, "ErrTimeOver")
+        err_time_nomatch_v = parse_select_voice(err_time_nomatch_raw, "ErrTimeOver")
         err_count_v = parse_select_voice(err_count_raw, "ErrCountOver")
         last_bargein = _bargein_bool(err.get("ErrLastBargein", start_err_defaults.get("ErrLastBargein", "0")), "false")
-        end_action = f'        <goto next="#{_xml_attr(over_edge.target)}" />' if over_edge else "        <disconnect />"
+        end_action = _goto_tag(over_edge.target, "        ", node_map) if over_edge else "        <disconnect />"
 
-        # <nomatch>
-        if err_input_v or err_time_default_v or err_count_v:
+        # <nomatch> is emitted iff ErrInput is present (node or START4)
+        if err_input_v:
             lines.append("    <nomatch>")
             lines.append("      <repromptend>")
             lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
             lines.append(end_action)
             lines.append("      </repromptend>")
-            if err_time_default_v or err_input_v:
+            if err_time_nomatch_v:
                 lines.append("      <if cond=\"DIGIT_STOPREASON == 'TIMEOUT'\">")
-                lines.extend(_render_audio_tags(err_time_default_v or err_input_v, "        "))
+                lines.extend(_render_audio_tags(err_time_nomatch_v, "        "))
                 lines.append("        <else />")
                 lines.extend(_render_audio_tags(err_input_v, "        "))
                 lines.append("      </if>")
@@ -291,9 +380,15 @@ def compile_node_form(
             lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
         lines.append(end_action)
         lines.append("      </repromptend>")
-        lines.extend(_render_audio_tags(err_time_node_v, "      "))
-        lines.append("      <reprompt />")
+        lines.extend(_render_audio_tags(err_time_noinput_v, "      "))
+        if time_edge:
+            lines.append(_goto_tag(time_edge.target, "      ", node_map))
+        else:
+            lines.append("      <reprompt />")
         lines.append("    </noinput>")
+
+        if else_edge:
+            lines.append(_goto_tag(else_edge.target, "    ", node_map))
 
     elif tk == 3:  # INPUTDTMF4
         pv = node.properties.get("PLAYVOICE", {})
@@ -308,10 +403,13 @@ def compile_node_form(
         clear = _bargein_bool(pv.get("ClearDTMF", "0"), "false")
         bs = _bargein_bool(pv.get("BargeinSwitch", "0"), "false")
         bd = _bargein_bool(pv.get("BargeinDTMF", "1"), "true")
+        async_mode = pv.get("Async", "0") == "1"
         var_name = inp.get("VarName", "")
 
         pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
-        audio_lines, sayas_vars = _render_voice_items(pv_voices, "          ", bargein_switch=bs, bargein_dtmf=bd)
+        audio_lines, sayas_vars = _render_voice_items(
+            pv_voices, "          ", bargein_switch=bs, bargein_dtmf=bd, async_mode=async_mode
+        )
         for sv in sayas_vars:
             lines.append(f'    <value name="{_xml_attr(sv)}" />')
 
@@ -333,18 +431,41 @@ def compile_node_form(
         lines.append("      </prompt>")
         lines.append("    </field>")
 
+        has_custom_input_err = bool(err.get("ErrInput"))
         has_custom_time_err = bool(err.get("ErrTimeOver"))
         err_input_raw = err.get("ErrInput") or start_err_defaults.get("ErrInput") or ""
-        err_time_default_raw = start_err_defaults.get("ErrTimeOver") or err.get("ErrTimeOver") or ""
-        err_time_node_raw = err.get("ErrTimeOver") or start_err_defaults.get("ErrTimeOver") or ""
+        err_time_noinput_raw = err.get("ErrTimeOver") or start_err_defaults.get("ErrTimeOver") or ""
+        err_time_nomatch_raw = (
+            (err.get("ErrTimeOver") or "")
+            if has_custom_input_err
+            else (start_err_defaults.get("ErrTimeOver") or "")
+        )
         err_count_raw = err.get("ErrCountOver") or start_err_defaults.get("ErrCountOver") or ""
         err_input_v = parse_select_voice(err_input_raw, "ErrInput")
-        err_time_default_v = parse_select_voice(err_time_default_raw, "ErrTimeOver")
-        err_time_node_v = parse_select_voice(err_time_node_raw, "ErrTimeOver")
+        err_time_noinput_v = parse_select_voice(err_time_noinput_raw, "ErrTimeOver")
+        err_time_nomatch_v = parse_select_voice(err_time_nomatch_raw, "ErrTimeOver")
         err_count_v = parse_select_voice(err_count_raw, "ErrCountOver")
         last_bargein = _bargein_bool(err.get("ErrLastBargein", start_err_defaults.get("ErrLastBargein", "0")), "false")
-        over_edge = next((e for e in out_edges if e.tag_type == "D" and e.tag_value.upper() == "OVER"), None)
-        end_action = f'        <goto next="#{_xml_attr(over_edge.target)}" />' if over_edge else "        <disconnect />"
+
+        over_edge = None
+        time_edge = None
+        digit_edges: List[ScenarioEdge] = []
+        filled_edge: Optional[ScenarioEdge] = None
+        for e in out_edges:
+            if e.tag_type == "N":
+                filled_edge = e
+            elif e.tag_type == "D":
+                tv_up = e.tag_value.upper()
+                if not e.tag_value:
+                    filled_edge = e
+                elif tv_up == "OVER":
+                    over_edge = e
+                elif tv_up == "TIME":
+                    time_edge = e
+                else:
+                    digit_edges.append(e)
+
+        end_action = _goto_tag(over_edge.target, "        ", node_map) if over_edge else "        <disconnect />"
 
         lines.append("    <noinput>")
         lines.append("      <repromptend>")
@@ -352,19 +473,27 @@ def compile_node_form(
             lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
         lines.append(end_action)
         lines.append("      </repromptend>")
-        lines.extend(_render_audio_tags(err_time_node_v, "      "))
-        lines.append("      <reprompt />")
+        lines.extend(_render_audio_tags(err_time_noinput_v, "      "))
+        if time_edge:
+            lines.append(_goto_tag(time_edge.target, "      ", node_map))
+        else:
+            lines.append("      <reprompt />")
         lines.append("    </noinput>")
 
-        if err_input_v or err_time_default_v or err_count_v:
+        for de in digit_edges:
+            lines.append(f"    <if cond=\"DIGITS() == '{_xml_attr(de.tag_value)}'\">")
+            lines.append(_goto_tag(de.target, "      ", node_map))
+            lines.append("    </if>")
+
+        if err_input_v:
             lines.append("    <nomatch>")
             lines.append("      <repromptend>")
             lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
             lines.append(end_action)
             lines.append("      </repromptend>")
-            if err_time_default_v or err_input_v:
+            if err_time_nomatch_v:
                 lines.append("      <if cond=\"DIGIT_STOPREASON == 'TIMEOUT'\">")
-                lines.extend(_render_audio_tags(err_time_default_v or err_input_v, "        "))
+                lines.extend(_render_audio_tags(err_time_nomatch_v, "        "))
                 lines.append("        <else />")
                 lines.extend(_render_audio_tags(err_input_v, "        "))
                 lines.append("      </if>")
@@ -373,8 +502,8 @@ def compile_node_form(
 
         lines.append("    <filled>")
         lines.append(f'      <assign name="{_xml_attr(var_name)}" expr="inputdigit" />')
-        if next_edge:
-            lines.append(f'      <goto next="#{_xml_attr(next_edge.target)}" />')
+        if filled_edge:
+            lines.append(_goto_tag(filled_edge.target, "      ", node_map))
         lines.append("    </filled>")
 
     elif tk == 4:  # FLOWDNIS4
@@ -382,31 +511,37 @@ def compile_node_form(
         lines.append('    <assign name="ctievent" expr="dnis" />')
         lines.append("    <block>")
         val_edges = [e for e in out_edges if e.tag_type == "S" and e.tag_value]
-        else_edge = next((e for e in out_edges if e.tag_type == "S" and not e.tag_value), None)
+        else_edges = [e for e in out_edges if e.tag_type == "S" and not e.tag_value]
+        else_edge = else_edges[-1] if else_edges else None
         if val_edges:
             for idx, e in enumerate(val_edges):
-                tag_kw = "if" if idx == 0 else "elseif"
                 if idx == 0:
                     lines.append(f'      <if cond="dnis == \'{_xml_attr(e.tag_value)}\'">')
                 else:
                     lines.append(f'        <elseif cond="dnis == \'{_xml_attr(e.tag_value)}\'" />')
-                lines.append(f'        <goto next="#{_xml_attr(e.target)}" />')
+                lines.append(_goto_tag(e.target, "        ", node_map))
             if else_edge:
                 lines.append("        <else />")
-                lines.append(f'        <goto next="#{_xml_attr(else_edge.target)}" />')
+                lines.append(_goto_tag(else_edge.target, "        ", node_map))
             lines.append("      </if>")
         elif else_edge:
-            lines.append(f'      <goto next="#{_xml_attr(else_edge.target)}" />')
+            lines.append(_goto_tag(else_edge.target, "      ", node_map))
         lines.append("    </block>")
 
     elif tk == 5:  # CALLEND4
         pv = node.properties.get("PLAYVOICE", {})
         clear = _bargein_bool(pv.get("ClearDTMF", "0"), "false")
+        async_mode = pv.get("Async", "0") == "1"
         pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
+        audio_lines, sayas_vars = _render_voice_items(
+            pv_voices, "        ", bargein_switch="false", bargein_dtmf="true", async_mode=async_mode
+        )
+        for sv in sayas_vars:
+            lines.append(f'    <value name="{_xml_attr(sv)}" />')
         lines.append("    <block>")
-        if pv_voices:
+        if audio_lines:
             lines.append(f'      <block clear="{clear}">')
-            lines.extend(_render_audio_tags(pv_voices, "        ", bargein_switch="false", bargein_dtmf="true"))
+            lines.extend(audio_lines)
             lines.append("      </block>")
         else:
             lines.append(f'      <block clear="{clear}" />')
@@ -423,32 +558,47 @@ def compile_node_form(
         reason = ct.get("transfer_reason", "")
         result = ct.get("transfer_result", "")
 
+        pv = node.properties.get("PLAYVOICE", {})
+        clear = _bargein_bool(pv.get("ClearDTMF", "0"), "false")
+        async_mode = pv.get("Async", "0") == "1"
+        pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
+        audio_lines, sayas_vars = _render_voice_items(
+            pv_voices, "        ", bargein_switch="false", bargein_dtmf="true", async_mode=async_mode
+        )
+
         uui_expr = ""
         uui_vars: List[str] = []
         if pop_data and uui_resolver:
             resolved = uui_resolver(pop_data)
             if resolved:
                 uui_expr = resolved.get("expr", "")
-                uui_vars = resolved.get("vars", [])
+                uui_vars = list(resolved.get("vars", []))
+                if not uui_vars:
+                    uui_vars = _extract_vars_from_packed_expr(uui_expr, uui_token, known_vars)
         elif pop_data:
             uui_expr = f"__UUI_CODE_{pop_data}__"
 
+        decl_seen: List[str] = []
+        def _add_decl(vn: str) -> None:
+            if vn and vn not in decl_seen:
+                decl_seen.append(vn)
+                lines.append(f'    <value name="{_xml_attr(vn)}" />')
+
         if pop_data:
-            lines.append('    <value name="uui" />')
+            _add_decl("uui")
         if dn and not dn.isdigit():
-            lines.append(f'    <value name="{_xml_attr(dn)}" />')
+            _add_decl(dn)
         if acd and not acd.isdigit():
-            lines.append(f'    <value name="{_xml_attr(acd)}" />')
+            _add_decl(acd)
         for vname in uui_vars:
-            lines.append(f'    <value name="{_xml_attr(vname)}" />')
+            _add_decl(vname)
+        for sv in sayas_vars:
+            _add_decl(sv)
 
         lines.append("    <block>")
-        pv = node.properties.get("PLAYVOICE", {})
-        clear = _bargein_bool(pv.get("ClearDTMF", "0"), "false")
-        pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
-        if pv_voices:
+        if audio_lines:
             lines.append(f'      <block clear="{clear}">')
-            lines.extend(_render_audio_tags(pv_voices, "        ", bargein_switch="false", bargein_dtmf="true"))
+            lines.extend(audio_lines)
             lines.append("      </block>")
         else:
             lines.append(f'      <block clear="{clear}" />')
@@ -459,7 +609,7 @@ def compile_node_form(
         t_attrs = ['name="calling"']
         if dn:
             t_attrs.append(f'dest="{_xml_attr(dn)}"')
-        t_attrs.append(f'attach="{"uui" if (pop_data or not dn) else ""}"')
+        t_attrs.append('attach="uui"')
         t_attrs.append(f'mode="{mode}"')
         t_attrs.append(f'reason="{_xml_attr(reason)}"')
         t_attrs.append(f'result="{_xml_attr(result)}"')
@@ -471,24 +621,26 @@ def compile_node_form(
 
     elif tk == 8:  # FLOWDAY4 (branch conditions in <Link Tag="A|idx|day">)
         val_edges = [e for e in out_edges if e.tag_type == "A" and e.tag_value]
-        else_edge = next((e for e in out_edges if e.tag_type == "A" and not e.tag_value), None)
+        else_edges = [e for e in out_edges if e.tag_type == "A" and not e.tag_value]
+        else_edge = else_edges[-1] if else_edges else None
         if val_edges:
             for idx, e in enumerate(val_edges):
                 if idx == 0:
                     lines.append(f'    <if cond="day == \'{_xml_attr(e.tag_value)}\'">')
                 else:
                     lines.append(f'      <elseif cond="day == \'{_xml_attr(e.tag_value)}\'" />')
-                lines.append(f'      <goto next="#{_xml_attr(e.target)}" />')
+                lines.append(_goto_tag(e.target, "      ", node_map))
             if else_edge:
                 lines.append("      <else />")
-                lines.append(f'      <goto next="#{_xml_attr(else_edge.target)}" />')
+                lines.append(_goto_tag(else_edge.target, "      ", node_map))
             lines.append("    </if>")
         elif else_edge:
-            lines.append(f'    <goto next="#{_xml_attr(else_edge.target)}" />')
+            lines.append(_goto_tag(else_edge.target, "    ", node_map))
 
     elif tk == 9:  # FLOWTIME4 (branch conditions in <Link Tag="T|idx|HHMMHHMM">)
         val_edges = [e for e in out_edges if e.tag_type == "T" and e.tag_value]
-        else_edge = next((e for e in out_edges if e.tag_type == "T" and not e.tag_value), None)
+        else_edges = [e for e in out_edges if e.tag_type == "T" and not e.tag_value]
+        else_edge = else_edges[-1] if else_edges else None
         lines.append("    <block>")
         if val_edges:
             for idx, e in enumerate(val_edges):
@@ -497,25 +649,28 @@ def compile_node_form(
                     lines.append(f'      <if cond="time == \'{_xml_attr(trange)}\'">')
                 else:
                     lines.append(f'        <elseif cond="time == \'{_xml_attr(trange)}\'" />')
-                lines.append(f'        <goto next="#{_xml_attr(e.target)}" />')
+                lines.append(_goto_tag(e.target, "        ", node_map))
             if else_edge:
                 lines.append("        <else />")
-                lines.append(f'        <goto next="#{_xml_attr(else_edge.target)}" />')
+                lines.append(_goto_tag(else_edge.target, "        ", node_map))
             lines.append("      </if>")
         elif else_edge:
-            lines.append(f'      <goto next="#{_xml_attr(else_edge.target)}" />')
+            lines.append(_goto_tag(else_edge.target, "      ", node_map))
         lines.append("    </block>")
 
     elif tk == 10:  # LINKSCENARIO4
         target_vxml = node.link_scenario or ""
         lines.append(f'    <link next="{_xml_attr(target_vxml)}" />')
+        if next_edge:
+            lines.append(_goto_tag(next_edge.target, "    ", node_map))
 
     elif tk == 11:  # FLOWCONDITION4
         cond_edges = [e for e in out_edges if e.tag_type == "C" and e.condition_expr]
-        else_edge = next((e for e in out_edges if e.tag_type == "C" and not e.condition_expr), None)
+        else_edges = [e for e in out_edges if e.tag_type == "C" and not e.condition_expr]
+        else_edge = else_edges[-1] if else_edges else None
         declared: List[str] = []
         for e in cond_edges:
-            for v in _collect_vars_from_expr(e.condition_expr):
+            for v in _collect_vars_from_expr(e.condition_expr, known_vars):
                 if v not in declared:
                     declared.append(v)
                     lines.append(f'    <value name="{_xml_attr(v)}" />')
@@ -526,13 +681,13 @@ def compile_node_form(
                     lines.append(f'    <if cond="{_xml_attr(cond_vxml)}">')
                 else:
                     lines.append(f'      <elseif cond="{_xml_attr(cond_vxml)}" />')
-                lines.append(f'      <goto next="#{_xml_attr(e.target)}" />')
+                lines.append(_goto_tag(e.target, "      ", node_map))
             if else_edge:
                 lines.append("      <else />")
-                lines.append(f'      <goto next="#{_xml_attr(else_edge.target)}" />')
+                lines.append(_goto_tag(else_edge.target, "      ", node_map))
             lines.append("    </if>")
         elif else_edge:
-            lines.append(f'    <goto next="#{_xml_attr(else_edge.target)}" />')
+            lines.append(_goto_tag(else_edge.target, "    ", node_map))
 
     elif tk == 13:  # SERVERTCPIP4
         sc = node.server_comm or {}
@@ -541,6 +696,7 @@ def compile_node_form(
         timeout = sc.get("timeout", "15") or "15"
         send_token = sc.get("send_token", "|") or "|"
         recv_token = sc.get("recv_token", "|") or "|"
+        recv_len_mode = "FIX" if sc.get("recv_length_type") == "2" else "STR"
         recv_len = sc.get("recv_length", "4") or "4"
         async_timeout = sc.get("async_timeout", "15") or "15"
 
@@ -563,6 +719,10 @@ def compile_node_form(
                     recv_expr = rr.get("expr", recv_expr)
                     pkt_vars.extend(rr.get("vars", []))
 
+        cond_edges = [e for e in out_edges if e.tag_type == "C" and e.condition_expr]
+        else_edges = [e for e in out_edges if e.tag_type == "C" and not e.condition_expr]
+        else_edge = else_edges[-1] if else_edges else None
+
         seen_v: Set[str] = set()
         for vn in pkt_vars:
             if vn not in seen_v:
@@ -574,16 +734,14 @@ def compile_node_form(
             lines.append(f'    <gwconnect ip="{_xml_attr(comm_ip)}" port="{_xml_attr(comm_port)}" />')
         if send_pkt:
             lines.append(f'    <send encode="none" name="client" token="{_xml_attr(send_token)}" expr="{_xml_attr(send_expr)}" />')
-        cond_edges = [e for e in out_edges if e.tag_type == "C" and e.condition_expr]
-        else_edge = next((e for e in out_edges if e.tag_type == "C" and not e.condition_expr), None)
         if recv_pkt:
-            lines.append(f'    <if cond="WAIT(RECV:STR:{_xml_attr(recv_len)}) == \'SOUND\'">')
+            lines.append(f'    <if cond="WAIT(RECV:{recv_len_mode}:{_xml_attr(recv_len)}) == \'SOUND\'">')
             if sc.get("close", "1") == "1":
                 lines.append("      <gwdisconnect />")
             if sc.get("async_stop", "0") == "1":
                 lines.append(f'      <asyncstop type="none" timeout="{_xml_attr(async_timeout)}s" />')
             if else_edge:
-                lines.append(f'      <goto next="#{_xml_attr(else_edge.target)}" />')
+                lines.append(_goto_tag(else_edge.target, "      ", node_map))
             lines.append("    </if>")
             lines.append(f'    <recv decode="none" name="client" token="{_xml_attr(recv_token)}" expr="{_xml_attr(recv_expr)}" />')
         if sc.get("close", "1") == "1":
@@ -597,33 +755,59 @@ def compile_node_form(
                     lines.append(f'    <if cond="{_xml_attr(cond_vxml)}">')
                 else:
                     lines.append(f'      <elseif cond="{_xml_attr(cond_vxml)}" />')
-                lines.append(f'      <goto next="#{_xml_attr(e.target)}" />')
+                lines.append(_goto_tag(e.target, "      ", node_map))
             if else_edge:
                 lines.append("      <else />")
-                lines.append(f'      <goto next="#{_xml_attr(else_edge.target)}" />')
+                lines.append(_goto_tag(else_edge.target, "      ", node_map))
             lines.append("    </if>")
         elif else_edge:
-            lines.append(f'    <goto next="#{_xml_attr(else_edge.target)}" />')
+            lines.append(_goto_tag(else_edge.target, "    ", node_map))
         elif next_edge:
-            lines.append(f'    <goto next="#{_xml_attr(next_edge.target)}" />')
+            lines.append(_goto_tag(next_edge.target, "    ", node_map))
 
     elif tk == 15:  # INPUTVARIABLE4
         normal_vars = [v for v in node.variables if v.get("flag1") != "initValueNew"]
         init_vars = [v for v in node.variables if v.get("flag1") == "initValueNew"]
+        declared_iv: List[str] = []
         for v in normal_vars:
             vname = v.get("name")
-            if vname and (known_vars is None or vname in known_vars):
-                lines.append(f'    <value name="{_xml_attr(vname)}" />')
+            if vname and (known_vars is None or vname in known_vars) and vname not in declared_iv:
+                declared_iv.append(vname)
+            # Declare RHS only when expr is a bare variable name (not wrapped in TRIM/MID/plus)
+            rhs_expr = (v.get("expr") or "").strip()
+            if (
+                rhs_expr
+                and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", rhs_expr)
+                and rhs_expr not in _DEOTIS_KEYWORDS
+                and rhs_expr.upper() not in _DEOTIS_KEYWORDS
+                and ((known_vars is not None and rhs_expr in known_vars) or (known_vars is None and v.get("flag2") == "0"))
+                and rhs_expr not in declared_iv
+            ):
+                declared_iv.append(rhs_expr)
+        cond_edges = [e for e in out_edges if e.tag_type == "C" and e.condition_expr]
+        else_edges = [e for e in out_edges if e.tag_type == "C" and not e.condition_expr]
+        else_edge = else_edges[-1] if else_edges else None
+
+        for vn in declared_iv:
+            lines.append(f'    <value name="{_xml_attr(vn)}" />')
         for v in normal_vars:
             if v.get("name"):
-                lines.append(f'    <assign name="{_xml_attr(v["name"])}" expr="{_xml_attr(v.get("expr", ""))}" />')
+                vname = v["name"]
+                vexpr = v.get("expr", "")
+                op_tag = "append" if v.get("flag1") == "append" else "assign"
+                pm = re.fullmatch(r"(plus|minus)\(([^)]+)\)", vexpr.strip()) if op_tag == "assign" else None
+                if pm:
+                    fn_attr, fn_arg = pm.group(1), pm.group(2).strip()
+                    lines.append(
+                        f'    <assign name="{_xml_attr(vname)}" {fn_attr}="{_xml_attr(vname)},{_xml_attr(fn_arg)}" />'
+                    )
+                else:
+                    lines.append(f'    <{op_tag} name="{_xml_attr(vname)}" expr="{_xml_attr(vexpr)}" />')
         for v in init_vars:
             target_var = v.get("expr") or v.get("name") or ""
             if target_var:
                 lines.append(f'    <value name="{_xml_attr(target_var)}" expr="" />')
 
-        cond_edges = [e for e in out_edges if e.tag_type == "C" and e.condition_expr]
-        else_edge = next((e for e in out_edges if e.tag_type == "C" and not e.condition_expr), None)
         if cond_edges:
             for idx, e in enumerate(cond_edges):
                 cond_vxml = deotis_cond_escape(e.condition_expr)
@@ -631,23 +815,105 @@ def compile_node_form(
                     lines.append(f'    <if cond="{_xml_attr(cond_vxml)}">')
                 else:
                     lines.append(f'      <elseif cond="{_xml_attr(cond_vxml)}" />')
-                lines.append(f'      <goto next="#{_xml_attr(e.target)}" />')
+                lines.append(_goto_tag(e.target, "      ", node_map))
             if else_edge:
                 lines.append("      <else />")
-                lines.append(f'      <goto next="#{_xml_attr(else_edge.target)}" />')
+                lines.append(_goto_tag(else_edge.target, "      ", node_map))
             lines.append("    </if>")
         elif else_edge:
-            lines.append(f'    <goto next="#{_xml_attr(else_edge.target)}" />')
+            lines.append(_goto_tag(else_edge.target, "    ", node_map))
         elif next_edge:
-            lines.append(f'    <goto next="#{_xml_attr(next_edge.target)}" />')
+            lines.append(_goto_tag(next_edge.target, "    ", node_map))
+
+    elif tk == 38:  # INPUTVXML4
+        raw_uv = (node.user_vxml if node.user_vxml is not None else node.common.get("itemAddUserVxml", "")).strip()
+        if raw_uv:
+            for uv_line in raw_uv.splitlines():
+                lines.append(f"    {uv_line}")
+        if next_edge:
+            lines.append(_goto_tag(next_edge.target, "    ", node_map))
+
+    elif tk == 45:  # PLAYMOBILE4
+        mp = node.mobile_play or {}
+        pv = node.properties.get("PLAYVOICE", {})
+        clear = _bargein_bool(pv.get("ClearDTMF", "0"), "false")
+        bs = _bargein_bool(pv.get("BargeinSwitch", "0"), "false")
+        bd = _bargein_bool(pv.get("BargeinDTMF", "1"), "true")
+        async_mode = pv.get("Async", "0") == "1"
+        pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
+        audio_lines, sayas_vars = _render_voice_items(
+            pv_voices, "      ", bargein_switch=bs, bargein_dtmf=bd, async_mode=async_mode
+        )
+        for sv in sayas_vars:
+            lines.append(f'    <value name="{_xml_attr(sv)}" />')
+        tpl = mp.get("template_file", "")
+        if tpl:
+            lines.append(f'    <mobile src="{_xml_attr(tpl)}" />')
+        if audio_lines:
+            lines.append(f'    <block clear="{clear}">')
+            lines.extend(audio_lines)
+            lines.append("    </block>")
+        else:
+            lines.append(f'    <block clear="{clear}" />')
+        if next_edge:
+            lines.append(_goto_tag(next_edge.target, "    ", node_map))
+
+    elif tk == 46:  # SERVERMOBILE4
+        ms = node.mobile_server or {}
+        recv_pkt = ms.get("recv_packet") or {}
+        timeout = ms.get("timeout", "60") or "60"
+        recv_token = ms.get("recv_token", "|") or "|"
+        recv_expr = f"__PACKET_{recv_pkt.get('packet_code', '')}__"
+        pkt_vars: List[str] = []
+        if packet_resolver and recv_pkt.get("packet_code"):
+            rr = packet_resolver(recv_pkt["packet_code"])
+            if rr:
+                recv_expr = rr.get("expr", recv_expr)
+                pkt_vars.extend(rr.get("vars", []))
+                if not pkt_vars:
+                    pkt_vars.extend(_extract_vars_from_packed_expr(recv_expr, recv_token, known_vars))
+
+        cond_edges = [e for e in out_edges if e.tag_type == "C" and e.condition_expr]
+        else_edges = [e for e in out_edges if e.tag_type == "C" and not e.condition_expr]
+        else_edge = else_edges[-1] if else_edges else None
+
+        seen_v: Set[str] = set()
+        for vn in pkt_vars:
+            if vn not in seen_v:
+                seen_v.add(vn)
+                lines.append(f'    <value name="{_xml_attr(vn)}" />')
+
+        lines.append(f'    <property name="timeout" value="{_xml_attr(timeout)}s" />')
+        if ms.get("async_stop", "0") == "1":
+            lines.append('    <if cond="WAIT(MOBILEDATA)">')
+            lines.append("      <asyncstop />")
+            lines.append("    </if>")
+        if recv_pkt:
+            lines.append(f'    <recv name="mobiledata" token="{_xml_attr(recv_token)}" expr="{_xml_attr(recv_expr)}" />')
+        if cond_edges:
+            for idx, e in enumerate(cond_edges):
+                cond_vxml = deotis_cond_escape(e.condition_expr)
+                if idx == 0:
+                    lines.append(f'    <if cond="{_xml_attr(cond_vxml)}">')
+                else:
+                    lines.append(f'      <elseif cond="{_xml_attr(cond_vxml)}" />')
+                lines.append(_goto_tag(e.target, "      ", node_map))
+            if else_edge:
+                lines.append("      <else />")
+                lines.append(_goto_tag(else_edge.target, "      ", node_map))
+            lines.append("    </if>")
+        elif else_edge:
+            lines.append(_goto_tag(else_edge.target, "    ", node_map))
+        elif next_edge:
+            lines.append(_goto_tag(next_edge.target, "    ", node_map))
 
     else:
-        # Generic fallback for rare node types (M1 preserves structure & next goto)
+        # Generic fallback for rare node types (preserves UserVxml & next goto)
         user_vxml = node.common.get("itemAddUserVxml", "").strip()
         if user_vxml:
             lines.append(f"    {user_vxml}")
         if next_edge:
-            lines.append(f'    <goto next="#{_xml_attr(next_edge.target)}" />')
+            lines.append(_goto_tag(next_edge.target, "    ", node_map))
 
     lines.append("  </form>")
     return "\n".join(lines)
@@ -662,6 +928,7 @@ def compile_scenario_to_vxml(
     """Compile a ParsedScenario into full Deotis VXML 2.0 text + per-form lookup map."""
     outgoing = _extract_outgoing(parsed)
     exec_nodes = _reachable_order(parsed, outgoing)
+    nmap = parsed.node_map
 
     forms_map: Dict[str, str] = {}
     form_blocks: List[str] = []
@@ -673,12 +940,24 @@ def compile_scenario_to_vxml(
             uui_resolver=uui_resolver,
             packet_resolver=packet_resolver,
             known_vars=known_vars,
+            node_map=nmap,
         )
         forms_map[node.key] = f_xml
         form_blocks.append(f_xml)
 
-    # Deotis always appends a sentinel `<form id="next" memory="false" />`
-    form_blocks.append('  <form id="next" memory="false" />')
+    # Deotis appends sentinel `<form id="next" memory="false" />`; when the last DFS form is
+    # PLAYVOICE4 or PLAYMOBILE4 with a next edge, Deotis carries its trailing `<goto>` into `<form id="next">`.
+    next_sentinel = '  <form id="next" memory="false" />'
+    if exec_nodes and exec_nodes[-1].tablekind in (1, 45):
+        last_edges = outgoing.get(exec_nodes[-1].key, [])
+        last_next = next((e for e in last_edges if e.tag_type == "N"), last_edges[0] if last_edges else None)
+        if last_next:
+            next_sentinel = (
+                '  <form id="next" memory="false">\n'
+                f'{_goto_tag(last_next.target, "    ", nmap)}\n'
+                "  </form>"
+            )
+    form_blocks.append(next_sentinel)
 
     full_vxml = (
         '<?xml version="1.0" encoding="euc-kr"?>\n'

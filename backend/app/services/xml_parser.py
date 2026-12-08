@@ -34,7 +34,7 @@ TABLEKIND_CATALOG: Dict[int, Dict[str, str]] = {
     11: {"code": "FLOWCONDITION",  "label": "조건분기",        "category": "branch",    "tag": "FLOWCONDITION4"},
     12: {"code": "SERVERCONNECT",  "label": "서버연결",        "category": "server",    "tag": "SERVERCONNECT4"},
     13: {"code": "SERVERTCPIP",    "label": "서버통신",        "category": "server",    "tag": "SERVERTCPIP4"},
-    14: {"code": "FLOWCOMPONENT",  "label": "컴포넌트분기",    "category": "branch",    "tag": "FLOWCOMPONENT4"},
+    14: {"code": "FLOWCOMPONENT",  "label": "컴포넌트분기",    "category": "branch",    "tag": "LINKCOMPONENT4"},
     15: {"code": "INPUTVARIABLE",  "label": "값입력",          "category": "data",      "tag": "INPUTVARIABLE4"},
     16: {"code": "VOICERECORD",    "label": "음성녹음",        "category": "voice",     "tag": "VOICERECORD4"},
     17: {"code": "CALLINFOCHECK",  "label": "콜정보체크",      "category": "call",      "tag": "CALLINFOCHECK4"},
@@ -96,10 +96,12 @@ def encode_wise_xml(text: str, encoding: str = "euc-kr") -> bytes:
 class VoiceRef:
     record_file_code: Optional[int]
     seq: int
-    kind: str         # File | text | number | ...
-    subkind: str      # VOICE_FILE | VARIABLE | ...
-    file_path: str    # e.g. sound/GS_retail/gs25_coupon-init.vce (or varname--)
+    kind: str         # File | text | number | date | phone | ...
+    subkind: str      # VOICE_FILE | VARIABLE | TTS | VOC_VAR | ...
+    file_path: str    # e.g. sound/GS_retail/gs25_coupon-init.vce (or varname--suffix)
     var_name: str = ""
+    front: str = ""
+    back: str = ""
     source_field: str = "SelectVoice"  # SelectVoice | ErrInput | ErrTimeOver | ErrCountOver | WaitSound
     raw_entry: str = ""
     script_text: Optional[str] = None  # enriched from MASTER_RECORD_FILE.RECORD_FILE_DESC
@@ -112,7 +114,10 @@ class VoiceRef:
             "subkind": self.subkind,
             "file_path": self.file_path,
             "var_name": self.var_name,
+            "front": self.front,
+            "back": self.back,
             "source_field": self.source_field,
+            "raw_entry": self.raw_entry,
             "script_text": self.script_text,
         }
 
@@ -177,7 +182,11 @@ class ScenarioNode:
     variables: List[Dict[str, str]] = field(default_factory=list)
     transfer_info: Optional[Dict[str, str]] = None
     link_scenario: Optional[str] = None
+    link_component: Optional[Dict[str, str]] = None
     server_comm: Optional[Dict[str, Any]] = None
+    mobile_play: Optional[Dict[str, str]] = None
+    mobile_server: Optional[Dict[str, Any]] = None
+    user_vxml: Optional[str] = None
     raw_xml: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
@@ -202,7 +211,11 @@ class ScenarioNode:
             "variables": self.variables,
             "transfer_info": self.transfer_info,
             "link_scenario": self.link_scenario,
+            "link_component": self.link_component,
             "server_comm": self.server_comm,
+            "mobile_play": self.mobile_play,
+            "mobile_server": self.mobile_server,
+            "user_vxml": self.user_vxml,
             "raw_xml": self.raw_xml,
         }
 
@@ -298,10 +311,23 @@ def parse_select_voice(raw_val: str, source_field: str = "SelectVoice") -> List[
         seq_int = int(seq_str) if seq_str.isdigit() else idx
         kind = parts[2].strip() if len(parts) > 2 else "File"
         subkind = parts[3].strip() if len(parts) > 3 else ""
-        path_or_val = parts[4].strip() if len(parts) > 4 else ""
+        sub_up = subkind.upper()
+        raw_p4 = parts[4] if len(parts) > 4 else ""
+        path_or_val = raw_p4 if sub_up in ("TTS", "VARIABLE", "VOC_VAR") else raw_p4.strip()
         var_name = ""
-        if subkind.upper() == "VARIABLE" or kind.lower() != "file":
-            var_name = code_str if not code_str.isdigit() else path_or_val.split("--")[0]
+        front = ""
+        back = ""
+        if sub_up in ("VARIABLE", "VOC_VAR") or (kind.lower() != "file" and sub_up != "TTS"):
+            var_name = code_str if not code_str.isdigit() else raw_p4.split("-", 1)[0].strip()
+            # Format: `{var_name}-{front}-{back}` (e.g. `coke_artunit10--박스`, `new_coke_artnam1-- 1번`)
+            if raw_p4.startswith(var_name + "-"):
+                rest = raw_p4[len(var_name) + 1:]
+                if "-" in rest:
+                    front, back = rest.split("-", 1)
+                else:
+                    front = rest
+            elif "--" in raw_p4:
+                _, back = raw_p4.split("--", 1)
         refs.append(
             VoiceRef(
                 record_file_code=code_int,
@@ -310,6 +336,8 @@ def parse_select_voice(raw_val: str, source_field: str = "SelectVoice") -> List[
                 subkind=subkind,
                 file_path=path_or_val,
                 var_name=var_name,
+                front=front,
+                back=back,
                 source_field=source_field,
                 raw_entry="@" + chunk,
             )
@@ -483,7 +511,11 @@ def parse_scenario_xml(
             variables: List[Dict[str, str]] = []
             transfer_info: Optional[Dict[str, str]] = None
             link_scenario: Optional[str] = None
+            link_component: Optional[Dict[str, str]] = None
             server_comm: Optional[Dict[str, Any]] = None
+            mobile_play: Optional[Dict[str, str]] = None
+            mobile_server: Optional[Dict[str, Any]] = None
+            user_vxml: Optional[str] = None
             raw_comp_xml = ""
 
             if comp_el is not None:
@@ -540,6 +572,15 @@ def parse_scenario_xml(
                 if ls and ls.get("ScenarioFile"):
                     link_scenario = ls["ScenarioFile"].strip()
 
+                # Link Component (tablekind=14, compiles inline as <goto link="@file#idx" />)
+                lc = props.get("LINKCOMPONENT")
+                if lc:
+                    link_component = {
+                        "type": lc.get("LinkComponentType", "0"),
+                        "scenario_file": lc.get("ScenarioFile", "").strip(),
+                        "component_index": lc.get("ComponentIndex", "").strip(),
+                    }
+
                 # Server TCP/IP Comm
                 sc = props.get("SERVERTCPIP")
                 if sc:
@@ -551,10 +592,34 @@ def parse_scenario_xml(
                         "close": sc.get("Close", "1"),
                         "send_token": sc.get("SendToken", "|"),
                         "recv_token": sc.get("ReceiveToken", "|"),
+                        "recv_length_type": sc.get("RecvLengthType", "1"),
                         "recv_length": sc.get("RecvLength", "4"),
                         "async_stop": sc.get("ASYNCSTOP", "0"),
                         "async_timeout": sc.get("Asynctimeout", "15"),
                     }
+
+                # Mobile Play (tablekind=45)
+                pm = props.get("PLAYMOBILE")
+                if pm:
+                    mobile_play = {
+                        "template_file": pm.get("SelectMobileTemplateFileName", "").strip(),
+                        "template_string": pm.get("SelectMobileTemplateString", ""),
+                    }
+
+                # Mobile Server Receive (tablekind=46)
+                sm = props.get("SERVERMOBILE")
+                if sm:
+                    mobile_server = {
+                        "recv_packet": _parse_packet_ref(sm.get("RecvPacket", "")),
+                        "timeout": sm.get("TimeOut", "60"),
+                        "recv_token": sm.get("ReceiveToken", "|"),
+                        "async_stop": sm.get("ASYNCSTOP", "0"),
+                    }
+
+                # User VXML (tablekind=38)
+                uv = props.get("INPUTVXML")
+                if uv and uv.get("UserMakeVxml") is not None:
+                    user_vxml = uv.get("UserMakeVxml", "")
 
             # Enrich voice scripts from Oracle catalog if available
             if voices and (voice_script_map or voice_path_map):
@@ -597,7 +662,11 @@ def parse_scenario_xml(
                     variables=variables,
                     transfer_info=transfer_info,
                     link_scenario=link_scenario,
+                    link_component=link_component,
                     server_comm=server_comm,
+                    mobile_play=mobile_play,
+                    mobile_server=mobile_server,
+                    user_vxml=user_vxml,
                     raw_xml=raw_comp_xml,
                 )
             )

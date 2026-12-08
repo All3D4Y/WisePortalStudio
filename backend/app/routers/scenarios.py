@@ -1,7 +1,7 @@
 """Read-Only Scenario tree, visual graph, XML/VXML diff, DS GET fetch, and batch scanner router."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -13,6 +13,7 @@ from app.services.analyzer import studio_service
 from app.services.audit_service import write_audit_log
 from app.services.ds_client import DsProtocolError
 from app.services.xml_parser import TABLEKIND_CATALOG
+from app.services.xml_serializer import TABLE_ONLY_TABLEKINDS, _DEFAULT_SECTIONS_BY_TK
 
 router = APIRouter(prefix="/api/scenarios", tags=["scenarios"])
 
@@ -29,6 +30,62 @@ class BatchScanRequest(BaseModel):
     crawl_links: bool = True
     max_crawl: int = Field(default=250, ge=1, le=500)
     background: bool = False
+
+
+class PreviewCompileRequest(BaseModel):
+    site_code: int = Field(..., ge=0, le=99999)
+    scenario_code: int = Field(..., ge=0, le=99999)
+    server_code: Optional[int] = Field(default=None, ge=0, le=255)
+    scenario_flow: Optional[str] = None
+    nodes: List[Dict[str, Any]]
+    edges: List[Dict[str, Any]]
+    start_err_defaults: Optional[Dict[str, str]] = None
+
+
+@router.get("/node-templates")
+def list_node_templates(_user: User = Depends(get_current_user)):
+    """Return canonical blueprints for creating new Deotis nodes across all active tablekinds."""
+    active_tks = sorted(set(_DEFAULT_SECTIONS_BY_TK.keys()) | TABLE_ONLY_TABLEKINDS)
+    items = []
+    for tk in active_tks:
+        meta = TABLEKIND_CATALOG.get(tk, {"code": f"KIND_{tk}", "label": f"타입({tk})", "category": "other", "tag": ""})
+        bp = _DEFAULT_SECTIONS_BY_TK.get(tk)
+        default_props = {sec: dict(fields) for sec, fields in bp[1]} if bp else {}
+        items.append(
+            {
+                "tablekind": tk,
+                **meta,
+                "table_only": tk in TABLE_ONLY_TABLEKINDS,
+                "default_properties": default_props,
+            }
+        )
+    return {"items": items}
+
+
+@router.post("/preview-compile")
+def preview_compile_scenario(
+    payload: PreviewCompileRequest,
+    _user: User = Depends(get_current_user),
+):
+    """Pure read-only in-memory XML serialization + VXML compilation + diff preview (zero writes)."""
+    try:
+        return studio_service.preview_edits(
+            site_code=payload.site_code,
+            scenario_code=payload.scenario_code,
+            edited_graph={
+                "scenario_flow": payload.scenario_flow,
+                "nodes": payload.nodes,
+                "edges": payload.edges,
+                "start_err_defaults": payload.start_err_defaults,
+            },
+            server_code=payload.server_code,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except DsProtocolError as exc:
+        raise HTTPException(status_code=404, detail=f"원본 시나리오 로드 실패: {exc}")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"미리보기 컴파일 오류: {exc}")
 
 
 @router.get("/tablekinds")

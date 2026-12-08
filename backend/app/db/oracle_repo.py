@@ -345,7 +345,12 @@ class OracleReadOnlyRepository:
                 for f in u.get("fields", [])
                 if str(f.get("field_val_kind") or "").upper() == "V" and f.get("field_val_name")
             ]
-            out[(sc, code)] = {"expr": expr, "vars": vars_list, "name": u.get("uui_name", "")}
+            out[(sc, code)] = {
+                "expr": expr,
+                "vars": vars_list,
+                "has_fields": bool(u.get("fields")),
+                "name": u.get("uui_name", ""),
+            }
         return out
 
     def get_variables(self) -> List[Dict[str, Any]]:

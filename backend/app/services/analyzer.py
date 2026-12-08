@@ -22,6 +22,7 @@ from app.db.oracle_repo import OracleReadOnlyRepository, oracle_repo
 from app.services.ds_client import DsClient
 from app.services.vxml_compiler import compare_vxml_golden, compile_scenario_to_vxml
 from app.services.xml_parser import TABLEKIND_CATALOG, ParsedScenario, parse_scenario_xml
+from app.services.xml_serializer import preview_scenario_edits
 
 _SCENARIO_FNAME_RE = re.compile(r"^(\d+)-(\d+)\.xml$", re.IGNORECASE)
 
@@ -240,6 +241,42 @@ class ScenarioStudioService:
         data["compiled_vxml"] = compiled_vxml
         data["reference_vxml"] = ref_vxml_text
         return data
+
+    def preview_edits(
+        self,
+        site_code: int,
+        scenario_code: int,
+        edited_graph: Dict[str, Any],
+        server_code: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Pure in-memory lossless XML serialization + VXML compilation + diff preview (ZERO writes)."""
+        xml_res = self.ds.download_scenario_xml(
+            site_code, scenario_code, server_code=server_code, force_refresh=False
+        )
+        vxml_bytes: Optional[bytes] = None
+        try:
+            vxml_res = self.ds.download_scenario_vxml(
+                site_code, scenario_code, server_code=server_code, force_refresh=False
+            )
+            vxml_bytes = vxml_res.body
+        except Exception:
+            vxml_bytes = None
+
+        by_code, by_path = self._build_voice_maps(site_code=site_code)
+        uui_res, pkt_res, known_vars = self._make_resolvers(site_code)
+        return preview_scenario_edits(
+            site_code=site_code,
+            scenario_code=scenario_code,
+            original_xml_bytes=xml_res.body,
+            edited_graph=edited_graph,
+            original_vxml_bytes=vxml_bytes,
+            uui_resolver=uui_res,
+            packet_resolver=pkt_res,
+            known_vars=known_vars,
+            voice_script_map=by_code,
+            voice_path_map=by_path,
+            oracle_connected=self.oracle.is_configured,
+        )
 
     def get_scenario_tree(self, search: str = "") -> Dict[str, Any]:
         """Return Site -> Group -> Scenario tree + optional deep search across cached XMLs."""

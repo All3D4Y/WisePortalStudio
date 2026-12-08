@@ -36,3 +36,7 @@ def test_http_read_only_hard_lock_middleware():
             resp = client.post(path, json={})
             assert resp.status_code == 403
             assert resp.json()["code"] == "READ_ONLY_HARD_LOCK"
+
+        # Pure in-memory read-only preview-compile must NOT be blocked by READ_ONLY_HARD_LOCK (requires auth -> 401)
+        prev_resp = client.post("/api/scenarios/preview-compile", json={})
+        assert prev_resp.status_code == 401
