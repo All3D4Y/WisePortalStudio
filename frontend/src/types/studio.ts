@@ -274,6 +274,7 @@ export interface ScanReportDto {
     scenario_code: number;
     file_name: string;
     node_key: string;
+    code: string;
     message: string;
   }>;
   holiday_warning_count: number;
