@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -55,6 +55,19 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
 }) => {
   const { fitView, setCenter } = useReactFlow();
   const [nodeQuery, setNodeQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const warningsByNode = useMemo(() => {
     const map: Record<string, string[]> = {};
@@ -221,15 +234,19 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         >
           <Search size={13} style={{ color: 'var(--muted)' }} />
           <input
+            ref={searchInputRef}
             type="text"
             value={nodeQuery}
             onChange={(e) => setNodeQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && matchedKeys.length > 0) {
                 jumpToKey(matchedKeys[0]);
+              } else if (e.key === 'Escape') {
+                setNodeQuery('');
+                searchInputRef.current?.blur();
               }
             }}
-            placeholder="캔버스 내 노드 · 멘트 · #ID"
+            placeholder="노드 · 멘트 · #ID (Ctrl+K)"
             style={{
               width: 190,
               border: 'none',
