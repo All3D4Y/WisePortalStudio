@@ -66,7 +66,16 @@ def _render_voice_items(
     lines: List[str] = []
     sayas_vars: List[str] = []
     for v in voices:
-        if v.subkind.upper() == "VARIABLE" or (v.kind.lower() != "file" and v.var_name):
+        sub_up = v.subkind.upper()
+        if sub_up == "TTS":
+            # Literal TTS text (not a variable — do NOT emit <value name="..."/>)
+            if v.file_path:
+                sclass = v.kind.lower() or "text"
+                lines.append(f'{indent}<sayas class="{_xml_attr(sclass)}">')
+                lines.append(f'{indent}  <value expr="{_xml_attr(v.file_path)}" />')
+                lines.append(f"{indent}</sayas>")
+            continue
+        if sub_up == "VARIABLE" or (v.kind.lower() != "file" and v.var_name):
             vname = v.var_name or v.file_path.split("--")[0]
             if vname:
                 if vname not in sayas_vars:
@@ -267,26 +276,81 @@ def compile_node_form(
         pv = node.properties.get("PLAYVOICE", {})
         inp = node.properties.get("INPUTDTMF", {})
         err = node.properties.get("ERR", {})
-        max_len = inp.get("MaxDigit", inp.get("DigitLength", "1")) or "1"
+        max_len = inp.get("VarLength") or inp.get("MaxDigit") or inp.get("DigitLength") or "1"
+        end_digits = inp.get("EndDigits", "")
+        end_check = _bargein_bool(inp.get("EndCheck", "0"), "false")
         max_time = err.get("ErrMaxTime") or start_err_defaults.get("ErrMaxTime") or "5"
         max_count = err.get("ErrMaxCount") or start_err_defaults.get("ErrMaxCount") or "3"
+        bargein = _bargein_bool(inp.get("BargeinDTMF", pv.get("BargeinDTMF", "1")), "true")
+        clear = _bargein_bool(pv.get("ClearDTMF", "0"), "false")
+        bs = _bargein_bool(pv.get("BargeinSwitch", "0"), "false")
+        bd = _bargein_bool(pv.get("BargeinDTMF", "1"), "true")
         var_name = inp.get("VarName", "")
-        if var_name:
-            lines.append(f'    <value name="{_xml_attr(var_name)}" />')
-        lines.append(f'    <property name="maxdigits" value="{_xml_attr(max_len)}" />')
+
+        pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
+        audio_lines, sayas_vars = _render_voice_items(pv_voices, "          ", bargein_switch=bs, bargein_dtmf=bd)
+        for sv in sayas_vars:
+            lines.append(f'    <value name="{_xml_attr(sv)}" />')
+
         lines.append(f'    <property name="timeout" value="{_xml_attr(max_time)}s" />')
         lines.append(f'    <property name="count" value="{_xml_attr(max_count)}" />')
-        pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
-        if pv_voices:
-            lines.append('    <prompt bargein="true">')
-            lines.append('      <block clear="false">')
-            lines.extend(_render_audio_tags(pv_voices, "        ", bargein_switch="false", bargein_dtmf="true"))
-            lines.append("      </block>")
-            lines.append("    </prompt>")
-        if var_name:
-            lines.append(f'    <assign name="{_xml_attr(var_name)}" expr="inputdigit" />')
+        lines.append(f'    <property name="maxdigits" value="{_xml_attr(max_len)}" />')
+        if end_digits:
+            lines.append(f'    <property name="enddigit" value="{_xml_attr(end_digits)}" last="{end_check}" />')
+
+        lines.append(f'    <field name="{_xml_attr(var_name)}">')
+        lines.append(f'      <prompt bargein="{bargein}">')
+        if audio_lines:
+            lines.append(f'        <block clear="{clear}">')
+            lines.extend(audio_lines)
+            lines.append("        </block>")
+        else:
+            lines.append(f'        <block clear="{clear}" />')
+        lines.append("      </prompt>")
+        lines.append("    </field>")
+
+        has_custom_time_err = bool(err.get("ErrTimeOver"))
+        err_input_raw = err.get("ErrInput") or start_err_defaults.get("ErrInput") or ""
+        err_time_default_raw = start_err_defaults.get("ErrTimeOver") or err.get("ErrTimeOver") or ""
+        err_time_node_raw = err.get("ErrTimeOver") or start_err_defaults.get("ErrTimeOver") or ""
+        err_count_raw = err.get("ErrCountOver") or start_err_defaults.get("ErrCountOver") or ""
+        err_input_v = parse_select_voice(err_input_raw, "ErrInput")
+        err_time_default_v = parse_select_voice(err_time_default_raw, "ErrTimeOver")
+        err_time_node_v = parse_select_voice(err_time_node_raw, "ErrTimeOver")
+        err_count_v = parse_select_voice(err_count_raw, "ErrCountOver")
+        last_bargein = _bargein_bool(err.get("ErrLastBargein", start_err_defaults.get("ErrLastBargein", "0")), "false")
+        over_edge = next((e for e in out_edges if e.tag_type == "D" and e.tag_value.upper() == "OVER"), None)
+        end_action = f'        <goto next="#{_xml_attr(over_edge.target)}" />' if over_edge else "        <disconnect />"
+
+        lines.append("    <noinput>")
+        lines.append("      <repromptend>")
+        if not has_custom_time_err and err_count_v:
+            lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
+        lines.append(end_action)
+        lines.append("      </repromptend>")
+        lines.extend(_render_audio_tags(err_time_node_v, "      "))
+        lines.append("      <reprompt />")
+        lines.append("    </noinput>")
+
+        lines.append("    <nomatch>")
+        lines.append("      <repromptend>")
+        lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
+        lines.append(end_action)
+        lines.append("      </repromptend>")
+        if err_time_default_v or err_input_v:
+            lines.append("      <if cond=\"DIGIT_STOPREASON == 'TIMEOUT'\">")
+            lines.extend(_render_audio_tags(err_time_default_v or err_input_v, "        "))
+            lines.append("        <else />")
+            lines.extend(_render_audio_tags(err_input_v, "        "))
+            lines.append("      </if>")
+        lines.append("      <reprompt />")
+        lines.append("    </nomatch>")
+
+        lines.append("    <filled>")
+        lines.append(f'      <assign name="{_xml_attr(var_name)}" expr="inputdigit" />')
         if next_edge:
-            lines.append(f'    <goto next="#{_xml_attr(next_edge.target)}" />')
+            lines.append(f'      <goto next="#{_xml_attr(next_edge.target)}" />')
+        lines.append("    </filled>")
 
     elif tk == 4:  # FLOWDNIS4
         lines.append('    <var name="dnis" />')
@@ -367,10 +431,16 @@ def compile_node_form(
             lines.append(
                 f'      <attach name="uui" type="value" token="{_xml_attr(uui_token)}" expr="{_xml_attr(uui_expr)}" />'
             )
-        lines.append(
-            f'      <transfer name="calling" dest="{_xml_attr(dn)}" attach="{"uui" if pop_data else ""}" '
-            f'mode="{mode}" reason="{_xml_attr(reason)}" result="{_xml_attr(result)}" errdest="{_xml_attr(acd)}" />'
-        )
+        t_attrs = ['name="calling"']
+        if dn:
+            t_attrs.append(f'dest="{_xml_attr(dn)}"')
+        t_attrs.append(f'attach="{"uui" if (pop_data or not dn) else ""}"')
+        t_attrs.append(f'mode="{mode}"')
+        t_attrs.append(f'reason="{_xml_attr(reason)}"')
+        t_attrs.append(f'result="{_xml_attr(result)}"')
+        if acd:
+            t_attrs.append(f'errdest="{_xml_attr(acd)}"')
+        lines.append(f"      <transfer {' '.join(t_attrs)} />")
         lines.append("      <disconnect />")
         lines.append("    </block>")
 

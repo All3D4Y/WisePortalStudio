@@ -56,11 +56,14 @@ TABLEKIND_CATALOG: Dict[int, Dict[str, str]] = {
     33: {"code": "ARRAYDTMF",      "label": "배열음성DTMF분기","category": "voice",     "tag": "ARRAYDTMF4"},
     34: {"code": "USERVXML",       "label": "유저VXML입력",    "category": "data",      "tag": "USERVXML4"},
     35: {"code": "ARRAYPLAYVOICE", "label": "배열음성재생",    "category": "voice",     "tag": "ARRAYPLAYVOICE4"},
+    38: {"code": "INPUTVXML",      "label": "유저VXML입력",    "category": "data",      "tag": "INPUTVXML4"},
     40: {"code": "MEMO",           "label": "메모입력",        "category": "memo",      "tag": "INPUTDESCRIPTION4"},
     41: {"code": "SURVEYSTART",    "label": "설문시작",        "category": "survey",    "tag": "SURVEYSTART4"},
     42: {"code": "SURVEYDTMF",     "label": "설문진행(DTMF)",  "category": "survey",    "tag": "SURVEYDTMF4"},
     43: {"code": "SURVEYSCORE",    "label": "설문진행(SCORE)", "category": "survey",    "tag": "SURVEYSCORE4"},
     44: {"code": "SURVEYEND",      "label": "설문종료",        "category": "survey",    "tag": "SURVEYEND4"},
+    45: {"code": "PLAYMOBILE",     "label": "모바일재생(송신)","category": "mobile",    "tag": "PLAYMOBILE4"},
+    46: {"code": "SERVERMOBILE",   "label": "모바일수신(수신)","category": "mobile",    "tag": "SERVERMOBILE4"},
 }
 
 MEMO_TABLEKINDS: Set[int] = {40}
@@ -422,19 +425,28 @@ def parse_scenario_xml(
 
     scenario_flow = root.attrib.get("ScenarioFlow", "0")
 
-    # 1. Index <Components> by COMMON/itemkey (or element @id)
+    # 1. Index <Components> by BOTH (itemkey, itemkind) AND fallback itemkey
+    # (Deotis XML can contain stale ghost components with the same itemkey but a different itemkind!)
+    comp_by_key_kind: Dict[Tuple[str, int], ET.Element] = {}
     comp_by_key: Dict[str, ET.Element] = {}
     comp_root = root.find("Components")
     if comp_root is not None:
         for comp_el in comp_root:
             key = comp_el.attrib.get("id")
+            ikind = -1
             common_el = comp_el.find("COMMON")
             if common_el is not None:
                 ik = common_el.find("itemkey")
                 if ik is not None and ik.attrib.get("value"):
                     key = ik.attrib["value"]
+                kind_el = common_el.find("itemkind")
+                if kind_el is not None and (kind_el.attrib.get("value") or "").lstrip("-").isdigit():
+                    ikind = int(kind_el.attrib["value"])
             if key:
-                comp_by_key[str(key)] = comp_el
+                skey = str(key)
+                if ikind >= 0:
+                    comp_by_key_kind[(skey, ikind)] = comp_el
+                comp_by_key.setdefault(skey, comp_el)
 
     # 2. Parse <tables>/<table>
     nodes: List[ScenarioNode] = []
@@ -462,7 +474,7 @@ def parse_scenario_xml(
             if raw_memo in PLACEHOLDER_MEMOS:
                 raw_memo = ""
 
-            comp_el = comp_by_key.get(key)
+            comp_el = comp_by_key_kind.get((key, tk)) or comp_by_key.get(key)
             common: Dict[str, str] = {}
             props: Dict[str, Dict[str, str]] = {}
             voices: List[VoiceRef] = []
