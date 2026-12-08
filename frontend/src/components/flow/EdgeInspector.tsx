@@ -73,7 +73,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
         top: 0,
         right: 0,
         bottom: 0,
-        width: 'min(360px, 92%)',
+        width: 'min(350px, 100%)',
         zIndex: 26,
         display: 'flex',
         flexDirection: 'column',

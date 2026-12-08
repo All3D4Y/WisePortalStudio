@@ -304,10 +304,10 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   }, [computedNodes, computedEdges, setNodes, setEdges]);
 
   useEffect(() => {
-    const raf = window.requestAnimationFrame(() => {
+    const t = window.setTimeout(() => {
       fitView({ padding: 0.14, duration: 220 });
-    });
-    return () => window.cancelAnimationFrame(raf);
+    }, 90);
+    return () => window.clearTimeout(t);
   }, [scenarioIdKey, fitView]);
 
   useEffect(() => {
@@ -533,16 +533,13 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           e.preventDefault();
           const n = graph.nodes.find((item) => item.key === rfNode.id);
           if (!n) return;
-          onSelectEdge(null);
-          onSelectNode(n.key);
+          // Progressive disclosure: show ONLY context menu without flashing Inspector open prematurely
           setContextMenu({ kind: 'node', clientX: e.clientX, clientY: e.clientY, node: n });
         }}
         onEdgeContextMenu={(e, rfEdge) => {
           e.preventDefault();
           const ed = graph.edges.find((item) => item.id === rfEdge.id);
           if (!ed) return;
-          onSelectNode(null);
-          onSelectEdge(ed.id);
           setContextMenu({ kind: 'edge', clientX: e.clientX, clientY: e.clientY, edge: ed });
         }}
         nodesConnectable={true}
@@ -571,21 +568,33 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         />
       </ReactFlow>
 
-      {/* Progressive Disclosure: Minimal floating Search pill (top-left, expands on click or Ctrl+K) */}
-      <div style={{ position: 'absolute', top: 12, left: 12, zIndex: 15, display: 'flex', alignItems: 'center', gap: 6 }}>
+      {/* Progressive Disclosure: Unified Top-Left Floating Canvas Pill (never collides with Controls/MiniMap/Inspector) */}
+      <div
+        style={{
+          position: 'absolute',
+          top: 12,
+          left: 12,
+          zIndex: 15,
+          display: 'flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 6,
+          maxWidth: 'calc(100% - 24px)',
+        }}
+      >
         {!searchOpen ? (
           <button
             type="button"
             className="studio-btn is-sm"
-            style={{ background: 'var(--surface)', boxShadow: 'var(--shadow-card)' }}
+            style={{ background: 'var(--surface)', boxShadow: 'var(--shadow-card)', height: 30 }}
             onClick={() => {
               setSearchOpen(true);
               window.setTimeout(() => searchInputRef.current?.focus(), 20);
             }}
             title="노드 검색 (Ctrl+K)"
           >
-            <Search size={13} />
-            <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+            <Search size={12} />
+            <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
               Ctrl+K
             </span>
           </button>
@@ -595,15 +604,15 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
               display: 'flex',
               alignItems: 'center',
               gap: 6,
-              padding: '3px 9px',
-              height: 32,
-              borderRadius: 9,
+              padding: '2px 8px',
+              height: 30,
+              borderRadius: 8,
               background: 'var(--surface)',
               border: '1px solid var(--primary)',
               boxShadow: 'var(--shadow-hover)',
             }}
           >
-            <Search size={13} style={{ color: 'var(--primary)' }} />
+            <Search size={12} style={{ color: 'var(--primary)' }} />
             <input
               ref={searchInputRef}
               type="text"
@@ -618,7 +627,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
               }}
               placeholder="노드·멘트·#ID"
               style={{
-                width: 150,
+                width: 138,
                 border: 'none',
                 background: 'transparent',
                 color: 'var(--text)',
@@ -652,83 +661,85 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
               }}
               style={{ border: 'none', background: 'transparent', color: 'var(--muted)', cursor: 'pointer', display: 'flex' }}
             >
-              <X size={13} />
+              <X size={12} />
             </button>
           </div>
         )}
-      </div>
 
-      {/* Minimal floating View/Arrange dock (bottom-center — calm, non-intrusive) */}
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 14,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 15,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 4,
-          padding: '4px 6px',
-          borderRadius: 11,
-          background: 'var(--surface)',
-          border: '1px solid var(--border)',
-          boxShadow: 'var(--shadow-card)',
-        }}
-      >
-        <button
-          type="button"
-          className="studio-btn is-sm"
-          style={{ border: 'none', background: 'transparent' }}
-          onClick={() => runAutoLayout('dagre-lr')}
-          title="좌→우 자동 정렬"
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 2,
+            padding: '2px 4px',
+            height: 30,
+            borderRadius: 8,
+            background: 'var(--surface)',
+            border: '1px solid var(--border)',
+            boxShadow: 'var(--shadow-card)',
+          }}
         >
-          <LayoutGrid size={13} />
-          좌→우
-        </button>
-        <button
-          type="button"
-          className="studio-btn is-sm"
-          style={{ border: 'none', background: 'transparent' }}
-          onClick={() => runAutoLayout('dagre-tb')}
-          title="위→아래 자동 정렬"
-        >
-          위→아래
-        </button>
-        <div style={{ width: 1, height: 16, background: 'var(--border)' }} />
-        <button
-          type="button"
-          className="studio-btn is-sm"
-          style={{ border: 'none', background: 'transparent' }}
-          onClick={() => fitView({ padding: 0.14, duration: 220 })}
-          title="전체 맞춤"
-        >
-          <Crosshair size={13} />
-        </button>
-        <button
-          type="button"
-          className="studio-btn is-sm mono"
-          style={{ border: 'none', background: 'transparent' }}
-          onClick={() => zoomTo(0.95, { duration: 220 })}
-          title="100%"
-        >
-          <Maximize2 size={12} />
-        </button>
-        {orphanCount > 0 && (
-          <>
-            <div style={{ width: 1, height: 16, background: 'var(--border)' }} />
-            <button
-              type="button"
-              className="studio-btn is-sm mono"
-              style={{ border: 'none', background: 'transparent', color: showOrphans ? 'var(--text)' : 'var(--muted)' }}
-              onClick={onToggleOrphans}
-              title="고아 노드 표시 토글"
-            >
-              {showOrphans ? <Eye size={13} /> : <EyeOff size={13} />}
-              고아 {orphanCount}
-            </button>
-          </>
-        )}
+          <button
+            type="button"
+            className="studio-btn is-sm"
+            style={{ border: 'none', background: 'transparent', height: 24, padding: '0 7px', fontSize: 11.5 }}
+            onClick={() => runAutoLayout('dagre-lr')}
+            title="좌→우 자동 정렬"
+          >
+            <LayoutGrid size={12} />
+            좌→우
+          </button>
+          <button
+            type="button"
+            className="studio-btn is-sm"
+            style={{ border: 'none', background: 'transparent', height: 24, padding: '0 7px', fontSize: 11.5 }}
+            onClick={() => runAutoLayout('dagre-tb')}
+            title="위→아래 자동 정렬"
+          >
+            위→아래
+          </button>
+          <div style={{ width: 1, height: 14, background: 'var(--border)' }} />
+          <button
+            type="button"
+            className="studio-btn is-sm"
+            style={{ border: 'none', background: 'transparent', height: 24, padding: '0 6px' }}
+            onClick={() => fitView({ padding: 0.14, duration: 220 })}
+            title="전체 맞춤"
+          >
+            <Crosshair size={12} />
+          </button>
+          <button
+            type="button"
+            className="studio-btn is-sm mono"
+            style={{ border: 'none', background: 'transparent', height: 24, padding: '0 6px' }}
+            onClick={() => zoomTo(0.95, { duration: 220 })}
+            title="100%"
+          >
+            <Maximize2 size={11} />
+          </button>
+          {orphanCount > 0 && (
+            <>
+              <div style={{ width: 1, height: 14, background: 'var(--border)' }} />
+              <button
+                type="button"
+                className="studio-btn is-sm mono"
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  height: 24,
+                  padding: '0 7px',
+                  fontSize: 11,
+                  color: showOrphans ? 'var(--text)' : 'var(--muted)',
+                }}
+                onClick={onToggleOrphans}
+                title="고아 노드 표시 토글"
+              >
+                {showOrphans ? <Eye size={12} /> : <EyeOff size={12} />}
+                고아 {orphanCount}
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Dedicated In-Canvas Right-Click Context Menu */}

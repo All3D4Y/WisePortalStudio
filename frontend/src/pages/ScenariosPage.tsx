@@ -72,8 +72,8 @@ type ViewMode = 'canvas' | 'code';
 type CodeSubTab = 'edit-vxml-diff' | 'edit-xml-diff' | 'compiled' | 'golden-diff' | 'xml';
 
 const SERVER_OPTIONS = [
-  { code: 0, label: 'IVR#1 (메인)' },
-  { code: 1, label: 'IVR#2 (백업)' },
+  { code: 0, label: 'IVR#1' },
+  { code: 1, label: 'IVR#2' },
   { code: 2, label: 'IVR#TEST' },
 ];
 
@@ -397,8 +397,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       }
       const batch = buildClonedBatch([target], [], editor.graph.nodes, editor.graph.edges, {
         mode: 'offset',
-        dx: 60,
-        dy: 80,
+        dx: 195,
+        dy: 85,
       });
       if (batch.nodes.length === 0) return;
       editor.execute(new InsertNodesBatchCommand(batch.nodes, batch.edges, `[${target.key}] 노드 복제`));
@@ -688,28 +688,28 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       {/* Calm Single-Row Editor Header (Progressive Disclosure) */}
-      <header className="studio-subheader">
-        <div className="studio-subheader-title">
+      <header className="studio-subheader" style={{ minHeight: 46, padding: '6px 12px', gap: '6px 8px' }}>
+        <div className="studio-subheader-title" style={{ gap: 6 }}>
           <button
             type="button"
-            className="studio-btn is-icon"
+            className="studio-btn is-sm is-icon"
             onClick={() => setTreeCollapsed((v) => !v)}
             title={treeCollapsed ? '목록 펼치기' : '목록 접기'}
           >
-            {treeCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+            {treeCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
           </button>
 
           {detail && <span className="pill pill-chip mono">{detail.file_name}</span>}
           {editor.isDirty && (
-            <span className="pill pill-warn" style={{ fontSize: 11 }}>
-              ● 수정됨
+            <span className="pill pill-warn" style={{ fontSize: 10.5, padding: '2px 7px' }}>
+              ● 수정
             </span>
           )}
 
           {/* 3-Server Selector (IVR#1 / IVR#2 / IVR#TEST — feature parity with legacy editor) */}
           <select
             className="studio-select mono"
-            style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
+            style={{ height: 28, fontSize: 11.5, padding: '0 6px' }}
             value={serverCode}
             onChange={(e) => {
               const nextSrv = Number(e.target.value);
@@ -718,7 +718,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                 openScenario(selectedPair.site, selectedPair.scenario, false, null, nextSrv);
               }
             }}
-            title="불러올 IVR 서버 선택"
+            title="불러올 IVR 서버 선택 (IVR#1 메인 / IVR#2 백업 / IVR#TEST)"
           >
             {SERVER_OPTIONS.map((opt) => (
               <option key={opt.code} value={opt.code}>
@@ -738,8 +738,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             }
           }}
           items={[
-            { value: 'canvas', label: <><Network size={13} /> 편집 캔버스</> },
-            { value: 'code', label: <><FileCode2 size={13} /> Diff / VXML</> },
+            { value: 'canvas', label: <><Network size={12} /> 캔버스</> },
+            { value: 'code', label: <><FileCode2 size={12} /> Diff</> },
           ]}
         />
 
@@ -1369,49 +1369,49 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               )}
             </div>
           )}
+
+          {/* Right Progressive-Disclosure Node Inspector (scoped inside <main> so it NEVER clips the left tree) */}
+          {selectedNode && detail && graph && viewMode === 'canvas' && (
+            <NodeInspector
+              siteCode={detail.site_code}
+              node={selectedNode}
+              outgoingEdges={selectedOutgoing}
+              warnings={selectedWarnings}
+              compiledFormVxml={detail.compiled_forms[selectedNode.key] || null}
+              masters={siteMasters}
+              onUpdateNode={handleUpdateNode}
+              onDuplicateNode={handleDuplicateNode}
+              onDeleteNode={handleDeleteNode}
+              onSelectEdge={(edgeId) => {
+                setSelectedNodeKey(null);
+                setSelectedEdgeId(edgeId);
+              }}
+              onAddQuickHolidayBranch={(n) =>
+                handleAddConnectedNode(n, 1, { tag_type: 'A', tag_value: 'holiday', text: 'Day : holiday' })
+              }
+              onClose={() => setSelectedNodeKey(null)}
+              onPlayVoice={onPlayVoice}
+              onFocusNode={(k) => {
+                setSelectedNodeKey(k);
+                setFocusNodeKey(k);
+              }}
+              onJumpScenario={handleJumpScenarioFile}
+            />
+          )}
+
+          {/* Right Progressive-Disclosure Edge Inspector (scoped inside <main>) */}
+          {selectedEdge && detail && graph && viewMode === 'canvas' && (
+            <EdgeInspector
+              edge={selectedEdge}
+              sourceNode={selectedEdgeSource}
+              allNodes={graph.nodes}
+              dnisList={siteDnisList}
+              onUpdate={handleUpdateEdge}
+              onDelete={handleDeleteEdge}
+              onClose={() => setSelectedEdgeId(null)}
+            />
+          )}
         </main>
-
-        {/* Right Progressive-Disclosure Node Inspector */}
-        {selectedNode && detail && graph && viewMode === 'canvas' && (
-          <NodeInspector
-            siteCode={detail.site_code}
-            node={selectedNode}
-            outgoingEdges={selectedOutgoing}
-            warnings={selectedWarnings}
-            compiledFormVxml={detail.compiled_forms[selectedNode.key] || null}
-            masters={siteMasters}
-            onUpdateNode={handleUpdateNode}
-            onDuplicateNode={handleDuplicateNode}
-            onDeleteNode={handleDeleteNode}
-            onSelectEdge={(edgeId) => {
-              setSelectedNodeKey(null);
-              setSelectedEdgeId(edgeId);
-            }}
-            onAddQuickHolidayBranch={(n) =>
-              handleAddConnectedNode(n, 1, { tag_type: 'A', tag_value: 'holiday', text: 'Day : holiday' })
-            }
-            onClose={() => setSelectedNodeKey(null)}
-            onPlayVoice={onPlayVoice}
-            onFocusNode={(k) => {
-              setSelectedNodeKey(k);
-              setFocusNodeKey(k);
-            }}
-            onJumpScenario={handleJumpScenarioFile}
-          />
-        )}
-
-        {/* Right Progressive-Disclosure Edge Inspector */}
-        {selectedEdge && detail && graph && viewMode === 'canvas' && (
-          <EdgeInspector
-            edge={selectedEdge}
-            sourceNode={selectedEdgeSource}
-            allNodes={graph.nodes}
-            dnisList={siteDnisList}
-            onUpdate={handleUpdateEdge}
-            onDelete={handleDeleteEdge}
-            onClose={() => setSelectedEdgeId(null)}
-          />
-        )}
       </div>
 
       {/* Warnings Modal */}

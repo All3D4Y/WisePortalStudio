@@ -286,7 +286,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         top: 0,
         right: 0,
         bottom: 0,
-        width: 'min(400px, 92%)',
+        width: 'min(370px, 100%)',
         zIndex: 25,
         display: 'flex',
         flexDirection: 'column',
