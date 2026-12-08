@@ -530,6 +530,58 @@ def next_available_node_key(nodes: List[Dict[str, Any]]) -> str:
     return str(max_id + 1)
 
 
+def create_blank_scenario_xml(scenario_flow: str = "0") -> bytes:
+    """Create a minimal authentic Deotis WISEPORTAL `.xml` containing START4."""
+    xml_text = (
+        f'<?xml version="1.0" encoding="euc-kr"?>\n'
+        f'<Scenario ScenarioFlow="{scenario_flow}">\n'
+        f'  <tables>\n'
+        f'    <table key="1" tabletext="[1]시작" tablekind="0" text="" intx="80" inty="120" cx="106.2656" cy="51" tag="T" memo="" prev="false" selected="false" />\n'
+        f'  </tables>\n'
+        f'  <Components>\n'
+        f'    <START4 id="1">\n'
+        f'      <COMMON>\n'
+        f'        <itemkey value="1" />\n'
+        f'        <itemkind value="0" />\n'
+        f'        <itemname value="[1]시작" />\n'
+        f'        <itemservicecode value="" />\n'
+        f'        <itemservicename value="" />\n'
+        f'        <itemtext value="" />\n'
+        f'        <itemLocationMemory value="0" />\n'
+        f'        <itemPreviousMemory value="0" />\n'
+        f'        <itemPushMemoryIdx value="" />\n'
+        f'        <itemAssignServiceCode value="" />\n'
+        f'        <itemAddUserVxml value="" />\n'
+        f'        <itemCTILink value="false" />\n'
+        f'        <itemDigitAtService value="" />\n'
+        f'        <itemReasonAtService value="0" />\n'
+        f'        <itemQueueNumToAgent value="0" />\n'
+        f'        <itemPopupInfoToAgent value="" />\n'
+        f'        <itemDN value="" />\n'
+        f'        <itemANI value="" />\n'
+        f'      </COMMON>\n'
+        f'      <ERR>\n'
+        f'        <ErrMaxTime value="5" />\n'
+        f'        <ErrMaxCount value="3" />\n'
+        f'        <ErrInput value="" />\n'
+        f'        <ErrInputCount value="0" />\n'
+        f'        <ErrCountOver value="" />\n'
+        f'        <ErrCountOverCount value="0" />\n'
+        f'        <ErrTimeOver value="" />\n'
+        f'        <ErrTimeOverCount value="0" />\n'
+        f'        <ErrLastBargein value="0" />\n'
+        f'        <ErrProcess value="0" />\n'
+        f'        <ErrDigit value="*" />\n'
+        f'        <ErrDigitVoice value="" />\n'
+        f'        <ErrDigitVoiceCount value="0" />\n'
+        f'      </ERR>\n'
+        f'    </START4>\n'
+        f'  </Components>\n'
+        f'</Scenario>\n'
+    )
+    return encode_wise_xml(xml_text, "euc-kr")
+
+
 # =====================================================================
 # DOM helpers
 # =====================================================================

@@ -52,9 +52,12 @@ export interface ScenarioTreeItem {
   scenario_code: number;
   file_name: string;
   scenario_name: string;
+  description?: string;
   node_count?: number;
   warning_count?: number;
   cached: boolean;
+  is_local_draft?: boolean;
+  has_local_draft?: boolean;
   match_reasons: string[];
 }
 
@@ -202,6 +205,36 @@ export interface ScenarioDetailDto {
   compiled_vxml: string;
   reference_vxml: string | null;
   server_code?: number;
+  scenario_name?: string;
+  description?: string;
+  group_name?: string;
+  site_name?: string;
+  is_local_draft?: boolean;
+  has_local_draft?: boolean;
+  groups?: ScenarioGroupMeta[];
+}
+
+export interface ScenarioGroupMeta {
+  id: string;
+  name: string;
+  nodeKeys: string[];
+  color?: string;
+}
+
+export interface ScenarioPresetDto {
+  id: number;
+  name: string;
+  description: string;
+  category: string;
+  node_count: number;
+  edge_count: number;
+  nodes: ScenarioNodeDto[];
+  edges: ScenarioEdgeDto[];
+  is_builtin: boolean;
+  created_by: string;
+  updated_by: string;
+  created_at: string | null;
+  updated_at: string | null;
 }
 
 export interface NodeTemplateDto {

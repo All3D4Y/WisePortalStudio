@@ -1,17 +1,21 @@
 /**
  * Pure Command-Pattern Undo/Redo History Engine for WISE IVR Studio.
  *
- * Architectural guarantee:
- * Completely isolated from React Flow / AppShell / styling. Every canvas mutation
- * goes through an explicit `EditorCommand` (`execute` / `undo`) so Ctrl+Z, Ctrl+Y,
- * and Ctrl+Shift+Z work deterministically across node CRUD, edge CRUD, drag moves,
- * duplicates, pastes, property updates, auto-layout, and backup restores.
+ * Supports atomic Undo/Redo across:
+ * - Node CRUD, Multi-Node Drag Move, Duplicate, Copy/Paste
+ * - Edge CRUD, Branch Editing
+ * - Visual Node Groups (Group, Ungroup, Move Group, Duplicate/Copy/Delete Group,
+ *   and Composite Ungroup+Mutate when editing internal group connections)
+ * - Flow Presets instantiation
+ * - Backup Snapshot restoration
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ScenarioDetailDto,
   ScenarioEdgeDto,
+  ScenarioGroupMeta,
   ScenarioNodeDto,
+  ScenarioPresetDto,
   ValidationWarningDto,
 } from '../types/studio';
 import {
@@ -27,6 +31,7 @@ export interface EditorGraphState {
   start_key: string | null;
   nodes: ScenarioNodeDto[];
   edges: ScenarioEdgeDto[];
+  groups: ScenarioGroupMeta[];
   warnings: ValidationWarningDto[];
   start_err_defaults: Record<string, string>;
 }
@@ -37,6 +42,12 @@ export interface EditorCommand {
   undo(state: EditorGraphState): EditorGraphState;
 }
 
+export interface EditorClipboard {
+  nodes: ScenarioNodeDto[];
+  edges: ScenarioEdgeDto[];
+  groupName?: string;
+}
+
 function deepClone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v));
 }
@@ -45,16 +56,40 @@ function finalizeState(
   base: EditorGraphState,
   nodes: ScenarioNodeDto[],
   edges: ScenarioEdgeDto[],
-  extras?: Partial<Pick<EditorGraphState, 'scenario_flow' | 'start_err_defaults'>>
+  extras?: Partial<Pick<EditorGraphState, 'scenario_flow' | 'start_err_defaults' | 'groups'>>
 ): EditorGraphState {
   const { nodes: validatedNodes, warnings } = recomputeGraphValidation(nodes, edges, base.start_key);
+  const keySet = new Set(validatedNodes.map((n) => n.key));
+  const rawGroups = extras?.groups ?? base.groups;
+  // Prune deleted keys from groups and drop groups with < 1 valid member
+  const cleanGroups = rawGroups
+    .map((g) => ({ ...g, nodeKeys: g.nodeKeys.filter((k) => keySet.has(k)) }))
+    .filter((g) => g.nodeKeys.length >= 2);
+
   return {
     ...base,
     ...extras,
     nodes: validatedNodes,
     edges,
+    groups: cleanGroups,
     warnings,
   };
+}
+
+/** Find the group containing a given nodeKey, if any. */
+export function findGroupForNode(groups: ScenarioGroupMeta[], nodeKey: string): ScenarioGroupMeta | undefined {
+  return groups.find((g) => g.nodeKeys.includes(nodeKey));
+}
+
+/** Return true if both endpoints of an edge belong to the SAME group. */
+export function findSharedGroupForEdge(
+  groups: ScenarioGroupMeta[],
+  sourceKey: string,
+  targetKey: string
+): ScenarioGroupMeta | undefined {
+  const gs = findGroupForNode(groups, sourceKey);
+  if (!gs) return undefined;
+  return gs.nodeKeys.includes(targetKey) ? gs : undefined;
 }
 
 // =====================================================================
@@ -92,6 +127,7 @@ export class DeleteNodesCommand implements EditorCommand {
   private readonly keysToDelete: Set<string>;
   private snapshotNodes: Array<{ index: number; node: ScenarioNodeDto }> = [];
   private snapshotEdges: Array<{ index: number; edge: ScenarioEdgeDto }> = [];
+  private snapshotGroups: ScenarioGroupMeta[] = [];
 
   constructor(keys: string[], label?: string) {
     this.keysToDelete = new Set(keys);
@@ -99,7 +135,6 @@ export class DeleteNodesCommand implements EditorCommand {
   }
 
   execute(state: EditorGraphState): EditorGraphState {
-    // Protect START4 (tablekind=0) from deletion
     const allowedKeys = new Set(
       state.nodes
         .filter((n) => this.keysToDelete.has(n.key) && n.tablekind !== 0)
@@ -107,6 +142,7 @@ export class DeleteNodesCommand implements EditorCommand {
     );
     if (allowedKeys.size === 0) return state;
 
+    this.snapshotGroups = deepClone(state.groups);
     this.snapshotNodes = [];
     state.nodes.forEach((n, index) => {
       if (allowedKeys.has(n.key)) this.snapshotNodes.push({ index, node: deepClone(n) });
@@ -134,7 +170,7 @@ export class DeleteNodesCommand implements EditorCommand {
       const pos = Math.min(item.index, nextEdges.length);
       nextEdges.splice(pos, 0, deepClone(item.edge));
     }
-    return finalizeState(state, nextNodes, nextEdges);
+    return finalizeState(state, nextNodes, nextEdges, { groups: deepClone(this.snapshotGroups) });
   }
 }
 
@@ -175,7 +211,7 @@ export class MoveNodesCommand implements EditorCommand {
     label?: string
   ) {
     this.moves = deepClone(moves);
-    this.label = label || (moves.length === 1 ? `노드 [${moves[0].key}] 이동` : `노드 ${moves.length}개 배치 변경`);
+    this.label = label || (moves.length === 1 ? `노드 [${moves[0].key}] 이동` : `노드 ${moves.length}개 이동`);
   }
 
   execute(state: EditorGraphState): EditorGraphState {
@@ -286,51 +322,162 @@ export class DeleteEdgesCommand implements EditorCommand {
 export class InsertNodesBatchCommand implements EditorCommand {
   readonly label: string;
   readonly insertedKeys: string[];
+  readonly insertedGroupId?: string;
   private readonly addedNodes: ScenarioNodeDto[];
   private readonly addedEdges: ScenarioEdgeDto[];
+  private readonly addedGroup?: ScenarioGroupMeta;
 
-  constructor(nodes: ScenarioNodeDto[], edges: ScenarioEdgeDto[], label: string) {
+  constructor(
+    nodes: ScenarioNodeDto[],
+    edges: ScenarioEdgeDto[],
+    label: string,
+    addedGroup?: ScenarioGroupMeta
+  ) {
     this.addedNodes = deepClone(nodes);
     this.addedEdges = deepClone(edges);
+    this.addedGroup = addedGroup ? deepClone(addedGroup) : undefined;
     this.insertedKeys = nodes.map((n) => n.key);
+    this.insertedGroupId = addedGroup?.id;
     this.label = label;
   }
 
   execute(state: EditorGraphState): EditorGraphState {
+    const nextGroups = this.addedGroup ? [...state.groups, deepClone(this.addedGroup)] : state.groups;
     return finalizeState(
       state,
       [...state.nodes, ...deepClone(this.addedNodes)],
-      [...state.edges, ...deepClone(this.addedEdges)]
+      [...state.edges, ...deepClone(this.addedEdges)],
+      { groups: nextGroups }
     );
   }
 
   undo(state: EditorGraphState): EditorGraphState {
     const rmNodes = new Set(this.insertedKeys);
     const rmEdges = new Set(this.addedEdges.map((e) => e.id));
+    const nextGroups = this.addedGroup
+      ? state.groups.filter((g) => g.id !== this.addedGroup!.id)
+      : state.groups;
     return finalizeState(
       state,
       state.nodes.filter((n) => !rmNodes.has(n.key)),
-      state.edges.filter((e) => !rmEdges.has(e.id))
+      state.edges.filter((e) => !rmEdges.has(e.id)),
+      { groups: nextGroups }
     );
   }
 }
 
-export class UpdateStartErrCommand implements EditorCommand {
-  readonly label = '전역 오류(ERR) 설정 수정';
-  private readonly nextErr: Record<string, string>;
-  private prevErr: Record<string, string> = {};
+// =====================================================================
+// Group Commands (Group / Ungroup / Rename / Composite Ungroup+Mutate)
+// =====================================================================
 
-  constructor(nextErr: Record<string, string>) {
-    this.nextErr = { ...nextErr };
+export class GroupNodesCommand implements EditorCommand {
+  readonly label: string;
+  readonly group: ScenarioGroupMeta;
+  private prevGroups: ScenarioGroupMeta[] = [];
+
+  constructor(nodeKeys: string[], name: string, groupId?: string) {
+    const id = groupId || `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    this.group = { id, name: name.trim() || '그룹', nodeKeys: Array.from(new Set(nodeKeys)) };
+    this.label = `그룹 묶기 (${this.group.name})`;
   }
 
   execute(state: EditorGraphState): EditorGraphState {
-    this.prevErr = { ...state.start_err_defaults };
-    return { ...state, start_err_defaults: { ...this.nextErr } };
+    this.prevGroups = deepClone(state.groups);
+    const validKeys = this.group.nodeKeys.filter((k) => {
+      const n = state.nodes.find((item) => item.key === k);
+      return Boolean(n && n.tablekind !== 0);
+    });
+    if (validKeys.length < 2) return state;
+    const keySet = new Set(validKeys);
+    // Remove these keys from any existing groups before adding the new group
+    const remaining = state.groups
+      .map((g) => ({ ...g, nodeKeys: g.nodeKeys.filter((k) => !keySet.has(k)) }))
+      .filter((g) => g.nodeKeys.length >= 2);
+    const nextGroup: ScenarioGroupMeta = { ...this.group, nodeKeys: validKeys };
+    return { ...state, groups: [...remaining, nextGroup] };
   }
 
   undo(state: EditorGraphState): EditorGraphState {
-    return { ...state, start_err_defaults: { ...this.prevErr } };
+    return { ...state, groups: deepClone(this.prevGroups) };
+  }
+}
+
+export class UngroupNodesCommand implements EditorCommand {
+  readonly label: string;
+  private readonly groupId: string;
+  private prevGroups: ScenarioGroupMeta[] = [];
+
+  constructor(groupId: string, groupName?: string) {
+    this.groupId = groupId;
+    this.label = groupName ? `그룹 해제 (${groupName})` : '그룹 해제';
+  }
+
+  execute(state: EditorGraphState): EditorGraphState {
+    if (!state.groups.some((g) => g.id === this.groupId)) return state;
+    this.prevGroups = deepClone(state.groups);
+    return { ...state, groups: state.groups.filter((g) => g.id !== this.groupId) };
+  }
+
+  undo(state: EditorGraphState): EditorGraphState {
+    return { ...state, groups: deepClone(this.prevGroups) };
+  }
+}
+
+export class UpdateGroupCommand implements EditorCommand {
+  readonly label: string;
+  private readonly groupId: string;
+  private readonly patch: Partial<Pick<ScenarioGroupMeta, 'name' | 'color'>>;
+  private prevGroup: ScenarioGroupMeta | null = null;
+
+  constructor(groupId: string, patch: Partial<Pick<ScenarioGroupMeta, 'name' | 'color'>>) {
+    this.groupId = groupId;
+    this.patch = { ...patch };
+    this.label = `그룹 설정 수정`;
+  }
+
+  execute(state: EditorGraphState): EditorGraphState {
+    const found = state.groups.find((g) => g.id === this.groupId);
+    if (!found) return state;
+    this.prevGroup = deepClone(found);
+    return {
+      ...state,
+      groups: state.groups.map((g) => (g.id === this.groupId ? { ...g, ...this.patch } : g)),
+    };
+  }
+
+  undo(state: EditorGraphState): EditorGraphState {
+    if (!this.prevGroup) return state;
+    const restored = deepClone(this.prevGroup);
+    return {
+      ...state,
+      groups: state.groups.map((g) => (g.id === this.groupId ? restored : g)),
+    };
+  }
+}
+
+/**
+ * Atomic composite command: ungroups `groupId` first, then executes `innerCommand`.
+ * Used when modifying connections internal to a group after user confirmation.
+ */
+export class UngroupAndMutateCommand implements EditorCommand {
+  readonly label: string;
+  private readonly ungroupCmd: UngroupNodesCommand;
+  private readonly innerCmd: EditorCommand;
+
+  constructor(groupId: string, groupName: string, innerCmd: EditorCommand) {
+    this.ungroupCmd = new UngroupNodesCommand(groupId, groupName);
+    this.innerCmd = innerCmd;
+    this.label = `그룹 해제 및 ${innerCmd.label}`;
+  }
+
+  execute(state: EditorGraphState): EditorGraphState {
+    const s1 = this.ungroupCmd.execute(state);
+    return this.innerCmd.execute(s1);
+  }
+
+  undo(state: EditorGraphState): EditorGraphState {
+    const s1 = this.innerCmd.undo(state);
+    return this.ungroupCmd.undo(s1);
   }
 }
 
@@ -349,6 +496,7 @@ export class ReplaceGraphSnapshotCommand implements EditorCommand {
     return finalizeState(this.nextState, deepClone(this.nextState.nodes), deepClone(this.nextState.edges), {
       scenario_flow: this.nextState.scenario_flow,
       start_err_defaults: deepClone(this.nextState.start_err_defaults),
+      groups: deepClone(this.nextState.groups || []),
     });
   }
 
@@ -358,7 +506,7 @@ export class ReplaceGraphSnapshotCommand implements EditorCommand {
 }
 
 // =====================================================================
-// Helper: Build cloned nodes & internal edges for Duplicate / Paste
+// Helpers: Clone Batch (Duplicate / Paste / Preset Instantiation)
 // =====================================================================
 
 export function buildClonedBatch(
@@ -383,11 +531,15 @@ export function buildClonedBatch(
     keyMap.set(src.key, newKey);
     const cloned = deepClone(src);
     cloned.key = newKey;
-    cloned.tabletext = cloned.tabletext.replace(/^\[\d+\]/, `[${newKey}]`);
-    if (cloned.common) {
-      cloned.common.itemkey = newKey;
-      cloned.common.itemname = cloned.tabletext;
-    }
+    cloned.tabletext = cloned.tabletext
+      ? cloned.tabletext.replace(/^\[[^\]]+\]/, `[${newKey}]`)
+      : `[${newKey}]${cloned.kind_label}`;
+    cloned.common = {
+      ...(cloned.common || {}),
+      itemkey: newKey,
+      itemkind: String(cloned.tablekind),
+      itemname: cloned.tabletext,
+    };
     if (offsetOrAnchor.mode === 'offset') {
       cloned.x = Math.round(src.x + offsetOrAnchor.dx);
       cloned.y = Math.round(src.y + offsetOrAnchor.dy);
@@ -413,11 +565,25 @@ export function buildClonedBatch(
       ce.target = newDst;
       ce.tag_index = idxStr;
       ce.tag = buildEdgeTag(ce.tag_type, idxStr, ce.tag_value);
+      ce.label = buildEdgeLabel(ce.tag_type, ce.tag_value, ce.text, ce.condition_expr);
       ce.points = [];
       clonedEdges.push(ce);
     }
   }
   return { nodes: clonedNodes, edges: clonedEdges };
+}
+
+export function instantiatePresetBatch(
+  preset: ScenarioPresetDto,
+  currentNodes: ScenarioNodeDto[],
+  currentEdges: ScenarioEdgeDto[],
+  anchorPos: { x: number; y: number }
+): { nodes: ScenarioNodeDto[]; edges: ScenarioEdgeDto[] } {
+  return buildClonedBatch(preset.nodes, preset.edges, currentNodes, currentEdges, {
+    mode: 'anchor',
+    x: anchorPos.x,
+    y: anchorPos.y,
+  });
 }
 
 // =====================================================================
@@ -430,7 +596,7 @@ interface HistoryBundle {
   present: EditorGraphState;
   undoStack: EditorCommand[];
   redoStack: EditorCommand[];
-  savedIndex: number; // undoStack.length when matching baseline
+  savedIndex: number;
 }
 
 function detailToGraphState(d: ScenarioDetailDto): EditorGraphState {
@@ -439,18 +605,19 @@ function detailToGraphState(d: ScenarioDetailDto): EditorGraphState {
     start_key: d.start_key,
     nodes: deepClone(d.nodes),
     edges: deepClone(d.edges),
+    groups: deepClone(d.groups || []),
     warnings: deepClone(d.warnings),
     start_err_defaults: { ...(d.start_err_defaults || {}) },
   };
 }
 
-export function useScenarioEditor(detail: ScenarioDetailDto | null) {
+export function useScenarioEditor(detail: ScenarioDetailDto | null, loadToken = 0) {
   const [bundle, setBundle] = useState<HistoryBundle | null>(() =>
     detail
       ? { present: detailToGraphState(detail), undoStack: [], redoStack: [], savedIndex: 0 }
       : null
   );
-  const [clipboard, setClipboard] = useState<{ nodes: ScenarioNodeDto[]; edges: ScenarioEdgeDto[] } | null>(null);
+  const [clipboard, setClipboard] = useState<EditorClipboard | null>(null);
   const baselineRef = useRef<EditorGraphState | null>(null);
 
   useEffect(() => {
@@ -467,7 +634,16 @@ export function useScenarioEditor(detail: ScenarioDetailDto | null) {
       redoStack: [],
       savedIndex: 0,
     });
-  }, [detail]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail?.site_code, detail?.scenario_code, detail?.server_code, loadToken]);
+
+  const markSaved = useCallback(() => {
+    setBundle((prev) => {
+      if (!prev) return prev;
+      baselineRef.current = deepClone(prev.present);
+      return { ...prev, savedIndex: prev.undoStack.length };
+    });
+  }, []);
 
   const execute = useCallback((cmd: EditorCommand) => {
     setBundle((prev) => {
@@ -532,14 +708,14 @@ export function useScenarioEditor(detail: ScenarioDetailDto | null) {
   }, []);
 
   const copyNodes = useCallback(
-    (keys: string[]): number => {
+    (keys: string[], groupName?: string): number => {
       if (!bundle || keys.length === 0) return 0;
       const keySet = new Set(keys);
       const picked = bundle.present.nodes.filter((n) => keySet.has(n.key) && n.tablekind !== 0);
       if (picked.length === 0) return 0;
       const pickedSet = new Set(picked.map((n) => n.key));
       const internalEdges = bundle.present.edges.filter((e) => pickedSet.has(e.source) && pickedSet.has(e.target));
-      setClipboard({ nodes: deepClone(picked), edges: deepClone(internalEdges) });
+      setClipboard({ nodes: deepClone(picked), edges: deepClone(internalEdges), groupName });
       return picked.length;
     },
     [bundle]
@@ -564,6 +740,7 @@ export function useScenarioEditor(detail: ScenarioDetailDto | null) {
     undo,
     redo,
     resetToBaseline,
+    markSaved,
     copyNodes,
   };
 }

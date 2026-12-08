@@ -947,3 +947,32 @@ body.is-modal-dragging-any {
   flex-direction: column;
   gap: 10px;
 }
+
+/* Pure-CSS instant hover text tooltip (used for top-center icon-only Undo / Redo) */
+.wise-icon-tooltip {
+  position: relative;
+}
+.wise-icon-tooltip::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%) translateY(-2px);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--console-bg);
+  color: var(--console-fg);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 110ms ease, transform 110ms ease;
+  z-index: 90;
+  box-shadow: var(--shadow-card);
+}
+.wise-icon-tooltip:hover::after,
+.wise-icon-tooltip:focus-visible::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}

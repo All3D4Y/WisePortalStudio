@@ -12,17 +12,17 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.db.local_db import ScanReport
+from app.db.local_db import LocalScenarioRecord, ScanReport, utcnow
 from app.db.oracle_repo import OracleReadOnlyRepository, oracle_repo
 from app.services.ds_client import DsClient
 from app.services.vxml_compiler import compare_vxml_golden, compile_scenario_to_vxml
-from app.services.xml_parser import TABLEKIND_CATALOG, ParsedScenario, parse_scenario_xml
-from app.services.xml_serializer import preview_scenario_edits
+from app.services.xml_parser import TABLEKIND_CATALOG, ParsedScenario, decode_wise_xml, encode_wise_xml, parse_scenario_xml
+from app.services.xml_serializer import apply_graph_edits_to_xml, create_blank_scenario_xml, preview_scenario_edits
 
 _SCENARIO_FNAME_RE = re.compile(r"^(\d+)-(\d+)\.xml$", re.IGNORECASE)
 
@@ -190,22 +190,50 @@ class ScenarioStudioService:
         scenario_code: int,
         force_refresh: bool = False,
         server_code: Optional[int] = None,
+        db: Optional[Session] = None,
     ) -> Dict[str, Any]:
-        xml_res = self.ds.download_scenario_xml(
-            site_code, scenario_code, server_code=server_code, force_refresh=force_refresh
-        )
+        local_rec: Optional[LocalScenarioRecord] = None
+        if db is not None:
+            local_rec = (
+                db.query(LocalScenarioRecord)
+                .filter(
+                    LocalScenarioRecord.site_code == site_code,
+                    LocalScenarioRecord.scenario_code == scenario_code,
+                )
+                .first()
+            )
+
+        from_local_draft = bool(local_rec and local_rec.xml_content and (local_rec.is_local_draft or not force_refresh))
+        xml_body: bytes
+        from_cache = True
         vxml_res = None
         vxml_err = None
-        try:
-            vxml_res = self.ds.download_scenario_vxml(
+
+        if from_local_draft and local_rec and local_rec.xml_content:
+            xml_body = encode_wise_xml(local_rec.xml_content, "euc-kr")
+            if not local_rec.is_local_draft:
+                try:
+                    vxml_res = self.ds.download_scenario_vxml(
+                        site_code, scenario_code, server_code=server_code, force_refresh=False
+                    )
+                except Exception as exc:
+                    vxml_err = str(exc)
+        else:
+            xml_res = self.ds.download_scenario_xml(
                 site_code, scenario_code, server_code=server_code, force_refresh=force_refresh
             )
-        except Exception as exc:
-            vxml_err = str(exc)
+            xml_body = xml_res.body
+            from_cache = xml_res.from_cache
+            try:
+                vxml_res = self.ds.download_scenario_vxml(
+                    site_code, scenario_code, server_code=server_code, force_refresh=force_refresh
+                )
+            except Exception as exc:
+                vxml_err = str(exc)
 
         by_code, by_path = self._build_voice_maps(site_code=site_code)
         parsed = parse_scenario_xml(
-            xml_res.body,
+            xml_body,
             site_code=site_code,
             scenario_code=scenario_code,
             voice_script_map=by_code,
@@ -219,8 +247,6 @@ class ScenarioStudioService:
         golden = None
         ref_vxml_text = None
         if vxml_res is not None:
-            from app.services.xml_parser import decode_wise_xml
-
             ref_vxml_text, _ = decode_wise_xml(vxml_res.body)
             golden = compare_vxml_golden(
                 site_code=site_code,
@@ -230,9 +256,32 @@ class ScenarioStudioService:
                 oracle_connected=self.oracle.is_configured,
             ).to_dict()
 
+        # Resolve display name from local metadata or Oracle
+        scenario_name = local_rec.scenario_name if (local_rec and local_rec.scenario_name) else ""
+        description = local_rec.description if local_rec else ""
+        group_name = local_rec.group_name if (local_rec and local_rec.group_name) else ""
+        site_name = local_rec.site_name if (local_rec and local_rec.site_name) else ""
+        if not scenario_name and self.oracle.is_configured:
+            try:
+                for row in self.oracle.get_scenarios():
+                    if int(row.get("site_code") or 0) == site_code and int(row.get("scenario_code") or 0) == scenario_code:
+                        scenario_name = row.get("scenario_name") or ""
+                        group_name = group_name or row.get("scenario_group_name") or ""
+                        site_name = site_name or row.get("site_name") or ""
+                        break
+            except Exception:
+                pass
+
+        groups_list: List[Dict[str, Any]] = []
+        if local_rec and local_rec.groups_json:
+            try:
+                groups_list = json.loads(local_rec.groups_json)
+            except Exception:
+                groups_list = []
+
         data = parsed.to_dict(include_raw=False)
-        data["from_cache"] = xml_res.from_cache
-        data["xml_size"] = len(xml_res.body)
+        data["from_cache"] = from_cache
+        data["xml_size"] = len(xml_body)
         data["vxml_size"] = len(vxml_res.body) if vxml_res else 0
         data["vxml_error"] = vxml_err
         data["compiled_forms"] = forms_map
@@ -241,6 +290,13 @@ class ScenarioStudioService:
         data["compiled_vxml"] = compiled_vxml
         data["reference_vxml"] = ref_vxml_text
         data["server_code"] = self.settings.ds_default_server_code if server_code is None else server_code
+        data["scenario_name"] = scenario_name or f"{site_code}-{scenario_code}"
+        data["description"] = description
+        data["group_name"] = group_name
+        data["site_name"] = site_name
+        data["is_local_draft"] = bool(local_rec and local_rec.is_local_draft)
+        data["has_local_draft"] = bool(local_rec and local_rec.xml_content)
+        data["groups"] = groups_list
         return data
 
     def list_scenario_backups(self, site_code: int, scenario_code: int, limit: int = 80) -> Dict[str, Any]:
@@ -378,26 +434,42 @@ class ScenarioStudioService:
         scenario_code: int,
         edited_graph: Dict[str, Any],
         server_code: Optional[int] = None,
+        db: Optional[Session] = None,
     ) -> Dict[str, Any]:
         """Pure in-memory lossless XML serialization + VXML compilation + diff preview (ZERO writes)."""
-        xml_res = self.ds.download_scenario_xml(
-            site_code, scenario_code, server_code=server_code, force_refresh=False
-        )
+        local_rec: Optional[LocalScenarioRecord] = None
+        if db is not None:
+            local_rec = (
+                db.query(LocalScenarioRecord)
+                .filter(
+                    LocalScenarioRecord.site_code == site_code,
+                    LocalScenarioRecord.scenario_code == scenario_code,
+                )
+                .first()
+            )
+
         vxml_bytes: Optional[bytes] = None
-        try:
-            vxml_res = self.ds.download_scenario_vxml(
+        if local_rec and local_rec.is_local_draft and local_rec.xml_content:
+            orig_xml_bytes = encode_wise_xml(local_rec.xml_content, "euc-kr")
+        else:
+            xml_res = self.ds.download_scenario_xml(
                 site_code, scenario_code, server_code=server_code, force_refresh=False
             )
-            vxml_bytes = vxml_res.body
-        except Exception:
-            vxml_bytes = None
+            orig_xml_bytes = xml_res.body
+            try:
+                vxml_res = self.ds.download_scenario_vxml(
+                    site_code, scenario_code, server_code=server_code, force_refresh=False
+                )
+                vxml_bytes = vxml_res.body
+            except Exception:
+                vxml_bytes = None
 
         by_code, by_path = self._build_voice_maps(site_code=site_code)
         uui_res, pkt_res, known_vars = self._make_resolvers(site_code)
         return preview_scenario_edits(
             site_code=site_code,
             scenario_code=scenario_code,
-            original_xml_bytes=xml_res.body,
+            original_xml_bytes=orig_xml_bytes,
             edited_graph=edited_graph,
             original_vxml_bytes=vxml_bytes,
             uui_resolver=uui_res,
@@ -408,7 +480,218 @@ class ScenarioStudioService:
             oracle_connected=self.oracle.is_configured,
         )
 
-    def get_scenario_tree(self, search: str = "") -> Dict[str, Any]:
+    def create_local_scenario(
+        self,
+        db: Session,
+        site_code: int,
+        scenario_code: int,
+        scenario_name: str,
+        description: str = "",
+        group_code: int = 0,
+        group_name: str = "신규 초안",
+        site_name: str = "",
+        actor: str = "system",
+        initial_xml_bytes: Optional[bytes] = None,
+        initial_groups_json: str = "[]",
+    ) -> Dict[str, Any]:
+        existing = (
+            db.query(LocalScenarioRecord)
+            .filter(
+                LocalScenarioRecord.site_code == site_code,
+                LocalScenarioRecord.scenario_code == scenario_code,
+            )
+            .first()
+        )
+        if existing:
+            raise ValueError(f"{site_code}-{scenario_code} 시나리오가 이미 로컬에 존재합니다.")
+        if self.oracle.is_configured:
+            for row in self.oracle.get_scenarios():
+                if int(row.get("site_code") or 0) == site_code and int(row.get("scenario_code") or 0) == scenario_code:
+                    raise ValueError(f"{site_code}-{scenario_code} 번호는 운영 Oracle에 이미 등록되어 있습니다.")
+                if not site_name and int(row.get("site_code") or 0) == site_code and row.get("site_name"):
+                    site_name = str(row["site_name"])
+
+        raw_bytes = initial_xml_bytes if initial_xml_bytes is not None else create_blank_scenario_xml()
+        xml_text, _ = decode_wise_xml(raw_bytes)
+        rec = LocalScenarioRecord(
+            site_code=site_code,
+            scenario_code=scenario_code,
+            group_code=group_code,
+            group_name=group_name or "신규 초안",
+            site_name=site_name or f"Site #{site_code}",
+            scenario_name=scenario_name.strip() or f"{site_code}-{scenario_code}",
+            description=description.strip(),
+            is_local_draft=True,
+            xml_content=xml_text.lstrip("\ufeff"),
+            groups_json=initial_groups_json or "[]",
+            created_by=actor,
+            updated_by=actor,
+        )
+        db.add(rec)
+        db.commit()
+        return self.load_scenario(site_code, scenario_code, db=db)
+
+    def copy_local_scenario(
+        self,
+        db: Session,
+        source_site_code: int,
+        source_scenario_code: int,
+        target_site_code: int,
+        target_scenario_code: int,
+        scenario_name: str,
+        description: str = "",
+        group_code: int = 0,
+        group_name: str = "복사본",
+        server_code: int = 0,
+        actor: str = "system",
+    ) -> Dict[str, Any]:
+        src_local = (
+            db.query(LocalScenarioRecord)
+            .filter(
+                LocalScenarioRecord.site_code == source_site_code,
+                LocalScenarioRecord.scenario_code == source_scenario_code,
+            )
+            .first()
+        )
+        if src_local and src_local.xml_content:
+            src_bytes = encode_wise_xml(src_local.xml_content, "euc-kr")
+        else:
+            src_bytes = self.ds.download_scenario_xml(
+                source_site_code, source_scenario_code, server_code=server_code, force_refresh=False
+            ).body
+        return self.create_local_scenario(
+            db=db,
+            site_code=target_site_code,
+            scenario_code=target_scenario_code,
+            scenario_name=scenario_name,
+            description=description,
+            group_code=group_code,
+            group_name=group_name,
+            actor=actor,
+            initial_xml_bytes=src_bytes,
+            initial_groups_json=(src_local.groups_json if (src_local and src_local.groups_json) else "[]"),
+        )
+
+    def update_local_properties(
+        self,
+        db: Session,
+        site_code: int,
+        scenario_code: int,
+        scenario_name: Optional[str] = None,
+        description: Optional[str] = None,
+        group_code: Optional[int] = None,
+        group_name: Optional[str] = None,
+        actor: str = "system",
+    ) -> Dict[str, Any]:
+        rec = (
+            db.query(LocalScenarioRecord)
+            .filter(
+                LocalScenarioRecord.site_code == site_code,
+                LocalScenarioRecord.scenario_code == scenario_code,
+            )
+            .first()
+        )
+        if not rec:
+            rec = LocalScenarioRecord(
+                site_code=site_code,
+                scenario_code=scenario_code,
+                group_code=group_code or 0,
+                group_name=group_name or "",
+                site_name="",
+                scenario_name=(scenario_name or "").strip(),
+                description=(description or "").strip(),
+                is_local_draft=False,
+                xml_content=None,
+                groups_json="[]",
+                created_by=actor,
+                updated_by=actor,
+            )
+            db.add(rec)
+        else:
+            if scenario_name is not None:
+                rec.scenario_name = scenario_name.strip()
+            if description is not None:
+                rec.description = description.strip()
+            if group_code is not None:
+                rec.group_code = group_code
+            if group_name is not None:
+                rec.group_name = group_name.strip()
+            rec.updated_by = actor
+            rec.updated_at = utcnow()
+        db.commit()
+        return {
+            "site_code": rec.site_code,
+            "scenario_code": rec.scenario_code,
+            "scenario_name": rec.scenario_name,
+            "description": rec.description,
+            "group_code": rec.group_code,
+            "group_name": rec.group_name,
+            "is_local_draft": bool(rec.is_local_draft),
+        }
+
+    def save_local_draft(
+        self,
+        db: Session,
+        site_code: int,
+        scenario_code: int,
+        edited_graph: Dict[str, Any],
+        groups: List[Dict[str, Any]],
+        server_code: Optional[int] = None,
+        actor: str = "system",
+    ) -> Dict[str, Any]:
+        """Serialize edited graph losslessly into local SQLite draft + persist visual groups (ZERO Oracle/DS writes)."""
+        rec = (
+            db.query(LocalScenarioRecord)
+            .filter(
+                LocalScenarioRecord.site_code == site_code,
+                LocalScenarioRecord.scenario_code == scenario_code,
+            )
+            .first()
+        )
+        if rec and rec.xml_content:
+            base_bytes = encode_wise_xml(rec.xml_content, "euc-kr")
+        else:
+            base_bytes = self.ds.download_scenario_xml(
+                site_code, scenario_code, server_code=server_code, force_refresh=False
+            ).body
+
+        _, new_xml_text = apply_graph_edits_to_xml(base_bytes, edited_graph)
+        if not rec:
+            rec = LocalScenarioRecord(
+                site_code=site_code,
+                scenario_code=scenario_code,
+                is_local_draft=False,
+                xml_content=new_xml_text,
+                groups_json=json.dumps(groups, ensure_ascii=False),
+                created_by=actor,
+                updated_by=actor,
+            )
+            db.add(rec)
+        else:
+            rec.xml_content = new_xml_text
+            rec.groups_json = json.dumps(groups, ensure_ascii=False)
+            rec.updated_by = actor
+            rec.updated_at = utcnow()
+        db.commit()
+        return self.load_scenario(site_code, scenario_code, server_code=server_code, db=db)
+
+    def delete_local_scenario(self, db: Session, site_code: int, scenario_code: int) -> Dict[str, Any]:
+        rec = (
+            db.query(LocalScenarioRecord)
+            .filter(
+                LocalScenarioRecord.site_code == site_code,
+                LocalScenarioRecord.scenario_code == scenario_code,
+            )
+            .first()
+        )
+        if not rec:
+            raise ValueError("삭제할 로컬 시나리오/초안이 없습니다.")
+        was_local = bool(rec.is_local_draft)
+        db.delete(rec)
+        db.commit()
+        return {"ok": True, "was_local_draft": was_local}
+
+    def get_scenario_tree(self, search: str = "", db: Optional[Session] = None) -> Dict[str, Any]:
         """Return Site -> Group -> Scenario tree + optional deep search across cached XMLs."""
         q = search.strip().lower()
         source_mode = "ds-cache"
@@ -462,16 +745,25 @@ class ScenarioStudioService:
                     pass
             return bool(reasons), reasons
 
+        local_records: Dict[Tuple[int, int], LocalScenarioRecord] = {}
+        if db is not None:
+            for lr in db.query(LocalScenarioRecord).all():
+                local_records[(int(lr.site_code), int(lr.scenario_code))] = lr
+
+        seen_pairs: Set[Tuple[int, int]] = set()
         if oracle_scenarios:
             for row in oracle_scenarios:
                 sc_site = int(row.get("site_code") or 0)
                 sc_code = int(row.get("scenario_code") or 0)
+                seen_pairs.add((sc_site, sc_code))
+                lr = local_records.get((sc_site, sc_code))
                 grp_code = int(row.get("scenario_group_code") or 0)
                 site_name = row.get("site_name") or f"Site #{sc_site}"
-                grp_name = row.get("scenario_group_name") or f"Group #{grp_code}"
-                sce_name = row.get("scenario_name") or f"{sc_site}-{sc_code}"
+                grp_name = (lr.group_name if (lr and lr.group_name) else None) or row.get("scenario_group_name") or f"Group #{grp_code}"
+                sce_name = (lr.scenario_name if (lr and lr.scenario_name) else None) or row.get("scenario_name") or f"{sc_site}-{sc_code}"
+                desc = lr.description if lr else ""
 
-                ok, reasons = _matches_deep(sc_site, sc_code, f"{site_name} {grp_name} {sce_name}")
+                ok, reasons = _matches_deep(sc_site, sc_code, f"{site_name} {grp_name} {sce_name} {desc}")
                 if not ok:
                     continue
 
@@ -487,13 +779,18 @@ class ScenarioStudioService:
                         "scenario_code": sc_code,
                         "file_name": f"{sc_site}-{sc_code}.xml",
                         "scenario_name": sce_name,
+                        "description": desc,
                         "cached": (sc_site, sc_code) in cached_files,
+                        "is_local_draft": False,
+                        "has_local_draft": bool(lr and lr.xml_content),
                         "match_reasons": reasons,
                     }
                 )
         else:
             # Build tree from live DS cache files
             for sc_site, sc_code, fpath in self._list_cached_scenario_pairs():
+                seen_pairs.add((sc_site, sc_code))
+                lr = local_records.get((sc_site, sc_code))
                 title = f"{sc_site}-{sc_code}"
                 node_cnt = 0
                 warn_cnt = 0
@@ -509,7 +806,9 @@ class ScenarioStudioService:
                 except Exception:
                     pass
 
-                ok, reasons = _matches_deep(sc_site, sc_code, f"{title} {memo_hint}")
+                sce_name = (lr.scenario_name if (lr and lr.scenario_name) else None) or memo_hint or f"시나리오 {sc_site}-{sc_code}"
+                desc = lr.description if lr else ""
+                ok, reasons = _matches_deep(sc_site, sc_code, f"{title} {sce_name} {desc}")
                 if not ok:
                     continue
 
@@ -524,13 +823,48 @@ class ScenarioStudioService:
                         "site_code": sc_site,
                         "scenario_code": sc_code,
                         "file_name": f"{sc_site}-{sc_code}.xml",
-                        "scenario_name": memo_hint or f"시나리오 {sc_site}-{sc_code}",
+                        "scenario_name": sce_name,
+                        "description": desc,
                         "node_count": node_cnt,
                         "warning_count": warn_cnt,
                         "cached": True,
+                        "is_local_draft": False,
+                        "has_local_draft": bool(lr and lr.xml_content),
                         "match_reasons": reasons,
                     }
                 )
+
+        # Merge locally created / copied draft scenarios
+        for (sc_site, sc_code), lr in local_records.items():
+            if (sc_site, sc_code) in seen_pairs or not lr.is_local_draft:
+                continue
+            site_name = lr.site_name or sites_map.get(sc_site, {}).get("site_name") or f"Site #{sc_site}"
+            grp_code = int(lr.group_code or 0)
+            grp_name = lr.group_name or "신규 초안"
+            sce_name = lr.scenario_name or f"{sc_site}-{sc_code}"
+            desc = lr.description or ""
+            haystack = f"{sc_site}-{sc_code} {site_name} {grp_name} {sce_name} {desc}".lower()
+            if q and q not in haystack:
+                continue
+            site_obj = sites_map.setdefault(
+                sc_site, {"site_code": sc_site, "site_name": site_name, "groups": {}}
+            )
+            grp_obj = site_obj["groups"].setdefault(
+                grp_code, {"group_code": grp_code, "group_name": grp_name, "scenarios": []}
+            )
+            grp_obj["scenarios"].append(
+                {
+                    "site_code": sc_site,
+                    "scenario_code": sc_code,
+                    "file_name": f"{sc_site}-{sc_code}.xml",
+                    "scenario_name": sce_name,
+                    "description": desc,
+                    "cached": True,
+                    "is_local_draft": True,
+                    "has_local_draft": True,
+                    "match_reasons": ["로컬초안"] if q else [],
+                }
+            )
 
         sites_list = []
         total_scenarios = 0

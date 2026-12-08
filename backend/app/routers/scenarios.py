@@ -62,10 +62,212 @@ def list_node_templates(_user: User = Depends(get_current_user)):
     return {"items": items}
 
 
+class LocalCreateScenarioRequest(BaseModel):
+    site_code: int = Field(..., ge=0, le=99999)
+    scenario_code: int = Field(..., ge=1, le=99999)
+    scenario_name: str = Field(..., min_length=1, max_length=256)
+    description: str = Field(default="", max_length=1024)
+    group_code: int = Field(default=0, ge=0, le=99999)
+    group_name: str = Field(default="신규 초안", max_length=128)
+    site_name: str = Field(default="", max_length=128)
+
+
+class LocalCopyScenarioRequest(BaseModel):
+    source_site_code: int = Field(..., ge=0, le=99999)
+    source_scenario_code: int = Field(..., ge=0, le=99999)
+    target_site_code: int = Field(..., ge=0, le=99999)
+    target_scenario_code: int = Field(..., ge=1, le=99999)
+    scenario_name: str = Field(..., min_length=1, max_length=256)
+    description: str = Field(default="", max_length=1024)
+    group_code: int = Field(default=0, ge=0, le=99999)
+    group_name: str = Field(default="복사본", max_length=128)
+    server_code: int = Field(default=0, ge=0, le=255)
+
+
+class LocalScenarioPropertiesRequest(BaseModel):
+    scenario_name: Optional[str] = Field(default=None, max_length=256)
+    description: Optional[str] = Field(default=None, max_length=1024)
+    group_code: Optional[int] = Field(default=None, ge=0, le=99999)
+    group_name: Optional[str] = Field(default=None, max_length=128)
+
+
+class LocalSaveDraftRequest(BaseModel):
+    server_code: Optional[int] = Field(default=None, ge=0, le=255)
+    scenario_flow: Optional[str] = None
+    nodes: List[Dict[str, Any]]
+    edges: List[Dict[str, Any]]
+    start_err_defaults: Optional[Dict[str, str]] = None
+    groups: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+@router.post("/local/create")
+def create_local_scenario(
+    payload: LocalCreateScenarioRequest,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN", "EDITOR")),
+    db: Session = Depends(get_db),
+):
+    try:
+        data = studio_service.create_local_scenario(
+            db=db,
+            site_code=payload.site_code,
+            scenario_code=payload.scenario_code,
+            scenario_name=payload.scenario_name,
+            description=payload.description,
+            group_code=payload.group_code,
+            group_name=payload.group_name,
+            site_name=payload.site_name,
+            actor=user.username,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    write_audit_log(
+        db,
+        user=user,
+        action="SCENARIO_LOCAL_CREATE",
+        target_type="scenario",
+        target_id=f"{payload.site_code}-{payload.scenario_code}",
+        summary=f"신규 로컬 시나리오 생성: {payload.scenario_name}",
+        client_ip=request.client.host if request.client else None,
+    )
+    return data
+
+
+@router.post("/local/copy")
+def copy_local_scenario(
+    payload: LocalCopyScenarioRequest,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN", "EDITOR")),
+    db: Session = Depends(get_db),
+):
+    try:
+        data = studio_service.copy_local_scenario(
+            db=db,
+            source_site_code=payload.source_site_code,
+            source_scenario_code=payload.source_scenario_code,
+            target_site_code=payload.target_site_code,
+            target_scenario_code=payload.target_scenario_code,
+            scenario_name=payload.scenario_name,
+            description=payload.description,
+            group_code=payload.group_code,
+            group_name=payload.group_name,
+            server_code=payload.server_code,
+            actor=user.username,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except DsProtocolError as exc:
+        raise HTTPException(status_code=404, detail=f"원본 시나리오 로드 실패: {exc}")
+    write_audit_log(
+        db,
+        user=user,
+        action="SCENARIO_LOCAL_COPY",
+        target_type="scenario",
+        target_id=f"{payload.target_site_code}-{payload.target_scenario_code}",
+        summary=f"시나리오 복제: {payload.source_site_code}-{payload.source_scenario_code} → {payload.target_site_code}-{payload.target_scenario_code} ({payload.scenario_name})",
+        client_ip=request.client.host if request.client else None,
+    )
+    return data
+
+
+@router.patch("/local/{site_code}/{scenario_code}/properties")
+def update_local_properties(
+    site_code: int,
+    scenario_code: int,
+    payload: LocalScenarioPropertiesRequest,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN", "EDITOR")),
+    db: Session = Depends(get_db),
+):
+    res = studio_service.update_local_properties(
+        db=db,
+        site_code=site_code,
+        scenario_code=scenario_code,
+        scenario_name=payload.scenario_name,
+        description=payload.description,
+        group_code=payload.group_code,
+        group_name=payload.group_name,
+        actor=user.username,
+    )
+    write_audit_log(
+        db,
+        user=user,
+        action="SCENARIO_LOCAL_PROPS",
+        target_type="scenario",
+        target_id=f"{site_code}-{scenario_code}",
+        summary=f"시나리오 프로퍼티 수정: {res['scenario_name']}",
+        client_ip=request.client.host if request.client else None,
+    )
+    return res
+
+
+@router.put("/local/{site_code}/{scenario_code}/draft")
+def save_local_draft(
+    site_code: int,
+    scenario_code: int,
+    payload: LocalSaveDraftRequest,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN", "EDITOR")),
+    db: Session = Depends(get_db),
+):
+    try:
+        data = studio_service.save_local_draft(
+            db=db,
+            site_code=site_code,
+            scenario_code=scenario_code,
+            edited_graph={
+                "scenario_flow": payload.scenario_flow,
+                "nodes": payload.nodes,
+                "edges": payload.edges,
+                "start_err_defaults": payload.start_err_defaults,
+            },
+            groups=payload.groups,
+            server_code=payload.server_code,
+            actor=user.username,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    write_audit_log(
+        db,
+        user=user,
+        action="SCENARIO_LOCAL_DRAFT_SAVE",
+        target_type="scenario",
+        target_id=f"{site_code}-{scenario_code}",
+        summary=f"로컬 임시 저장 (노드 {data['stats']['node_count']}, 그룹 {len(payload.groups)})",
+        client_ip=request.client.host if request.client else None,
+    )
+    return data
+
+
+@router.delete("/local/{site_code}/{scenario_code}")
+def delete_local_scenario(
+    site_code: int,
+    scenario_code: int,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN", "EDITOR")),
+    db: Session = Depends(get_db),
+):
+    try:
+        res = studio_service.delete_local_scenario(db=db, site_code=site_code, scenario_code=scenario_code)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    write_audit_log(
+        db,
+        user=user,
+        action="SCENARIO_LOCAL_DELETE",
+        target_type="scenario",
+        target_id=f"{site_code}-{scenario_code}",
+        summary="로컬 시나리오/임시 저장본 삭제",
+        client_ip=request.client.host if request.client else None,
+    )
+    return res
+
+
 @router.post("/preview-compile")
 def preview_compile_scenario(
     payload: PreviewCompileRequest,
     _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     """Pure read-only in-memory XML serialization + VXML compilation + diff preview (zero writes)."""
     try:
@@ -79,6 +281,7 @@ def preview_compile_scenario(
                 "start_err_defaults": payload.start_err_defaults,
             },
             server_code=payload.server_code,
+            db=db,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -102,8 +305,9 @@ def list_tablekinds(_user: User = Depends(get_current_user)):
 def scenario_tree(
     search: str = Query(default=""),
     _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-    return studio_service.get_scenario_tree(search=search)
+    return studio_service.get_scenario_tree(search=search, db=db)
 
 
 @router.post("/fetch-ds")
@@ -253,6 +457,7 @@ def get_scenario_detail(
             scenario_code=scenario_code,
             force_refresh=force_refresh,
             server_code=server_code,
+            db=db,
         )
     except DsProtocolError as exc:
         raise HTTPException(status_code=404, detail=f"시나리오를 찾을 수 없습니다: {exc}")

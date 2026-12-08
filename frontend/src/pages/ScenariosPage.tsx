@@ -6,28 +6,49 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  CopyPlus,
   Download,
+  Edit3,
   FileCode2,
+  FilePlus2,
   FolderOpen,
   GitCompare,
   History,
+  Info,
+  Lock,
   MoreHorizontal,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus,
   Redo2,
   RefreshCw,
   RotateCcw,
+  Save,
   Search,
   Server,
+  Sparkles,
   Undo2,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { EdgeInspector } from '../components/flow/EdgeInspector';
+import { GroupInspector } from '../components/flow/GroupInspector';
 import { EditorMasterPickers, NodeInspector } from '../components/flow/NodeInspector';
+import {
+  GroupUngroupConfirmModal,
+  PresetManagerModal,
+  SavePresetModal,
+} from '../components/flow/PresetModals';
 import { ScenarioCanvas } from '../components/flow/ScenarioCanvas';
+import {
+  CopyScenarioModal,
+  CreateScenarioModal,
+  ScenarioPropertiesModal,
+} from '../components/flow/ScenarioLocalModals';
+import {
+  ScenarioTreeContextMenu,
+  TreeContextMenuTarget,
+} from '../components/flow/ScenarioTreeContextMenu';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
 import {
@@ -36,17 +57,23 @@ import {
   buildClonedBatch,
   DeleteEdgesCommand,
   DeleteNodesCommand,
+  EditorCommand,
+  findGroupForNode,
+  findSharedGroupForEdge,
+  GroupNodesCommand,
   InsertNodesBatchCommand,
+  instantiatePresetBatch,
   MoveNodesCommand,
   ReplaceGraphSnapshotCommand,
+  UngroupAndMutateCommand,
+  UngroupNodesCommand,
   UpdateEdgeCommand,
+  UpdateGroupCommand,
   UpdateNodeCommand,
   useScenarioEditor,
 } from '../editor/commandHistory';
 import {
-  ADVANCED_NODE_CATALOG,
   allocateNextNodeKey,
-  CORE_NODE_CATALOG,
   createDefaultNode,
   createSmartEdge,
 } from '../editor/nodeFactory';
@@ -55,8 +82,13 @@ import {
   PreviewCompileResponse,
   ScenarioDetailDto,
   ScenarioEdgeDto,
+  ScenarioGroupMeta,
   ScenarioNodeDto,
+  ScenarioPresetDto,
+  ScenarioTreeGroup,
+  ScenarioTreeItem,
   ScenarioTreeResponse,
+  ScenarioTreeSite,
   ServerCompareResponse,
   VoiceCatalogItem,
 } from '../types/studio';
@@ -70,6 +102,14 @@ interface ScenariosPageProps {
 
 type ViewMode = 'canvas' | 'code';
 type CodeSubTab = 'edit-vxml-diff' | 'edit-xml-diff' | 'compiled' | 'golden-diff' | 'xml';
+
+interface PendingGroupBreak {
+  groupId: string;
+  groupName: string;
+  actionSummary: string;
+  command: EditorCommand;
+  afterSuccess?: () => void;
+}
 
 const SERVER_OPTIONS = [
   { code: 0, label: 'IVR#1' },
@@ -126,26 +166,63 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   const [serverCode, setServerCode] = useState<number>(0);
   const [selectedPair, setSelectedPair] = useState<{ site: number; scenario: number } | null>(null);
   const [detail, setDetail] = useState<ScenarioDetailDto | null>(null);
+  const [loadToken, setLoadToken] = useState(0);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [dsQuickInput, setDsQuickInput] = useState('');
   const [fetchingDs, setFetchingDs] = useState(false);
 
-  // Command-Pattern Editor Engine
-  const editor = useScenarioEditor(detail);
+  // View Mode (default = false) vs Edit Mode (true)
+  const [isEditMode, setIsEditMode] = useState(false);
 
-  // Selection, views, popovers (Progressive Disclosure)
+  // Command-Pattern Editor Engine
+  const editor = useScenarioEditor(detail, loadToken);
+
+  // Selection, views, popovers
   const [viewMode, setViewMode] = useState<ViewMode>('canvas');
   const [codeTab, setCodeTab] = useState<CodeSubTab>('edit-vxml-diff');
   const [showOrphans, setShowOrphans] = useState(true);
   const [selectedNodeKey, setSelectedNodeKey] = useState<string | null>(null);
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [focusNodeKey, setFocusNodeKey] = useState<string | null>(null);
 
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [addMenuShowAdv, setAddMenuShowAdv] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [warningsModalOpen, setWarningsModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  // Presets & Group-Break Confirmation
+  const [presets, setPresets] = useState<ScenarioPresetDto[]>([]);
+  const [presetManagerOpen, setPresetManagerOpen] = useState(false);
+  const [savePresetTarget, setSavePresetTarget] = useState<{ nodeKeys: string[]; defaultName?: string } | null>(null);
+  const [pendingGroupBreak, setPendingGroupBreak] = useState<PendingGroupBreak | null>(null);
+
+  // Scenario Tree Context Menu & Local Scenario Modals
+  const [treeMenu, setTreeMenu] = useState<TreeContextMenuTarget | null>(null);
+  const [createModalTarget, setCreateModalTarget] = useState<{
+    site?: ScenarioTreeSite;
+    group?: ScenarioTreeGroup;
+  } | null>(null);
+  const [copyModalTarget, setCopyModalTarget] = useState<{
+    site: ScenarioTreeSite;
+    group: ScenarioTreeGroup;
+    item: ScenarioTreeItem;
+  } | null>(null);
+  const [propsModalTarget, setPropsModalTarget] = useState<{
+    siteName: string;
+    groupName: string;
+    item: {
+      site_code: number;
+      scenario_code: number;
+      file_name: string;
+      scenario_name: string;
+      description?: string;
+      is_local_draft?: boolean;
+      has_local_draft?: boolean;
+      node_count?: number;
+      edge_count?: number;
+    };
+  } | null>(null);
 
   // Preview compile (read-only live XML/VXML diff)
   const [previewResult, setPreviewResult] = useState<PreviewCompileResponse | null>(null);
@@ -153,6 +230,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
   // Backup snapshots modal & 3-server sync modal
   const [backupsModalOpen, setBackupsModalOpen] = useState(false);
+  const [backupsTargetPair, setBackupsTargetPair] = useState<{ site: number; scenario: number; file: string } | null>(null);
   const [backupsList, setBackupsList] = useState<BackupSnapshotItem[]>([]);
   const [loadingBackups, setLoadingBackups] = useState(false);
 
@@ -168,28 +246,36 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   const [rawDnis, setRawDnis] = useState<Array<Record<string, unknown>>>([]);
   const [rawSvcCodes, setRawSvcCodes] = useState<Array<Record<string, unknown>>>([]);
 
-  const addMenuRef = useRef<HTMLDivElement>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
-  // Close top popovers on outside click
+  // Close top popover on outside click
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (addMenuRef.current && !addMenuRef.current.contains(e.target as Node)) setAddMenuOpen(false);
       if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreMenuOpen(false);
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
   }, []);
 
-  // Silent background load of master pickers once
+  const loadPresets = useCallback(async () => {
+    try {
+      const res = await api.presets();
+      setPresets(res.items || []);
+    } catch {
+      // keep silent if unavailable
+    }
+  }, []);
+
+  // Silent background load of presets + master pickers once
   useEffect(() => {
+    loadPresets();
     api.voices('').then((r) => setVoicesCatalog(r.items || [])).catch(() => {});
     api.masterTable('uui').then((r) => setRawUuis(r.items || [])).catch(() => {});
     api.masterTable('packets').then((r) => setRawPackets(r.items || [])).catch(() => {});
     api.masterTable('variables').then((r) => setRawVars(r.items || [])).catch(() => {});
     api.masterTable('dnis').then((r) => setRawDnis(r.items || [])).catch(() => {});
     api.masterTable('service-codes').then((r) => setRawSvcCodes(r.items || [])).catch(() => {});
-  }, []);
+  }, [loadPresets]);
 
   // Clear preview cache whenever graph changes
   useEffect(() => {
@@ -230,7 +316,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       scenario: number,
       forceRefresh = false,
       nodeKey: string | null = null,
-      targetServerCode?: number
+      targetServerCode?: number,
+      enterEditMode = false
     ) => {
       if (editor.isDirty && !forceRefresh) {
         const ok = window.confirm('저장되지 않은 편집 내용이 있습니다. 다른 시나리오를 불러올까요?');
@@ -240,12 +327,15 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       setSelectedPair({ site, scenario });
       setLoadingDetail(true);
       setSelectedNodeKey(nodeKey);
+      setSelectedGroupId(null);
       setSelectedEdgeId(null);
       setFocusNodeKey(nodeKey);
       setPreviewResult(null);
       try {
         const d = await api.scenarioDetail(site, scenario, forceRefresh, srv);
         setDetail(d);
+        setLoadToken((t) => t + 1);
+        setIsEditMode(enterEditMode);
         if (forceRefresh) {
           const srvLbl = SERVER_OPTIONS.find((s) => s.code === srv)?.label || `srv=${srv}`;
           toast.push('ok', `${site}-${scenario}.xml (${srvLbl}) 동기화 완료`);
@@ -280,7 +370,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     e.preventDefault();
     const m = dsQuickInput.trim().match(/^(\d+)\s*[-:]\s*(\d+)$/);
     if (!m) {
-      toast.push('warn', '형식: 사이트-시나리오 (예: 1-1)');
+      toast.push('warn', '형식: 사이트-시나리오 (예: 1-4)');
       return;
     }
     const site = Number(m[1]);
@@ -289,10 +379,13 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     try {
       const d = await api.fetchScenarioFromDs(site, sce, serverCode, true);
       setDetail(d);
+      setLoadToken((t) => t + 1);
       setSelectedPair({ site, scenario: sce });
       setSelectedNodeKey(null);
+      setSelectedGroupId(null);
       setSelectedEdgeId(null);
       setFocusNodeKey(null);
+      setIsEditMode(false);
       toast.push('ok', `DS GET 완료 · ${site}-${sce}.xml (노드 ${d.stats.node_count})`);
       await loadTree(search);
     } catch (err) {
@@ -302,34 +395,76 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     }
   };
 
+  // Save Local Draft (XML + Groups to local SQLite studio.db — zero Oracle/DS writes)
+  const handleSaveLocalDraft = useCallback(async () => {
+    if (!detail || !editor.graph) return;
+    setSavingDraft(true);
+    try {
+      const saved = await api.saveLocalDraft(detail.site_code, detail.scenario_code, {
+        server_code: serverCode,
+        scenario_flow: editor.graph.scenario_flow,
+        nodes: editor.graph.nodes,
+        edges: editor.graph.edges,
+        start_err_defaults: editor.graph.start_err_defaults,
+        groups: editor.graph.groups,
+      });
+      // Update metadata without resetting Undo/Redo history!
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              raw_xml: saved.raw_xml,
+              compiled_vxml: saved.compiled_vxml,
+              compiled_forms: saved.compiled_forms,
+              has_local_draft: true,
+              groups: saved.groups,
+            }
+          : saved
+      );
+      editor.markSaved();
+      toast.push('ok', `로컬 초안 저장 완료 (${detail.file_name})`);
+      loadTree(search);
+    } catch (err) {
+      toast.push('err', err instanceof Error ? err.message : '로컬 초안 저장 실패');
+    } finally {
+      setSavingDraft(false);
+    }
+  }, [detail, editor, serverCode, toast, loadTree, search]);
+
   // =====================================================================
-  // Editor Actions (all wired through Command Pattern!)
+  // Editor Actions (Command Pattern + Group Internal-Connection Guard)
   // =====================================================================
 
   const handleAddNodeAt = useCallback(
     (tablekind: number, rawPos: { x: number; y: number }) => {
-      if (!editor.graph) return;
+      if (!editor.graph || !isEditMode) return;
       const nextKey = allocateNextNodeKey(editor.graph.nodes);
       const node = createDefaultNode(tablekind, nextKey, rawPos);
       editor.execute(new AddNodeCommand(node));
       setSelectedEdgeId(null);
+      setSelectedGroupId(null);
       setSelectedNodeKey(nextKey);
       toast.push('ok', `[${nextKey}] ${node.kind_label} 추가`);
     },
-    [editor, toast]
+    [editor, isEditMode, toast]
   );
 
-  const handleAddNodeQuick = useCallback(
-    (tablekind: number) => {
-      if (!editor.graph) return;
-      const anchor = selectedNodeKey
-        ? editor.graph.nodes.find((n) => n.key === selectedNodeKey)
-        : editor.graph.nodes[editor.graph.nodes.length - 1];
-      const pos = anchor ? { x: anchor.x + 220, y: anchor.y + 40 } : { x: 240, y: 120 };
-      handleAddNodeAt(tablekind, pos);
-      setAddMenuOpen(false);
+  const handleInsertPresetAt = useCallback(
+    (preset: ScenarioPresetDto, rawPos: { x: number; y: number }) => {
+      if (!editor.graph || !isEditMode) return;
+      const batch = instantiatePresetBatch(preset, editor.graph.nodes, editor.graph.edges, rawPos);
+      if (batch.nodes.length === 0) {
+        toast.push('warn', '프리셋에 추가할 노드가 없습니다.');
+        return;
+      }
+      editor.execute(new InsertNodesBatchCommand(batch.nodes, batch.edges, `프리셋 추가: ${preset.name}`));
+      setSelectedEdgeId(null);
+      setSelectedGroupId(null);
+      setSelectedNodeKey(batch.nodes[0].key);
+      setFocusNodeKey(batch.nodes[0].key);
+      toast.push('ok', `프리셋 "${preset.name}" 추가 (${batch.nodes.length}개 노드)`);
     },
-    [editor.graph, selectedNodeKey, handleAddNodeAt]
+    [editor, isEditMode, toast]
   );
 
   const handleAddConnectedNode = useCallback(
@@ -338,7 +473,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       tablekind: number,
       edgeOverride?: { tag_type?: string; tag_value?: string; text?: string }
     ) => {
-      if (!editor.graph) return;
+      if (!editor.graph || !isEditMode) return;
       const nextKey = allocateNextNodeKey(editor.graph.nodes);
       const siblingCount = editor.graph.edges.filter((e) => e.source === sourceNode.key).length;
       const newNode = createDefaultNode(tablekind, nextKey, {
@@ -348,78 +483,139 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       const newEdge = createSmartEdge(sourceNode, newNode, editor.graph.edges, edgeOverride);
       editor.execute(new AddNodeCommand(newNode, newEdge));
       setSelectedEdgeId(null);
+      setSelectedGroupId(null);
       setSelectedNodeKey(nextKey);
       toast.push('ok', `#${sourceNode.key} → [${nextKey}] ${newNode.kind_label} 연결 추가`);
     },
-    [editor, toast]
+    [editor, isEditMode, toast]
   );
 
-  const handleConnectNodes = useCallback(
-    (sourceKey: string, targetKey: string) => {
-      if (!editor.graph) return;
-      const src = editor.graph.nodes.find((n) => n.key === sourceKey);
-      const dst = editor.graph.nodes.find((n) => n.key === targetKey);
+  // Resolve endpoints (handles both regular node keys and Group IDs) + guard internal connections
+  const handleConnectEndpoints = useCallback(
+    (rawSourceId: string, rawTargetId: string) => {
+      if (!editor.graph || !isEditMode) return;
+      const g = editor.graph;
+      const srcGrp = g.groups.find((gr) => gr.id === rawSourceId);
+      const dstGrp = g.groups.find((gr) => gr.id === rawTargetId);
+
+      // Pick smart exit member for source group (node with no outgoing internal edge, else last)
+      let sourceKey = rawSourceId;
+      if (srcGrp) {
+        const mset = new Set(srcGrp.nodeKeys);
+        const exitCandidates = srcGrp.nodeKeys.filter(
+          (k) => !g.edges.some((e) => e.source === k && mset.has(e.target))
+        );
+        sourceKey = exitCandidates[0] || srcGrp.nodeKeys[srcGrp.nodeKeys.length - 1];
+      }
+
+      // Pick smart entry member for target group (node with no incoming internal edge, else first)
+      let targetKey = rawTargetId;
+      if (dstGrp) {
+        const mset = new Set(dstGrp.nodeKeys);
+        const entryCandidates = dstGrp.nodeKeys.filter(
+          (k) => !g.edges.some((e) => e.target === k && mset.has(e.source))
+        );
+        targetKey = entryCandidates[0] || dstGrp.nodeKeys[0];
+      }
+
+      if (sourceKey === targetKey) return;
+      const src = g.nodes.find((n) => n.key === sourceKey);
+      const dst = g.nodes.find((n) => n.key === targetKey);
       if (!src || !dst) return;
       if (dst.tablekind === 0) {
         toast.push('warn', '시작(START4) 노드로는 연결할 수 없습니다.');
         return;
       }
-      const edge = createSmartEdge(src, dst, editor.graph.edges);
-      editor.execute(new AddEdgeCommand(edge));
+
+      const edge = createSmartEdge(src, dst, g.edges);
+      const addCmd = new AddEdgeCommand(edge);
+
+      // Check if BOTH resolved endpoints are inside the SAME group!
+      const sharedGroup = findSharedGroupForEdge(g.groups, sourceKey, targetKey);
+      if (sharedGroup) {
+        setPendingGroupBreak({
+          groupId: sharedGroup.id,
+          groupName: sharedGroup.name,
+          actionSummary: `내부 연결 추가 (#${sourceKey} → #${targetKey})`,
+          command: addCmd,
+          afterSuccess: () => {
+            setSelectedGroupId(null);
+            setSelectedNodeKey(null);
+            setSelectedEdgeId(edge.id);
+          },
+        });
+        return;
+      }
+
+      // External <-> Internal or External <-> External connection is completely free!
+      editor.execute(addCmd);
       setSelectedNodeKey(null);
+      setSelectedGroupId(null);
       setSelectedEdgeId(edge.id);
       toast.push('ok', `연결 생성: #${sourceKey} → #${targetKey} (${edge.label})`);
     },
-    [editor, toast]
+    [editor, isEditMode, toast]
   );
 
   const handleMoveNodes = useCallback(
     (moves: Array<{ key: string; from: { x: number; y: number }; to: { x: number; y: number } }>, label?: string) => {
+      if (!isEditMode) return;
       editor.execute(new MoveNodesCommand(moves, label));
     },
-    [editor]
+    [editor, isEditMode]
   );
 
   const handleUpdateNode = useCallback(
     (nodeKey: string, nextNode: ScenarioNodeDto, label?: string) => {
+      if (!isEditMode) return;
       editor.execute(new UpdateNodeCommand(nodeKey, nextNode, label));
     },
-    [editor]
+    [editor, isEditMode]
   );
 
-  const handleDuplicateNode = useCallback(
-    (nodeKey: string) => {
-      if (!editor.graph) return;
-      const target = editor.graph.nodes.find((n) => n.key === nodeKey);
-      if (!target || target.tablekind === 0) {
-        toast.push('warn', '시작 노드는 복제할 수 없습니다.');
+  const handleDuplicateNodes = useCallback(
+    (nodeKeys: string[]) => {
+      if (!editor.graph || !isEditMode) return;
+      const keySet = new Set(nodeKeys);
+      const picked = editor.graph.nodes.filter((n) => keySet.has(n.key) && n.tablekind !== 0);
+      if (picked.length === 0) {
+        toast.push('warn', '시작(START4) 노드는 복제할 수 없습니다.');
         return;
       }
-      const batch = buildClonedBatch([target], [], editor.graph.nodes, editor.graph.edges, {
+      const pickedSet = new Set(picked.map((n) => n.key));
+      const internalEdges = editor.graph.edges.filter((e) => pickedSet.has(e.source) && pickedSet.has(e.target));
+      const batch = buildClonedBatch(picked, internalEdges, editor.graph.nodes, editor.graph.edges, {
         mode: 'offset',
         dx: 195,
         dy: 85,
       });
       if (batch.nodes.length === 0) return;
-      editor.execute(new InsertNodesBatchCommand(batch.nodes, batch.edges, `[${target.key}] 노드 복제`));
+      editor.execute(
+        new InsertNodesBatchCommand(
+          batch.nodes,
+          batch.edges,
+          picked.length === 1 ? `[${picked[0].key}] 노드 복제` : `노드 ${picked.length}개 복제`
+        )
+      );
       setSelectedEdgeId(null);
+      setSelectedGroupId(null);
       setSelectedNodeKey(batch.nodes[0].key);
-      toast.push('ok', `노드 복제 → [#${batch.nodes[0].key}]`);
+      toast.push('ok', `${batch.nodes.length}개 노드 복제 완료`);
     },
-    [editor, toast]
+    [editor, isEditMode, toast]
   );
 
-  const handleCopyNode = useCallback(
-    (nodeKey: string) => {
-      const cnt = editor.copyNodes([nodeKey]);
-      if (cnt > 0) toast.push('ok', `노드 [#${nodeKey}] 복사됨 (Ctrl+V로 붙여넣기)`);
+  const handleCopyNodes = useCallback(
+    (nodeKeys: string[]) => {
+      const cnt = editor.copyNodes(nodeKeys);
+      if (cnt > 0) toast.push('ok', `노드 ${cnt}개 복사됨 (Ctrl+V로 붙여넣기)`);
     },
     [editor, toast]
   );
 
   const handlePasteAt = useCallback(
     (rawPos: { x: number; y: number }) => {
-      if (!editor.graph || !editor.clipboard) return;
+      if (!editor.graph || !editor.clipboard || !isEditMode) return;
       const batch = buildClonedBatch(
         editor.clipboard.nodes,
         editor.clipboard.edges,
@@ -428,55 +624,234 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         { mode: 'anchor', x: rawPos.x, y: rawPos.y }
       );
       if (batch.nodes.length === 0) return;
-      editor.execute(new InsertNodesBatchCommand(batch.nodes, batch.edges, `노드 ${batch.nodes.length}개 붙여넣기`));
+
+      let pastedGroup: ScenarioGroupMeta | undefined;
+      if (editor.clipboard.groupName && batch.nodes.length >= 2) {
+        pastedGroup = {
+          id: `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          name: `${editor.clipboard.groupName} (복사본)`,
+          nodeKeys: batch.nodes.map((n) => n.key),
+        };
+      }
+
+      editor.execute(
+        new InsertNodesBatchCommand(
+          batch.nodes,
+          batch.edges,
+          pastedGroup ? `그룹 붙여넣기 (${pastedGroup.name})` : `노드 ${batch.nodes.length}개 붙여넣기`,
+          pastedGroup
+        )
+      );
       setSelectedEdgeId(null);
-      setSelectedNodeKey(batch.nodes[0].key);
-      toast.push('ok', `노드 붙여넣기 → [#${batch.nodes[0].key}]`);
+      if (pastedGroup) {
+        setSelectedNodeKey(null);
+        setSelectedGroupId(pastedGroup.id);
+        toast.push('ok', `그룹 "${pastedGroup.name}" 붙여넣기 완료`);
+      } else {
+        setSelectedGroupId(null);
+        setSelectedNodeKey(batch.nodes[0].key);
+        toast.push('ok', `노드 ${batch.nodes.length}개 붙여넣기 완료`);
+      }
+    },
+    [editor, isEditMode, toast]
+  );
+
+  const handleDeleteNodes = useCallback(
+    (nodeKeys: string[]) => {
+      if (!editor.graph || !isEditMode) return;
+      const deletable = nodeKeys.filter((k) => {
+        const n = editor.graph!.nodes.find((item) => item.key === k);
+        return Boolean(n && n.tablekind !== 0);
+      });
+      if (deletable.length === 0) {
+        toast.push('warn', '시작(START4) 노드는 삭제할 수 없습니다.');
+        return;
+      }
+      editor.execute(new DeleteNodesCommand(deletable));
+      if (selectedNodeKey && deletable.includes(selectedNodeKey)) setSelectedNodeKey(null);
+      toast.push('ok', `노드 ${deletable.length}개 삭제 (Ctrl+Z로 복원)`);
+    },
+    [editor, isEditMode, selectedNodeKey, toast]
+  );
+
+  // ---- Group Actions ----
+
+  const handleGroupNodes = useCallback(
+    (nodeKeys: string[]) => {
+      if (!editor.graph || !isEditMode) return;
+      const validKeys = nodeKeys.filter((k) => {
+        const n = editor.graph!.nodes.find((item) => item.key === k);
+        return Boolean(n && n.tablekind !== 0);
+      });
+      if (validKeys.length < 2) {
+        toast.push('warn', '그룹으로 묶으려면 시작 노드를 제외한 2개 이상의 노드를 선택하세요.');
+        return;
+      }
+      const nextNum = editor.graph.groups.length + 1;
+      const cmd = new GroupNodesCommand(validKeys, `그룹 ${nextNum}`);
+      editor.execute(cmd);
+      setSelectedEdgeId(null);
+      setSelectedNodeKey(null);
+      setSelectedGroupId(cmd.group.id);
+      toast.push('ok', `"${cmd.group.name}"으로 묶었습니다 (${validKeys.length}개 노드)`);
+    },
+    [editor, isEditMode, toast]
+  );
+
+  const handleRenameGroup = useCallback(
+    (groupId: string, name: string) => {
+      if (!isEditMode) return;
+      editor.execute(new UpdateGroupCommand(groupId, { name }));
+    },
+    [editor, isEditMode]
+  );
+
+  const handleUngroup = useCallback(
+    (groupId: string) => {
+      if (!editor.graph || !isEditMode) return;
+      const grp = editor.graph.groups.find((g) => g.id === groupId);
+      if (!grp) return;
+      editor.execute(new UngroupNodesCommand(groupId, grp.name));
+      if (selectedGroupId === groupId) setSelectedGroupId(null);
+      toast.push('ok', `그룹 "${grp.name}" 해제됨`);
+    },
+    [editor, isEditMode, selectedGroupId, toast]
+  );
+
+  const handleDuplicateGroup = useCallback(
+    (groupId: string) => {
+      if (!editor.graph || !isEditMode) return;
+      const grp = editor.graph.groups.find((g) => g.id === groupId);
+      if (!grp) return;
+      const memberSet = new Set(grp.nodeKeys);
+      const members = editor.graph.nodes.filter((n) => memberSet.has(n.key) && n.tablekind !== 0);
+      const internalEdges = editor.graph.edges.filter((e) => memberSet.has(e.source) && memberSet.has(e.target));
+      const batch = buildClonedBatch(members, internalEdges, editor.graph.nodes, editor.graph.edges, {
+        mode: 'offset',
+        dx: 210,
+        dy: 95,
+      });
+      if (batch.nodes.length < 2) return;
+      const clonedGroup: ScenarioGroupMeta = {
+        id: `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        name: `${grp.name} (복사본)`,
+        nodeKeys: batch.nodes.map((n) => n.key),
+      };
+      editor.execute(
+        new InsertNodesBatchCommand(batch.nodes, batch.edges, `그룹 복제 (${grp.name})`, clonedGroup)
+      );
+      setSelectedNodeKey(null);
+      setSelectedEdgeId(null);
+      setSelectedGroupId(clonedGroup.id);
+      toast.push('ok', `그룹 "${clonedGroup.name}" 복제 완료`);
+    },
+    [editor, isEditMode, toast]
+  );
+
+  const handleCopyGroup = useCallback(
+    (groupId: string) => {
+      if (!editor.graph) return;
+      const grp = editor.graph.groups.find((g) => g.id === groupId);
+      if (!grp) return;
+      const cnt = editor.copyNodes(grp.nodeKeys, grp.name);
+      if (cnt > 0) toast.push('ok', `그룹 "${grp.name}" (${cnt}노드) 복사됨 (Ctrl+V로 붙여넣기)`);
     },
     [editor, toast]
   );
 
-  const handleDeleteNode = useCallback(
-    (nodeKey: string) => {
-      if (!editor.graph) return;
-      const target = editor.graph.nodes.find((n) => n.key === nodeKey);
-      if (!target) return;
-      if (target.tablekind === 0) {
-        toast.push('warn', '시작(START4) 노드는 삭제할 수 없습니다.');
-        return;
-      }
-      editor.execute(new DeleteNodesCommand([nodeKey]));
-      if (selectedNodeKey === nodeKey) setSelectedNodeKey(null);
-      toast.push('ok', `[#${nodeKey}] ${target.kind_label} 삭제 (Ctrl+Z로 복원)`);
+  const handleDeleteGroup = useCallback(
+    (groupId: string) => {
+      if (!editor.graph || !isEditMode) return;
+      const grp = editor.graph.groups.find((g) => g.id === groupId);
+      if (!grp) return;
+      editor.execute(new DeleteNodesCommand(grp.nodeKeys, `그룹 삭제 (${grp.name})`));
+      if (selectedGroupId === groupId) setSelectedGroupId(null);
+      toast.push('ok', `그룹 "${grp.name}" (${grp.nodeKeys.length}노드) 삭제 (Ctrl+Z로 복원)`);
     },
-    [editor, selectedNodeKey, toast]
+    [editor, isEditMode, selectedGroupId, toast]
   );
+
+  // ---- Guarded Edge Actions (Internal Group Edge -> Ungroup Warning Popup!) ----
 
   const handleUpdateEdge = useCallback(
     (edgeId: string, patch: Partial<ScenarioEdgeDto>, label?: string) => {
-      editor.execute(new UpdateEdgeCommand(edgeId, patch, label));
+      if (!editor.graph || !isEditMode) return;
+      const g = editor.graph;
+      const edge = g.edges.find((e) => e.id === edgeId);
+      if (!edge) return;
+      const cmd = new UpdateEdgeCommand(edgeId, patch, label);
+
+      const sharedBefore = findSharedGroupForEdge(g.groups, edge.source, edge.target);
+      const sharedAfter = patch.target ? findSharedGroupForEdge(g.groups, edge.source, patch.target) : undefined;
+      const affected = sharedBefore || sharedAfter;
+
+      if (affected) {
+        setPendingGroupBreak({
+          groupId: affected.id,
+          groupName: affected.name,
+          actionSummary: label || `내부 연결 수정 (#${edge.source} → #${patch.target || edge.target})`,
+          command: cmd,
+          afterSuccess: () => {
+            setSelectedGroupId(null);
+          },
+        });
+        return;
+      }
+      editor.execute(cmd);
     },
-    [editor]
+    [editor, isEditMode]
   );
 
   const handleDeleteEdge = useCallback(
     (edgeId: string) => {
-      editor.execute(new DeleteEdgesCommand([edgeId]));
+      if (!editor.graph || !isEditMode) return;
+      const g = editor.graph;
+      const edge = g.edges.find((e) => e.id === edgeId);
+      if (!edge) return;
+      const cmd = new DeleteEdgesCommand([edgeId]);
+
+      const shared = findSharedGroupForEdge(g.groups, edge.source, edge.target);
+      if (shared) {
+        setPendingGroupBreak({
+          groupId: shared.id,
+          groupName: shared.name,
+          actionSummary: `내부 연결 삭제 (#${edge.source} → #${edge.target})`,
+          command: cmd,
+          afterSuccess: () => {
+            setSelectedGroupId(null);
+            if (selectedEdgeId === edgeId) setSelectedEdgeId(null);
+          },
+        });
+        return;
+      }
+
+      editor.execute(cmd);
       if (selectedEdgeId === edgeId) setSelectedEdgeId(null);
       toast.push('ok', '연결선 삭제 (Ctrl+Z로 복원)');
     },
-    [editor, selectedEdgeId, toast]
+    [editor, isEditMode, selectedEdgeId, toast]
   );
 
+  const confirmGroupBreak = useCallback(() => {
+    if (!pendingGroupBreak) return;
+    const { groupId, groupName, command, afterSuccess } = pendingGroupBreak;
+    editor.execute(new UngroupAndMutateCommand(groupId, groupName, command));
+    afterSuccess?.();
+    setPendingGroupBreak(null);
+    toast.push('ok', `그룹 "${groupName}" 해제 후 수정사항 반영 완료`);
+  }, [pendingGroupBreak, editor, toast]);
+
   const handleUndo = useCallback(() => {
+    if (!isEditMode) return;
     const lbl = editor.undo();
     if (lbl) toast.push('ok', `되돌림: ${lbl}`);
-  }, [editor, toast]);
+  }, [editor, isEditMode, toast]);
 
   const handleRedo = useCallback(() => {
+    if (!isEditMode) return;
     const lbl = editor.redo();
     if (lbl) toast.push('ok', `다시 실행: ${lbl}`);
-  }, [editor, toast]);
+  }, [editor, isEditMode, toast]);
 
   // Read-only live preview compile (XML + VXML Diff)
   const runPreviewCompile = useCallback(
@@ -513,13 +888,13 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   );
 
   // Open Backup Snapshots Modal
-  const openBackupsModal = async () => {
-    if (!detail) return;
+  const openBackupsModalFor = async (site: number, scenario: number, fileName: string) => {
     setMoreMenuOpen(false);
+    setBackupsTargetPair({ site, scenario, file: fileName });
     setBackupsModalOpen(true);
     setLoadingBackups(true);
     try {
-      const res = await api.scenarioBackups(detail.site_code, detail.scenario_code);
+      const res = await api.scenarioBackups(site, scenario);
       setBackupsList(res.items || []);
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '백업 목록 조회 실패');
@@ -529,26 +904,36 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   };
 
   const handleLoadBackupIntoEditor = async (b: BackupSnapshotItem) => {
-    if (!detail) return;
+    const tgt = backupsTargetPair || (detail ? { site: detail.site_code, scenario: detail.scenario_code, file: detail.file_name } : null);
+    if (!tgt) return;
     try {
-      const snap = await api.loadBackupSnapshot(detail.site_code, detail.scenario_code, b.backup_name, serverCode);
-      editor.execute(
-        new ReplaceGraphSnapshotCommand(
-          {
-            scenario_flow: snap.scenario_flow || '0',
-            start_key: snap.start_key,
-            nodes: snap.nodes,
-            edges: snap.edges,
-            warnings: snap.warnings,
-            start_err_defaults: snap.start_err_defaults || {},
-          },
-          `백업 스냅샷 불러오기 (${b.backup_datetime})`
-        )
-      );
+      const snap = await api.loadBackupSnapshot(tgt.site, tgt.scenario, b.backup_name, serverCode);
+      if (detail && detail.site_code === tgt.site && detail.scenario_code === tgt.scenario) {
+        editor.execute(
+          new ReplaceGraphSnapshotCommand(
+            {
+              scenario_flow: snap.scenario_flow || '0',
+              start_key: snap.start_key,
+              nodes: snap.nodes,
+              edges: snap.edges,
+              groups: snap.groups || [],
+              warnings: snap.warnings,
+              start_err_defaults: snap.start_err_defaults || {},
+            },
+            `백업 스냅샷 불러오기 (${b.backup_datetime})`
+          )
+        );
+      } else {
+        setDetail(snap);
+        setLoadToken((t) => t + 1);
+        setSelectedPair({ site: tgt.site, scenario: tgt.scenario });
+      }
+      setIsEditMode(true);
       setBackupsModalOpen(false);
       setSelectedNodeKey(null);
+      setSelectedGroupId(null);
       setSelectedEdgeId(null);
-      toast.push('ok', `백업(${b.backup_datetime})을 편집 초안으로 불러왔습니다. (Ctrl+Z로 복원 가능)`);
+      toast.push('ok', `백업(${b.backup_datetime})을 편집 초안으로 불러왔습니다.`);
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '백업 불러오기 실패');
     }
@@ -567,6 +952,58 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       toast.push('err', err instanceof Error ? err.message : '서버 비교 실패');
     } finally {
       setLoadingServerCmp(false);
+    }
+  };
+
+  // Download XML for any scenario item from tree menu
+  const handleDownloadTreeItemXml = async (item: ScenarioTreeItem) => {
+    try {
+      const d =
+        detail && detail.site_code === item.site_code && detail.scenario_code === item.scenario_code
+          ? detail
+          : await api.scenarioDetail(item.site_code, item.scenario_code, false, serverCode);
+      const content =
+        detail && detail.site_code === item.site_code && detail.scenario_code === item.scenario_code
+          ? previewResult?.xml_text || d.raw_xml
+          : d.raw_xml;
+      const blob = new Blob([content], { type: 'application/xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${item.site_code}-${item.scenario_code}.xml`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.push('ok', `${item.site_code}-${item.scenario_code}.xml 다운로드 완료`);
+    } catch (err) {
+      toast.push('err', err instanceof Error ? err.message : 'XML 다운로드 실패');
+    }
+  };
+
+  // Delete local scenario or local draft
+  const handleDeleteLocalScenario = async (item: ScenarioTreeItem) => {
+    const label = item.is_local_draft
+      ? `로컬 신규 시나리오 [${item.site_code}-${item.scenario_code}] ${item.scenario_name}을(를) 삭제할까요?`
+      : `[${item.site_code}-${item.scenario_code}] 로컬 초안을 삭제하고 DS 원본으로 복원할까요?`;
+    if (!window.confirm(label)) return;
+    try {
+      const res = await api.deleteLocalScenario(item.site_code, item.scenario_code);
+      toast.push('ok', res.was_local_draft ? '로컬 시나리오를 삭제했습니다.' : '로컬 초안을 삭제하고 원본으로 복원했습니다.');
+      const nextTree = await loadTree(search);
+      if (selectedPair?.site === item.site_code && selectedPair?.scenario === item.scenario_code) {
+        if (res.was_local_draft) {
+          const fallback = nextTree?.sites?.[0]?.groups?.[0]?.scenarios?.[0];
+          if (fallback) {
+            openScenario(fallback.site_code, fallback.scenario_code, false, null, serverCode, false);
+          } else {
+            setDetail(null);
+            setSelectedPair(null);
+          }
+        } else {
+          openScenario(item.site_code, item.scenario_code, false, null, serverCode, false);
+        }
+      }
+    } catch (err) {
+      toast.push('err', err instanceof Error ? err.message : '삭제 실패');
     }
   };
 
@@ -664,12 +1101,20 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     () => (graph && selectedNodeKey ? graph.nodes.find((n) => n.key === selectedNodeKey) || null : null),
     [graph, selectedNodeKey]
   );
+  const selectedGroup = useMemo(
+    () => (graph && selectedGroupId ? graph.groups.find((g) => g.id === selectedGroupId) || null : null),
+    [graph, selectedGroupId]
+  );
   const selectedEdge = useMemo(
     () => (graph && selectedEdgeId ? graph.edges.find((e) => e.id === selectedEdgeId) || null : null),
     [graph, selectedEdgeId]
   );
   const selectedEdgeSource = useMemo(
     () => (graph && selectedEdge ? graph.nodes.find((n) => n.key === selectedEdge.source) || null : null),
+    [graph, selectedEdge]
+  );
+  const selectedEdgeInternalGroup = useMemo(
+    () => (graph && selectedEdge ? findSharedGroupForEdge(graph.groups, selectedEdge.source, selectedEdge.target) || null : null),
     [graph, selectedEdge]
   );
   const selectedOutgoing = useMemo(
@@ -685,37 +1130,97 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     [graph]
   );
 
+  // Locate current detail's Site/Group entry in tree for Header "More" menu actions
+  const currentTreeLocation = useMemo(() => {
+    if (!tree || !detail) return null;
+    for (const s of tree.sites) {
+      if (s.site_code !== detail.site_code) continue;
+      for (const g of s.groups) {
+        const hit = g.scenarios.find((sc) => sc.scenario_code === detail.scenario_code);
+        if (hit) return { site: s, group: g, item: hit };
+      }
+    }
+    return null;
+  }, [tree, detail]);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* Calm Single-Row Editor Header (Progressive Disclosure) */}
-      <header className="studio-subheader" style={{ minHeight: 46, padding: '6px 12px', gap: '6px 8px' }}>
-        <div className="studio-subheader-title" style={{ gap: 6 }}>
+      {/* Calm 3-Zone Single-Row Editor Header (Center = Icon-Only Undo / Redo, guaranteed zero overlap) */}
+      <header
+        className="studio-subheader"
+        style={{
+          minHeight: 46,
+          padding: '6px 10px',
+          display: 'grid',
+          gridTemplateColumns: 'auto minmax(68px, 1fr) auto',
+          alignItems: 'center',
+          gap: 6,
+          flexWrap: 'nowrap',
+        }}
+      >
+        {/* Left Zone: Tree toggle + Active File + Server + View/Edit Mode Toggle */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, justifySelf: 'start', maxWidth: '100%' }}>
           <button
             type="button"
             className="studio-btn is-sm is-icon"
+            style={{ width: 28, height: 28, flexShrink: 0 }}
             onClick={() => setTreeCollapsed((v) => !v)}
             title={treeCollapsed ? '목록 펼치기' : '목록 접기'}
           >
             {treeCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
           </button>
 
-          {detail && <span className="pill pill-chip mono">{detail.file_name}</span>}
-          {editor.isDirty && (
-            <span className="pill pill-warn" style={{ fontSize: 10.5, padding: '2px 7px' }}>
+          {detail && (
+            <button
+              type="button"
+              className="pill pill-chip mono"
+              style={{
+                cursor: 'pointer',
+                flexShrink: 1,
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                padding: '3px 8px',
+              }}
+              title={`${detail.scenario_name || detail.file_name} · 클릭하여 프로퍼티 보기`}
+              onClick={() =>
+                setPropsModalTarget({
+                  siteName: currentTreeLocation?.site.site_name || detail.site_name || `사이트 ${detail.site_code}`,
+                  groupName: currentTreeLocation?.group.group_name || detail.group_name || '기본',
+                  item: {
+                    site_code: detail.site_code,
+                    scenario_code: detail.scenario_code,
+                    file_name: detail.file_name,
+                    scenario_name: detail.scenario_name || currentTreeLocation?.item.scenario_name || detail.file_name,
+                    description: detail.description || currentTreeLocation?.item.description || '',
+                    is_local_draft: detail.is_local_draft,
+                    has_local_draft: detail.has_local_draft,
+                    node_count: graph?.nodes.length,
+                    edge_count: graph?.edges.length,
+                  },
+                })
+              }
+            >
+              {detail.file_name}
+            </button>
+          )}
+
+          {!isEditMode && editor.isDirty && (
+            <span className="pill pill-warn" style={{ fontSize: 10, padding: '2px 6px', flexShrink: 0 }}>
               ● 수정
             </span>
           )}
 
-          {/* 3-Server Selector (IVR#1 / IVR#2 / IVR#TEST — feature parity with legacy editor) */}
+          {/* 3-Server Selector */}
           <select
             className="studio-select mono"
-            style={{ height: 28, fontSize: 11.5, padding: '0 6px' }}
+            style={{ height: 28, fontSize: 11, padding: '0 4px', flexShrink: 0 }}
             value={serverCode}
             onChange={(e) => {
               const nextSrv = Number(e.target.value);
               setServerCode(nextSrv);
               if (selectedPair) {
-                openScenario(selectedPair.site, selectedPair.scenario, false, null, nextSrv);
+                openScenario(selectedPair.site, selectedPair.scenario, false, null, nextSrv, false);
               }
             }}
             title="불러올 IVR 서버 선택 (IVR#1 메인 / IVR#2 백업 / IVR#TEST)"
@@ -726,178 +1231,132 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               </option>
             ))}
           </select>
-        </div>
 
-        <SegmentedTabs
-          value={viewMode}
-          onChange={(nextMode) => {
-            setViewMode(nextMode);
-            if (nextMode === 'code' && editor.isDirty && !previewResult) {
-              runPreviewCompile(false);
-              setCodeTab('edit-vxml-diff');
-            }
-          }}
-          items={[
-            { value: 'canvas', label: <><Network size={12} /> 캔버스</> },
-            { value: 'code', label: <><FileCode2 size={12} /> Diff</> },
-          ]}
-        />
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-          {/* Command-Pattern Undo / Redo */}
-          <button
-            type="button"
-            className="studio-btn is-sm is-icon"
-            disabled={!editor.canUndo}
-            onClick={handleUndo}
-            title={editor.undoLabel ? `되돌리기: ${editor.undoLabel} (Ctrl+Z)` : '되돌리기 (Ctrl+Z)'}
-          >
-            <Undo2 size={14} />
-          </button>
-          <button
-            type="button"
-            className="studio-btn is-sm is-icon"
-            disabled={!editor.canRedo}
-            onClick={handleRedo}
-            title={editor.redoLabel ? `다시 실행: ${editor.redoLabel} (Ctrl+Y)` : '다시 실행 (Ctrl+Y)'}
-          >
-            <Redo2 size={14} />
-          </button>
-
-          {/* Progressive Disclosure + Add Node Popover */}
-          <div ref={addMenuRef} style={{ position: 'relative' }}>
+          {/* View Mode vs Edit Mode Switcher */}
+          {detail && !isEditMode && (
             <button
               type="button"
               className="studio-btn is-sm is-primary"
-              disabled={!graph}
+              style={{ padding: '0 8px', flexShrink: 0 }}
               onClick={() => {
-                setAddMenuOpen((v) => !v);
-                setAddMenuShowAdv(false);
+                setIsEditMode(true);
+                toast.push('ok', '편집 모드 활성화 · 우클릭으로 노드/프리셋을 추가할 수 있습니다.');
               }}
+              title="편집 모드로 전환"
             >
-              <Plus size={13} />
-              노드
+              <Edit3 size={12} />
+              수정
             </button>
-            {addMenuOpen && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: 'calc(100% + 6px)',
-                  right: 0,
-                  width: 236,
-                  maxHeight: 410,
-                  overflowY: 'auto',
-                  padding: 6,
-                  borderRadius: 11,
-                  background: 'var(--surface)',
-                  border: '1px solid var(--border)',
-                  boxShadow: 'var(--shadow-modal)',
-                  zIndex: 55,
-                }}
-              >
-                <div style={{ padding: '4px 8px 3px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
-                  자주 쓰는 노드
-                </div>
-                {CORE_NODE_CATALOG.map((meta) => (
-                  <button
-                    key={meta.tablekind}
-                    type="button"
-                    className="ctx-menu-item"
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '6px 8px',
-                      border: 'none',
-                      borderRadius: 7,
-                      background: 'transparent',
-                      color: 'var(--text)',
-                      fontSize: 12.5,
-                      cursor: 'pointer',
-                    }}
-                    onClick={() => handleAddNodeQuick(meta.tablekind)}
-                  >
-                    <span style={{ fontWeight: 600 }}>{meta.label}</span>
-                    <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>{meta.shortHint}</span>
-                  </button>
-                ))}
-                <div style={{ height: 1, background: 'var(--border)', margin: '5px 4px' }} />
-                {!addMenuShowAdv ? (
-                  <button
-                    type="button"
-                    className="ctx-menu-item"
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '6px 8px',
-                      border: 'none',
-                      borderRadius: 7,
-                      background: 'transparent',
-                      color: 'var(--primary)',
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                    onClick={() => setAddMenuShowAdv(true)}
-                  >
-                    <span>특수 노드 더보기 ({ADVANCED_NODE_CATALOG.length})</span>
-                    <ChevronRight size={13} />
-                  </button>
-                ) : (
-                  <>
-                    <div style={{ padding: '4px 8px 3px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
-                      고급 · 특수 노드
-                    </div>
-                    {ADVANCED_NODE_CATALOG.map((meta) => (
-                      <button
-                        key={meta.tablekind}
-                        type="button"
-                        className="ctx-menu-item"
-                        style={{
-                          width: '100%',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '6px 8px',
-                          border: 'none',
-                          borderRadius: 7,
-                          background: 'transparent',
-                          color: 'var(--text)',
-                          fontSize: 12.5,
-                          cursor: 'pointer',
-                        }}
-                        onClick={() => handleAddNodeQuick(meta.tablekind)}
-                      >
-                        <span style={{ fontWeight: 600 }}>{meta.label}</span>
-                        <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>{meta.shortHint}</span>
-                      </button>
-                    ))}
-                  </>
-                )}
-              </div>
-            )}
-          </div>
+          )}
 
-          {/* Live Read-Only Compile & Diff Verification */}
+          {detail && isEditMode && (
+            <>
+              <button
+                type="button"
+                className="studio-btn is-sm is-primary"
+                style={{ padding: '0 8px', flexShrink: 0 }}
+                disabled={savingDraft || !editor.isDirty}
+                onClick={handleSaveLocalDraft}
+                title="로컬 초안으로 저장 (실서버 반영 없음)"
+              >
+                <Save size={12} />
+                {savingDraft ? '저장...' : '저장'}
+                {editor.isDirty && (
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 999,
+                      background: '#fde047',
+                      display: 'inline-block',
+                    }}
+                  />
+                )}
+              </button>
+              <button
+                type="button"
+                className="studio-btn is-sm"
+                style={{ padding: '0 8px', flexShrink: 0 }}
+                onClick={() => setIsEditMode(false)}
+                title="조회 모드로 전환 (잠금)"
+              >
+                <Lock size={11} />
+                조회
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Center Zone: Icon-Only Undo / Redo Buttons with Hover-Only Text ("되돌리기" / "다시실행") */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            justifySelf: 'center',
+            padding: '2px 4px',
+            borderRadius: 9,
+            background: 'var(--surface-alt)',
+            border: '1px solid var(--border)',
+          }}
+        >
+          <button
+            type="button"
+            className="studio-btn is-sm is-icon wise-icon-tooltip"
+            data-tip="되돌리기"
+            aria-label="되돌리기"
+            style={{ border: 'none', background: 'transparent', width: 28, height: 26 }}
+            disabled={!isEditMode || !editor.canUndo}
+            onClick={handleUndo}
+          >
+            <Undo2 size={14} />
+          </button>
+          <div style={{ width: 1, height: 14, background: 'var(--border)' }} />
+          <button
+            type="button"
+            className="studio-btn is-sm is-icon wise-icon-tooltip"
+            data-tip="다시실행"
+            aria-label="다시실행"
+            style={{ border: 'none', background: 'transparent', width: 28, height: 26 }}
+            disabled={!isEditMode || !editor.canRedo}
+            onClick={handleRedo}
+          >
+            <Redo2 size={14} />
+          </button>
+        </div>
+
+        {/* Right Zone: Canvas|Diff + Verify + Warnings + More Menu */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, justifySelf: 'end', flexShrink: 0 }}>
+          <SegmentedTabs
+            value={viewMode}
+            onChange={(nextMode) => {
+              setViewMode(nextMode);
+              if (nextMode === 'code' && editor.isDirty && !previewResult) {
+                runPreviewCompile(false);
+                setCodeTab('edit-vxml-diff');
+              }
+            }}
+            items={[
+              { value: 'canvas', label: <><Network size={12} /> 캔버스</> },
+              { value: 'code', label: <><FileCode2 size={12} /> Diff</> },
+            ]}
+          />
+
           <button
             type="button"
             className="studio-btn is-sm"
             disabled={!graph || compilingPreview}
             onClick={() => runPreviewCompile(true)}
-            title="현재 편집 내용을 메모리에서 XML 직렬화 + VXML 컴파일하여 Diff 검증 (서버 쓰기 없음)"
+            title="현재 편집 내용을 메모리에서 XML 직렬화 + VXML 컴파일 검증 (서버 쓰기 없음)"
           >
             {previewResult?.valid ? (
               <CheckCircle2 size={13} style={{ color: 'var(--ok-fg)' }} />
             ) : (
               <GitCompare size={13} />
             )}
-            {compilingPreview ? '검증 중...' : '검증'}
+            {compilingPreview ? '검증 중' : '검증'}
           </button>
 
-          {/* Compact Warning Pill (only shown when non-orphan warnings exist) */}
           {nonOrphanWarningCount > 0 && (
             <button
               type="button"
@@ -911,13 +1370,13 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             </button>
           )}
 
-          {/* Progressive Disclosure "More" Menu (Backups, 3-Server Compare, DS Sync, Reset) */}
+          {/* Progressive Disclosure "More" Menu */}
           <div ref={moreMenuRef} style={{ position: 'relative' }}>
             <button
               type="button"
               className="studio-btn is-sm is-icon"
               onClick={() => setMoreMenuOpen((v) => !v)}
-              title="더보기 (백업 · 서버비교 · 초기화)"
+              title="더보기"
             >
               <MoreHorizontal size={15} />
             </button>
@@ -927,7 +1386,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                   position: 'absolute',
                   top: 'calc(100% + 6px)',
                   right: 0,
-                  width: 218,
+                  width: 224,
                   padding: 5,
                   borderRadius: 11,
                   background: 'var(--surface)',
@@ -939,7 +1398,32 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                 <button
                   type="button"
                   className="ctx-menu-item"
-                  disabled={!detail}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 9px',
+                    border: 'none',
+                    borderRadius: 7,
+                    background: 'transparent',
+                    color: 'var(--primary)',
+                    fontWeight: 700,
+                    fontSize: 12.5,
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setPresetManagerOpen(true);
+                  }}
+                >
+                  <Sparkles size={13} />
+                  프리셋 관리 · 편집 ({presets.length})
+                </button>
+
+                <button
+                  type="button"
+                  className="ctx-menu-item"
                   style={{
                     width: '100%',
                     display: 'flex',
@@ -953,15 +1437,92 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                     fontSize: 12.5,
                     cursor: 'pointer',
                   }}
-                  onClick={openBackupsModal}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setCreateModalTarget({
+                      site: currentTreeLocation?.site || tree?.sites[0],
+                      group: currentTreeLocation?.group,
+                    });
+                  }}
                 >
-                  <History size={13} />
-                  백업 스냅샷 불러오기
+                  <FilePlus2 size={13} />
+                  새 시나리오 생성
                 </button>
+
+                {detail && currentTreeLocation && (
+                  <button
+                    type="button"
+                    className="ctx-menu-item"
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '7px 9px',
+                      border: 'none',
+                      borderRadius: 7,
+                      background: 'transparent',
+                      color: 'var(--text)',
+                      fontSize: 12.5,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setCopyModalTarget(currentTreeLocation);
+                    }}
+                  >
+                    <CopyPlus size={13} />
+                    현재 시나리오 복제
+                  </button>
+                )}
+
+                {detail && (
+                  <button
+                    type="button"
+                    className="ctx-menu-item"
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '7px 9px',
+                      border: 'none',
+                      borderRadius: 7,
+                      background: 'transparent',
+                      color: 'var(--text)',
+                      fontSize: 12.5,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setPropsModalTarget({
+                        siteName: currentTreeLocation?.site.site_name || detail.site_name || `사이트 ${detail.site_code}`,
+                        groupName: currentTreeLocation?.group.group_name || detail.group_name || '기본',
+                        item: {
+                          site_code: detail.site_code,
+                          scenario_code: detail.scenario_code,
+                          file_name: detail.file_name,
+                          scenario_name: detail.scenario_name || currentTreeLocation?.item.scenario_name || detail.file_name,
+                          description: detail.description || currentTreeLocation?.item.description || '',
+                          is_local_draft: detail.is_local_draft,
+                          has_local_draft: detail.has_local_draft,
+                          node_count: graph?.nodes.length,
+                          edge_count: graph?.edges.length,
+                        },
+                      });
+                    }}
+                  >
+                    <Info size={13} />
+                    시나리오 프로퍼티
+                  </button>
+                )}
+
+                <div style={{ height: 1, background: 'var(--border)', margin: '4px 6px' }} />
+
                 <button
                   type="button"
                   className="ctx-menu-item"
-                  disabled={!detail}
+                  disabled={!detail || Boolean(detail.is_local_draft)}
                   style={{
                     width: '100%',
                     display: 'flex',
@@ -972,6 +1533,32 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                     borderRadius: 7,
                     background: 'transparent',
                     color: 'var(--text)',
+                    opacity: !detail || detail.is_local_draft ? 0.45 : 1,
+                    fontSize: 12.5,
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => {
+                    if (detail) openBackupsModalFor(detail.site_code, detail.scenario_code, detail.file_name);
+                  }}
+                >
+                  <History size={13} />
+                  백업 스냅샷 불러오기
+                </button>
+                <button
+                  type="button"
+                  className="ctx-menu-item"
+                  disabled={!detail || Boolean(detail.is_local_draft)}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '7px 9px',
+                    border: 'none',
+                    borderRadius: 7,
+                    background: 'transparent',
+                    color: 'var(--text)',
+                    opacity: !detail || detail.is_local_draft ? 0.45 : 1,
                     fontSize: 12.5,
                     cursor: 'pointer',
                   }}
@@ -983,7 +1570,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                 <button
                   type="button"
                   className="ctx-menu-item"
-                  disabled={!selectedPair || loadingDetail}
+                  disabled={!selectedPair || loadingDetail || Boolean(detail?.is_local_draft)}
                   style={{
                     width: '100%',
                     display: 'flex',
@@ -994,6 +1581,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                     borderRadius: 7,
                     background: 'transparent',
                     color: 'var(--text)',
+                    opacity: !selectedPair || detail?.is_local_draft ? 0.45 : 1,
                     fontSize: 12.5,
                     cursor: 'pointer',
                   }}
@@ -1056,11 +1644,12 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                   }}
                   onClick={() => {
                     setMoreMenuOpen(false);
-                    if (window.confirm('현재 수정 내용을 모두 취소하고 원본으로 되돌릴까요?')) {
+                    if (window.confirm('현재 수정 내용을 모두 취소하고 불러온 시점으로 되돌릴까요?')) {
                       editor.resetToBaseline();
                       setSelectedNodeKey(null);
+                      setSelectedGroupId(null);
                       setSelectedEdgeId(null);
-                      toast.push('ok', '원본 상태로 초기화했습니다.');
+                      toast.push('ok', '초기 상태로 되돌렸습니다.');
                     }
                   }}
                 >
@@ -1077,6 +1666,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden', position: 'relative' }}>
         {!treeCollapsed && (
           <aside
+            onContextMenu={(e) => e.preventDefault()}
             style={{
               width: 244,
               flexShrink: 0,
@@ -1136,11 +1726,32 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                   <span className="mono" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {tree.site_count}사이트 · {tree.scenario_count}건
                   </span>
-                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      onClick={() => setCreateModalTarget({ site: tree.sites[0] })}
+                      title="새 시나리오 생성"
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--primary)',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        padding: 0,
+                        whiteSpace: 'nowrap',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 2,
+                      }}
+                    >
+                      <FilePlus2 size={11} />
+                      생성
+                    </button>
                     <button
                       type="button"
                       onClick={() => toggleAllSites(true)}
-                      style={{ border: 'none', background: 'transparent', color: 'var(--primary)', fontSize: 11, fontWeight: 700, cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' }}
+                      style={{ border: 'none', background: 'transparent', color: 'var(--muted)', fontSize: 11, fontWeight: 700, cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' }}
                     >
                       펼침
                     </button>
@@ -1169,6 +1780,11 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                     <button
                       type="button"
                       onClick={() => setExpandedSites((p) => ({ ...p, [site.site_code]: !p[site.site_code] }))}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setTreeMenu({ kind: 'site', clientX: e.clientX, clientY: e.clientY, site });
+                      }}
                       style={{
                         width: '100%',
                         display: 'flex',
@@ -1198,7 +1814,14 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                     {isOpen &&
                       site.groups.map((grp) => (
                         <div key={grp.group_code} style={{ paddingLeft: 13, marginTop: 2 }}>
-                          <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--muted)', padding: '3px 6px' }}>
+                          <div
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setTreeMenu({ kind: 'group', clientX: e.clientX, clientY: e.clientY, site, group: grp });
+                            }}
+                            style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--muted)', padding: '3px 6px', cursor: 'context-menu' }}
+                          >
                             {grp.group_name} ({grp.scenarios.length})
                           </div>
                           {grp.scenarios.map((sc) => {
@@ -1209,6 +1832,18 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                                 key={`${sc.site_code}-${sc.scenario_code}`}
                                 type="button"
                                 onClick={() => openScenario(sc.site_code, sc.scenario_code)}
+                                onContextMenu={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setTreeMenu({
+                                    kind: 'scenario',
+                                    clientX: e.clientX,
+                                    clientY: e.clientY,
+                                    site,
+                                    group: grp,
+                                    item: sc,
+                                  });
+                                }}
                                 style={{
                                   width: '100%',
                                   display: 'flex',
@@ -1232,13 +1867,22 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                                         width: 6,
                                         height: 6,
                                         borderRadius: 999,
-                                        background: sc.cached ? 'var(--ok-fg)' : 'var(--border)',
+                                        background: sc.is_local_draft || sc.has_local_draft
+                                          ? 'var(--warn-fg)'
+                                          : sc.cached
+                                          ? 'var(--ok-fg)'
+                                          : 'var(--border)',
                                         flexShrink: 0,
                                       }}
                                     />
                                     <span className="mono" style={{ fontWeight: 700, fontSize: 11.5 }}>
                                       {sc.site_code}-{sc.scenario_code}
                                     </span>
+                                    {(sc.is_local_draft || sc.has_local_draft) && (
+                                      <span className="pill pill-warn" style={{ fontSize: 9, padding: '0 4px' }}>
+                                        {sc.is_local_draft ? '로컬' : '초안'}
+                                      </span>
+                                    )}
                                   </div>
                                   <div
                                     style={{
@@ -1295,34 +1939,41 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             </div>
           ) : viewMode === 'canvas' ? (
             <ScenarioCanvas
-              scenarioIdKey={`${detail.file_name}@srv${serverCode}`}
+              scenarioIdKey={`${detail.file_name}@srv${serverCode}@v${loadToken}`}
+              isEditMode={isEditMode}
               graph={graph}
+              presets={presets}
               showOrphans={showOrphans}
               onToggleOrphans={() => setShowOrphans((v) => !v)}
               selectedNodeKey={selectedNodeKey}
+              selectedGroupId={selectedGroupId}
               selectedEdgeId={selectedEdgeId}
               focusNodeKey={focusNodeKey}
               activeAudioPath={activeAudioPath}
-              canUndo={editor.canUndo}
-              canRedo={editor.canRedo}
-              undoLabel={editor.undoLabel}
-              redoLabel={editor.redoLabel}
               hasClipboard={Boolean(editor.clipboard)}
               onSelectNode={(k) => {
                 setSelectedNodeKey(k);
-                setFocusNodeKey(k);
               }}
+              onSelectGroup={(gid) => setSelectedGroupId(gid)}
               onSelectEdge={(id) => setSelectedEdgeId(id)}
               onPlayVoice={onPlayVoice}
               onJumpScenario={handleJumpScenarioFile}
-              onConnectNodes={handleConnectNodes}
+              onConnectEndpoints={handleConnectEndpoints}
               onMoveNodes={handleMoveNodes}
               onAddNodeAt={handleAddNodeAt}
+              onInsertPresetAt={handleInsertPresetAt}
+              onOpenPresetManager={() => setPresetManagerOpen(true)}
               onAddConnectedNode={handleAddConnectedNode}
-              onDuplicateNode={handleDuplicateNode}
-              onCopyNode={handleCopyNode}
+              onDuplicateNodes={handleDuplicateNodes}
+              onCopyNodes={handleCopyNodes}
               onPasteAt={handlePasteAt}
-              onDeleteNode={handleDeleteNode}
+              onDeleteNodes={handleDeleteNodes}
+              onGroupNodes={handleGroupNodes}
+              onSaveSelectionAsPreset={(keys, defaultName) => setSavePresetTarget({ nodeKeys: keys, defaultName })}
+              onUngroup={handleUngroup}
+              onDuplicateGroup={handleDuplicateGroup}
+              onCopyGroup={handleCopyGroup}
+              onDeleteGroup={handleDeleteGroup}
               onToggleEdgeEnabled={(ed) =>
                 handleUpdateEdge(ed.id, { enabled: !ed.enabled }, ed.enabled ? '연결 비활성화' : '연결 활성화')
               }
@@ -1370,8 +2021,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             </div>
           )}
 
-          {/* Right Progressive-Disclosure Node Inspector (scoped inside <main> so it NEVER clips the left tree) */}
-          {selectedNode && detail && graph && viewMode === 'canvas' && (
+          {/* Right Progressive-Disclosure Node Inspector (scoped inside <main>) */}
+          {selectedNode && !selectedGroup && detail && graph && viewMode === 'canvas' && (
             <NodeInspector
               siteCode={detail.site_code}
               node={selectedNode}
@@ -1379,9 +2030,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               warnings={selectedWarnings}
               compiledFormVxml={detail.compiled_forms[selectedNode.key] || null}
               masters={siteMasters}
+              readOnly={!isEditMode}
               onUpdateNode={handleUpdateNode}
-              onDuplicateNode={handleDuplicateNode}
-              onDeleteNode={handleDeleteNode}
+              onDuplicateNode={(k) => handleDuplicateNodes([k])}
+              onDeleteNode={(k) => handleDeleteNodes([k])}
               onSelectEdge={(edgeId) => {
                 setSelectedNodeKey(null);
                 setSelectedEdgeId(edgeId);
@@ -1392,10 +2044,56 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               onClose={() => setSelectedNodeKey(null)}
               onPlayVoice={onPlayVoice}
               onFocusNode={(k) => {
+                const grp = findGroupForNode(graph.groups, k);
+                if (grp) {
+                  setSelectedNodeKey(null);
+                  setSelectedGroupId(grp.id);
+                } else {
+                  setSelectedNodeKey(k);
+                }
+                setFocusNodeKey(k);
+              }}
+              onJumpScenario={handleJumpScenarioFile}
+            />
+          )}
+
+          {/* Right Progressive-Disclosure Group Inspector (scoped inside <main>) */}
+          {selectedGroup && detail && graph && viewMode === 'canvas' && (
+            <GroupInspector
+              siteCode={detail.site_code}
+              group={selectedGroup}
+              allNodes={graph.nodes}
+              allEdges={graph.edges}
+              allWarnings={graph.warnings}
+              compiledForms={detail.compiled_forms}
+              masters={siteMasters}
+              readOnly={!isEditMode}
+              onRenameGroup={handleRenameGroup}
+              onUngroup={handleUngroup}
+              onDuplicateGroup={handleDuplicateGroup}
+              onDeleteGroup={handleDeleteGroup}
+              onSaveAsPreset={(keys, defaultName) => setSavePresetTarget({ nodeKeys: keys, defaultName })}
+              onUpdateNode={handleUpdateNode}
+              onSelectEdge={(edgeId) => {
+                setSelectedGroupId(null);
+                setSelectedEdgeId(edgeId);
+              }}
+              onToggleEdgeEnabled={(ed) =>
+                handleUpdateEdge(ed.id, { enabled: !ed.enabled }, ed.enabled ? '내부 연결 비활성화' : '내부 연결 활성화')
+              }
+              onDeleteEdge={handleDeleteEdge}
+              onAddInternalEdge={(srcKey, dstKey) => handleConnectEndpoints(srcKey, dstKey)}
+              onAddQuickHolidayBranch={(n) =>
+                handleAddConnectedNode(n, 1, { tag_type: 'A', tag_value: 'holiday', text: 'Day : holiday' })
+              }
+              onPlayVoice={onPlayVoice}
+              onFocusNode={(k) => {
+                setSelectedGroupId(null);
                 setSelectedNodeKey(k);
                 setFocusNodeKey(k);
               }}
               onJumpScenario={handleJumpScenarioFile}
+              onClose={() => setSelectedGroupId(null)}
             />
           )}
 
@@ -1406,6 +2104,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               sourceNode={selectedEdgeSource}
               allNodes={graph.nodes}
               dnisList={siteDnisList}
+              readOnly={!isEditMode}
+              internalGroupName={selectedEdgeInternalGroup?.name || null}
               onUpdate={handleUpdateEdge}
               onDelete={handleDeleteEdge}
               onClose={() => setSelectedEdgeId(null)}
@@ -1413,6 +2113,172 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           )}
         </main>
       </div>
+
+      {/* Left Scenario Tree Context Menu */}
+      {treeMenu && (
+        <ScenarioTreeContextMenu
+          target={treeMenu}
+          onClose={() => setTreeMenu(null)}
+          onCreateScenario={(site, group) => setCreateModalTarget({ site, group })}
+          onOpenScenario={(item, enterEdit) => openScenario(item.site_code, item.scenario_code, false, null, serverCode, enterEdit)}
+          onCopyScenario={(site, group, item) => setCopyModalTarget({ site, group, item })}
+          onOpenProperties={(site, group, item) =>
+            setPropsModalTarget({
+              siteName: site.site_name,
+              groupName: group.group_name,
+              item: {
+                ...item,
+                node_count:
+                  detail && detail.site_code === item.site_code && detail.scenario_code === item.scenario_code
+                    ? graph?.nodes.length
+                    : item.node_count,
+                edge_count:
+                  detail && detail.site_code === item.site_code && detail.scenario_code === item.scenario_code
+                    ? graph?.edges.length
+                    : undefined,
+              },
+            })
+          }
+          onOpenBackups={(item) => openBackupsModalFor(item.site_code, item.scenario_code, item.file_name)}
+          onDownloadXml={handleDownloadTreeItemXml}
+          onDeleteLocal={handleDeleteLocalScenario}
+        />
+      )}
+
+      {/* Save Preset Modal */}
+      {savePresetTarget && graph && (
+        <SavePresetModal
+          nodes={graph.nodes.filter((n) => savePresetTarget.nodeKeys.includes(n.key) && n.tablekind !== 0)}
+          edges={graph.edges}
+          existingPresets={presets}
+          defaultName={savePresetTarget.defaultName}
+          onSaved={async (saved) => {
+            setSavePresetTarget(null);
+            await loadPresets();
+            toast.push('ok', `프리셋 "${saved.name}" 저장 완료`);
+          }}
+          onClose={() => setSavePresetTarget(null)}
+        />
+      )}
+
+      {/* Preset Manager & Editor Modal */}
+      {presetManagerOpen && (
+        <PresetManagerModal
+          presets={presets}
+          isEditMode={isEditMode}
+          onRefresh={loadPresets}
+          onInsertPreset={(p) => {
+            const anchor = graph?.nodes[graph.nodes.length - 1];
+            handleInsertPresetAt(p, anchor ? { x: anchor.x + 220, y: anchor.y + 40 } : { x: 260, y: 120 });
+          }}
+          onClose={() => setPresetManagerOpen(false)}
+        />
+      )}
+
+      {/* Group Ungroup Warning Confirmation Modal */}
+      {pendingGroupBreak && (
+        <GroupUngroupConfirmModal
+          groupName={pendingGroupBreak.groupName}
+          actionSummary={pendingGroupBreak.actionSummary}
+          onConfirm={confirmGroupBreak}
+          onCancel={() => setPendingGroupBreak(null)}
+        />
+      )}
+
+      {/* Create New Local Scenario Modal */}
+      {createModalTarget && (
+        <CreateScenarioModal
+          tree={tree}
+          presets={presets}
+          initialSite={createModalTarget.site}
+          initialGroup={createModalTarget.group}
+          onCreated={async (created, chosenPreset) => {
+            setCreateModalTarget(null);
+            setDetail(created);
+            setLoadToken((t) => t + 1);
+            setSelectedPair({ site: created.site_code, scenario: created.scenario_code });
+            setExpandedSites((prev) => ({ ...prev, [created.site_code]: true }));
+            setSelectedNodeKey(null);
+            setSelectedGroupId(null);
+            setSelectedEdgeId(null);
+            setViewMode('canvas');
+            setIsEditMode(true);
+            await loadTree(search);
+            toast.push('ok', `새 시나리오 ${created.file_name} 생성 완료`);
+            if (chosenPreset) {
+              // Insert chosen starter preset right after START4 node on next tick
+              window.setTimeout(() => {
+                const batch = instantiatePresetBatch(chosenPreset, created.nodes, created.edges, { x: 280, y: 120 });
+                if (batch.nodes.length > 0) {
+                  const startNode = created.nodes.find((n) => n.tablekind === 0);
+                  const edgesToAdd = [...batch.edges];
+                  if (startNode) {
+                    edgesToAdd.unshift(createSmartEdge(startNode, batch.nodes[0], [...created.edges, ...batch.edges]));
+                  }
+                  editor.execute(
+                    new InsertNodesBatchCommand(batch.nodes, edgesToAdd, `시작 프리셋 적용: ${chosenPreset.name}`)
+                  );
+                }
+              }, 80);
+            }
+          }}
+          onClose={() => setCreateModalTarget(null)}
+        />
+      )}
+
+      {/* Copy (Duplicate) Scenario Modal */}
+      {copyModalTarget && (
+        <CopyScenarioModal
+          tree={tree}
+          sourceSite={copyModalTarget.site}
+          sourceGroup={copyModalTarget.group}
+          sourceItem={copyModalTarget.item}
+          serverCode={serverCode}
+          onCopied={async (created) => {
+            setCopyModalTarget(null);
+            setDetail(created);
+            setLoadToken((t) => t + 1);
+            setSelectedPair({ site: created.site_code, scenario: created.scenario_code });
+            setExpandedSites((prev) => ({ ...prev, [created.site_code]: true }));
+            setSelectedNodeKey(null);
+            setSelectedGroupId(null);
+            setSelectedEdgeId(null);
+            setViewMode('canvas');
+            setIsEditMode(true);
+            await loadTree(search);
+            toast.push('ok', `시나리오 복제 완료 → ${created.file_name}`);
+          }}
+          onClose={() => setCopyModalTarget(null)}
+        />
+      )}
+
+      {/* Scenario Properties Modal */}
+      {propsModalTarget && (
+        <ScenarioPropertiesModal
+          siteName={propsModalTarget.siteName}
+          groupName={propsModalTarget.groupName}
+          item={propsModalTarget.item}
+          onSaved={async (updated) => {
+            const tgt = propsModalTarget.item;
+            setPropsModalTarget(null);
+            if (detail && detail.site_code === tgt.site_code && detail.scenario_code === tgt.scenario_code) {
+              setDetail((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      scenario_name: updated.scenario_name,
+                      description: updated.description,
+                      group_name: updated.group_name,
+                    }
+                  : prev
+              );
+            }
+            await loadTree(search);
+            toast.push('ok', `프로퍼티 저장 완료 (${updated.scenario_name})`);
+          }}
+          onClose={() => setPropsModalTarget(null)}
+        />
+      )}
 
       {/* Warnings Modal */}
       {warningsModalOpen && detail && graph && (
@@ -1463,7 +2329,14 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                                 setViewMode('canvas');
                                 setShowOrphans(true);
                                 setSelectedEdgeId(null);
-                                setSelectedNodeKey(w.node_key);
+                                const grp = findGroupForNode(graph.groups, w.node_key!);
+                                if (grp) {
+                                  setSelectedNodeKey(null);
+                                  setSelectedGroupId(grp.id);
+                                } else {
+                                  setSelectedGroupId(null);
+                                  setSelectedNodeKey(w.node_key);
+                                }
                                 setFocusNodeKey(w.node_key);
                                 setWarningsModalOpen(false);
                               }}
@@ -1490,14 +2363,14 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         </div>
       )}
 
-      {/* Backup Snapshots Modal (.xmlback from Oracle MASTER_SCENARIO_BACKUP + DS backupvxml) */}
-      {backupsModalOpen && detail && (
+      {/* Backup Snapshots Modal */}
+      {backupsModalOpen && (backupsTargetPair || detail) && (
         <div className="modal-backdrop" onClick={() => setBackupsModalOpen(false)}>
           <div className="modal-card is-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
                 <History size={16} style={{ color: 'var(--primary)' }} />
-                백업 스냅샷 · <span className="mono">{detail.file_name}</span>
+                백업 스냅샷 · <span className="mono">{backupsTargetPair?.file || detail?.file_name}</span>
               </div>
               <button type="button" className="studio-btn is-icon" onClick={() => setBackupsModalOpen(false)}>
                 <X size={15} />
@@ -1557,7 +2430,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         </div>
       )}
 
-      {/* 3-Server Sync Comparison Modal (IVR#1 / IVR#2 / IVR#TEST) */}
+      {/* 3-Server Sync Comparison Modal */}
       {serverCmpOpen && detail && (
         <div className="modal-backdrop" onClick={() => setServerCmpOpen(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560 }}>
@@ -1598,29 +2471,30 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                               {s.name} <span style={{ fontSize: 11, color: 'var(--muted)' }}>({s.role})</span>
                             </td>
                             <td className="mono">{s.ip}</td>
-                            <td className="mono">{s.exists ? `${s.size.toLocaleString()}B` : '-'}</td>
+                            <td className="mono">{s.exists ? `${s.size.toLocaleString()} B` : '-'}</td>
                             <td>
-                              {!s.exists ? (
-                                <span className="pill pill-err">없음</span>
-                              ) : s.matches_primary ? (
-                                <span className="pill pill-ok">일치</span>
+                              {s.exists ? (
+                                <span className={`pill ${s.matches_primary ? 'pill-ok' : 'pill-warn'}`}>
+                                  {s.matches_primary ? '일치' : '차이'}
+                                </span>
                               ) : (
-                                <span className="pill pill-warn">다름</span>
+                                <span className="pill pill-err">미존재</span>
                               )}
                             </td>
                             <td>
-                              <button
-                                type="button"
-                                className="studio-btn is-sm"
-                                disabled={!s.exists}
-                                onClick={() => {
-                                  setServerCmpOpen(false);
-                                  setServerCode(s.server_code);
-                                  openScenario(detail.site_code, detail.scenario_code, false, null, s.server_code);
-                                }}
-                              >
-                                열기
-                              </button>
+                              {s.exists && (
+                                <button
+                                  type="button"
+                                  className="studio-btn is-sm"
+                                  onClick={() => {
+                                    setServerCode(s.server_code);
+                                    setServerCmpOpen(false);
+                                    openScenario(detail.site_code, detail.scenario_code, false, null, s.server_code, false);
+                                  }}
+                                >
+                                  열기
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}

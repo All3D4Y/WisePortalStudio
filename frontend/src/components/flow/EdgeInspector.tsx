@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Eye, EyeOff, Lock, Trash2, X } from 'lucide-react';
 import { DAY_BRANCH_OPTIONS, DTMF_KEY_OPTIONS } from '../../editor/nodeFactory';
 import { ScenarioEdgeDto, ScenarioNodeDto } from '../../types/studio';
 
@@ -8,6 +8,8 @@ interface EdgeInspectorProps {
   sourceNode: ScenarioNodeDto | null;
   allNodes: ScenarioNodeDto[];
   dnisList: string[];
+  readOnly?: boolean;
+  internalGroupName?: string | null;
   onUpdate: (edgeId: string, patch: Partial<ScenarioEdgeDto>, label?: string) => void;
   onDelete: (edgeId: string) => void;
   onClose: () => void;
@@ -18,6 +20,8 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
   sourceNode,
   allNodes,
   dnisList,
+  readOnly = false,
+  internalGroupName = null,
   onUpdate,
   onDelete,
   onClose,
@@ -39,6 +43,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
   const tt = edge.tag_type;
 
   const commitCondition = (nextExpr: string, nextText: string) => {
+    if (readOnly) return;
     const trimmed = nextExpr.trim();
     onUpdate(
       edge.id,
@@ -53,6 +58,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
   };
 
   const commitTime = (s: string, e: string) => {
+    if (readOnly) return;
     const s4 = s.replace(/\D/g, '').padStart(4, '0').slice(0, 4);
     const e4 = e.replace(/\D/g, '').padStart(4, '0').slice(0, 4);
     onUpdate(
@@ -100,6 +106,12 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
             <span className="mono" style={{ fontWeight: 800, fontSize: 13 }}>
               #{edge.source} → #{edge.target}
             </span>
+            {readOnly && (
+              <span className="pill pill-muted" style={{ fontSize: 10, padding: '1px 6px' }}>
+                <Lock size={9} />
+                조회
+              </span>
+            )}
           </div>
           {sourceNode && (
             <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 3 }}>
@@ -108,23 +120,27 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
           )}
         </div>
         <div style={{ display: 'flex', gap: 4 }}>
-          <button
-            type="button"
-            className="studio-btn is-icon"
-            title={edge.enabled ? '비활성화' : '활성화'}
-            onClick={() => onUpdate(edge.id, { enabled: !edge.enabled }, edge.enabled ? '연결 비활성화' : '연결 활성화')}
-          >
-            {edge.enabled ? <Eye size={14} /> : <EyeOff size={14} />}
-          </button>
-          <button
-            type="button"
-            className="studio-btn is-icon"
-            style={{ color: 'var(--err-fg)' }}
-            title="연결선 삭제 (Del)"
-            onClick={() => onDelete(edge.id)}
-          >
-            <Trash2 size={14} />
-          </button>
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                className="studio-btn is-icon"
+                title={edge.enabled ? '비활성화' : '활성화'}
+                onClick={() => onUpdate(edge.id, { enabled: !edge.enabled }, edge.enabled ? '연결 비활성화' : '연결 활성화')}
+              >
+                {edge.enabled ? <Eye size={14} /> : <EyeOff size={14} />}
+              </button>
+              <button
+                type="button"
+                className="studio-btn is-icon"
+                style={{ color: 'var(--err-fg)' }}
+                title="연결선 삭제 (Del)"
+                onClick={() => onDelete(edge.id)}
+              >
+                <Trash2 size={14} />
+              </button>
+            </>
+          )}
           <button type="button" className="studio-btn is-icon" onClick={onClose} title="닫기 (Esc)">
             <X size={15} />
           </button>
@@ -132,6 +148,18 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {!readOnly && internalGroupName && (
+          <div
+            className="pill pill-warn"
+            style={{ borderRadius: 9, padding: '8px 10px', whiteSpace: 'normal', lineHeight: 1.4, alignItems: 'flex-start' }}
+          >
+            <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+            <span>
+              그룹 <strong>{internalGroupName}</strong> 내부 연결입니다. 연결 상태를 수정·삭제하면 그룹이 해제됩니다.
+            </span>
+          </div>
+        )}
+
         {/* Target node selector */}
         <section>
           <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
@@ -140,6 +168,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
           <select
             className="studio-select mono"
             style={{ width: '100%' }}
+            disabled={readOnly}
             value={edge.target}
             onChange={(e) => {
               const targetKey = e.target.value;
@@ -174,6 +203,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
                   <button
                     key={opt.value || 'else'}
                     type="button"
+                    disabled={readOnly}
                     className={`studio-btn is-sm ${active ? 'is-primary' : ''}`}
                     style={{ justifyContent: 'flex-start' }}
                     onClick={() =>
@@ -208,6 +238,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
                   <button
                     key={k || 'else'}
                     type="button"
+                    disabled={readOnly}
                     className={`studio-btn is-sm mono ${active ? 'is-primary' : ''}`}
                     onClick={() =>
                       onUpdate(
@@ -235,6 +266,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
               <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>시간 범위 (HHMM)</label>
               <button
                 type="button"
+                disabled={readOnly}
                 className={`studio-btn is-sm ${!edge.tag_value ? 'is-primary' : ''}`}
                 onClick={() => onUpdate(edge.id, { tag_type: 'T', tag_value: '', text: 'Time : 이외' }, '시간 분기 → 이외')}
               >
@@ -245,6 +277,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
               <input
                 type="text"
                 maxLength={4}
+                disabled={readOnly}
                 className="studio-input mono"
                 value={startHHMM}
                 onChange={(e) => setStartHHMM(e.target.value)}
@@ -255,6 +288,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
               <input
                 type="text"
                 maxLength={4}
+                disabled={readOnly}
                 className="studio-input mono"
                 value={endHHMM}
                 onChange={(e) => setEndHHMM(e.target.value)}
@@ -262,9 +296,11 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
                 placeholder="1800"
               />
             </div>
-            <button type="button" className="studio-btn is-sm is-primary" onClick={() => commitTime(startHHMM, endHHMM)}>
-              시간 범위 적용
-            </button>
+            {!readOnly && (
+              <button type="button" className="studio-btn is-sm is-primary" onClick={() => commitTime(startHHMM, endHHMM)}>
+                시간 범위 적용
+              </button>
+            )}
           </section>
         )}
 
@@ -274,6 +310,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
               <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>DNIS 번호</label>
               <button
                 type="button"
+                disabled={readOnly}
                 className={`studio-btn is-sm ${!edge.tag_value ? 'is-primary' : ''}`}
                 onClick={() => onUpdate(edge.id, { tag_type: 'S', tag_value: '', text: '이외' }, 'DNIS → 이외')}
               >
@@ -283,6 +320,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
             <input
               type="text"
               list="wise-dnis-list"
+              disabled={readOnly}
               className="studio-input mono"
               value={dnisVal}
               onChange={(e) => setDnisVal(e.target.value)}
@@ -309,6 +347,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
               <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>조건식 (VXML cond)</label>
               <button
                 type="button"
+                disabled={readOnly}
                 className={`studio-btn is-sm ${!edge.condition_expr ? 'is-primary' : ''}`}
                 onClick={() => {
                   setCondExpr('');
@@ -321,6 +360,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
             </div>
             <input
               type="text"
+              disabled={readOnly}
               className="studio-input mono"
               value={condExpr}
               onChange={(e) => setCondExpr(e.target.value)}
@@ -333,6 +373,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
               </label>
               <input
                 type="text"
+                disabled={readOnly}
                 className="studio-input"
                 style={{ width: '100%' }}
                 value={textLabel}
@@ -341,13 +382,15 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
                 placeholder="예: 성공"
               />
             </div>
-            <button
-              type="button"
-              className="studio-btn is-sm is-primary"
-              onClick={() => commitCondition(condExpr, textLabel)}
-            >
-              조건 적용
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                className="studio-btn is-sm is-primary"
+                onClick={() => commitCondition(condExpr, textLabel)}
+              >
+                조건 적용
+              </button>
+            )}
           </section>
         )}
 
@@ -358,11 +401,12 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
             </label>
             <input
               type="text"
+              disabled={readOnly}
               className="studio-input"
               style={{ width: '100%' }}
               value={textLabel}
               onChange={(e) => setTextLabel(e.target.value)}
-              onBlur={() => onUpdate(edge.id, { text: textLabel.trim() || '다음' }, '연결 라벨 수정')}
+              onBlur={() => !readOnly && onUpdate(edge.id, { text: textLabel.trim() || '다음' }, '연결 라벨 수정')}
             />
           </section>
         )}

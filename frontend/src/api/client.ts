@@ -9,7 +9,9 @@ import {
   ScanReportDto,
   ScenarioDetailDto,
   ScenarioEdgeDto,
+  ScenarioGroupMeta,
   ScenarioNodeDto,
+  ScenarioPresetDto,
   ScenarioTreeResponse,
   ServerCompareResponse,
   SystemStatusDto,
@@ -152,6 +154,105 @@ export const api = {
     request<ServerCompareResponse>(
       `/api/scenarios/${siteCode}/${scenarioCode}/servers-status?force_refresh=${forceRefresh ? 'true' : 'false'}`
     ),
+
+  // Local Scenarios (Create / Copy / Properties / Draft Save — SQLite-only, zero Oracle/DS writes)
+  createLocalScenario: (payload: {
+    site_code: number;
+    scenario_code: number;
+    scenario_name: string;
+    description?: string;
+    group_code?: number;
+    group_name?: string;
+    site_name?: string;
+  }) =>
+    request<ScenarioDetailDto>('/api/scenarios/local/create', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  copyLocalScenario: (payload: {
+    source_site_code: number;
+    source_scenario_code: number;
+    target_site_code: number;
+    target_scenario_code: number;
+    scenario_name: string;
+    description?: string;
+    group_code?: number;
+    group_name?: string;
+    server_code?: number;
+  }) =>
+    request<ScenarioDetailDto>('/api/scenarios/local/copy', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateLocalProperties: (
+    siteCode: number,
+    scenarioCode: number,
+    payload: { scenario_name?: string; description?: string; group_code?: number; group_name?: string }
+  ) =>
+    request<{
+      site_code: number;
+      scenario_code: number;
+      scenario_name: string;
+      description: string;
+      group_code: number;
+      group_name: string;
+      is_local_draft: boolean;
+    }>(`/api/scenarios/local/${siteCode}/${scenarioCode}/properties`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  saveLocalDraft: (
+    siteCode: number,
+    scenarioCode: number,
+    payload: {
+      server_code?: number;
+      scenario_flow?: string;
+      nodes: ScenarioNodeDto[];
+      edges: ScenarioEdgeDto[];
+      start_err_defaults?: Record<string, string>;
+      groups: ScenarioGroupMeta[];
+    }
+  ) =>
+    request<ScenarioDetailDto>(`/api/scenarios/local/${siteCode}/${scenarioCode}/draft`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteLocalScenario: (siteCode: number, scenarioCode: number) =>
+    request<{ ok: boolean; was_local_draft: boolean }>(`/api/scenarios/local/${siteCode}/${scenarioCode}`, {
+      method: 'DELETE',
+    }),
+
+  // Presets (Local SQLite CRUD)
+  presets: () => request<{ items: ScenarioPresetDto[] }>('/api/presets'),
+  createPreset: (payload: {
+    name: string;
+    description?: string;
+    category?: string;
+    nodes: ScenarioNodeDto[];
+    edges: ScenarioEdgeDto[];
+  }) =>
+    request<ScenarioPresetDto>('/api/presets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updatePreset: (
+    presetId: number,
+    payload: {
+      name?: string;
+      description?: string;
+      category?: string;
+      nodes?: ScenarioNodeDto[];
+      edges?: ScenarioEdgeDto[];
+    }
+  ) =>
+    request<ScenarioPresetDto>(`/api/presets/${presetId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deletePreset: (presetId: number) =>
+    request<{ ok: boolean; id: number }>(`/api/presets/${presetId}`, {
+      method: 'DELETE',
+    }),
   latestScan: () =>
     request<{ has_report: boolean; report: ScanReportDto | null; progress?: ScanProgressDto }>(
       '/api/scenarios/scan/latest'

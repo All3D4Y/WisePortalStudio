@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   ChevronDown,
   ChevronRight,
   Copy,
   ExternalLink,
+  Lock,
   Play,
   Plus,
   Sparkles,
@@ -38,6 +40,8 @@ interface NodeInspectorProps {
   warnings: ValidationWarningDto[];
   compiledFormVxml: string | null;
   masters: EditorMasterPickers;
+  readOnly?: boolean;
+  groupBackBanner?: { groupName: string; onBack: () => void };
   onUpdateNode: (nodeKey: string, nextNode: ScenarioNodeDto, label?: string) => void;
   onDuplicateNode: (nodeKey: string) => void;
   onDeleteNode: (nodeKey: string) => void;
@@ -84,6 +88,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   warnings,
   compiledFormVxml,
   masters,
+  readOnly = false,
+  groupBackBanner,
   onUpdateNode,
   onDuplicateNode,
   onDeleteNode,
@@ -128,6 +134,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   }, [node]);
 
   const commit = (mutator: (draft: ScenarioNodeDto) => void, label?: string) => {
+    if (readOnly) return;
     const next = cloneNode(node);
     mutator(next);
     onUpdateNode(node.key, next, label);
@@ -161,14 +168,16 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
           {title} ({items.length})
         </span>
-        <button
-          type="button"
-          className="studio-btn is-sm is-primary"
-          onClick={() => setVoicePickerField(field)}
-        >
-          <Plus size={12} />
-          추가
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            className="studio-btn is-sm is-primary"
+            onClick={() => setVoicePickerField(field)}
+          >
+            <Plus size={12} />
+            추가
+          </button>
+        )}
       </div>
       {items.length === 0 ? (
         <div
@@ -225,7 +234,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       <Play size={10} fill="currentColor" />
                     </button>
                   )}
-                  {field === 'SelectVoice' && items.length > 1 && (
+                  {!readOnly && field === 'SelectVoice' && items.length > 1 && (
                     <>
                       <button
                         type="button"
@@ -249,18 +258,20 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       </button>
                     </>
                   )}
-                  <button
-                    type="button"
-                    className="studio-btn is-sm is-icon"
-                    style={{ height: 24, width: 24, color: 'var(--err-fg)' }}
-                    title="삭제"
-                    onClick={() => {
-                      const next = items.filter((_, i) => i !== idx);
-                      updateVoicesForField(field, next, `[${node.key}] 음성 삭제`);
-                    }}
-                  >
-                    <Trash2 size={11} />
-                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      className="studio-btn is-sm is-icon"
+                      style={{ height: 24, width: 24, color: 'var(--err-fg)' }}
+                      title="삭제"
+                      onClick={() => {
+                        const next = items.filter((_, i) => i !== idx);
+                        updateVoicesForField(field, next, `[${node.key}] 음성 삭제`);
+                      }}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  )}
                 </div>
               </div>
               {v.script_text && (
@@ -296,6 +307,32 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         overflow: 'hidden',
       }}
     >
+      {/* Optional Group Drill-In Back Bar */}
+      {groupBackBanner && (
+        <div
+          style={{
+            padding: '7px 12px',
+            borderBottom: '1px solid var(--border)',
+            background: 'color-mix(in srgb, var(--primary) 8%, var(--surface-alt))',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+          }}
+        >
+          <button
+            type="button"
+            className="studio-btn is-sm"
+            style={{ height: 24, padding: '0 8px' }}
+            onClick={groupBackBanner.onBack}
+          >
+            <ArrowLeft size={12} />
+            그룹으로 ({groupBackBanner.groupName})
+          </button>
+          <span style={{ fontSize: 10.5, color: 'var(--muted)', fontWeight: 600 }}>그룹 세부 편집</span>
+        </div>
+      )}
+
       {/* Compact Header */}
       <div
         style={{
@@ -313,9 +350,15 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <span className="mono" style={{ fontWeight: 800, fontSize: 13.5 }}>
             #{node.key}
           </span>
+          {readOnly && (
+            <span className="pill pill-muted" style={{ fontSize: 10, padding: '1px 6px' }}>
+              <Lock size={9} />
+              조회
+            </span>
+          )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          {tk !== 0 && (
+          {!readOnly && !groupBackBanner && tk !== 0 && (
             <>
               <button
                 type="button"
@@ -356,7 +399,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 {w.message}
               </div>
             ))}
-            {missingHoliday && onAddQuickHolidayBranch && (
+            {!readOnly && missingHoliday && onAddQuickHolidayBranch && (
               <button
                 type="button"
                 className="studio-btn is-sm is-primary"
@@ -381,9 +424,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               rows={4}
               style={{ width: '100%', height: 'auto', padding: 9 }}
               value={memoDraft}
+              disabled={readOnly}
+              readOnly={readOnly}
               onChange={(e) => setMemoDraft(e.target.value)}
               onBlur={() => {
-                if (memoDraft.trim() !== node.memo) {
+                if (!readOnly && memoDraft.trim() !== node.memo) {
                   commit((d) => {
                     d.memo = memoDraft.trim();
                   }, `[${node.key}] 메모 수정`);
@@ -397,9 +442,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               className="studio-input"
               style={{ width: '100%' }}
               value={memoDraft}
+              disabled={readOnly}
+              readOnly={readOnly}
               onChange={(e) => setMemoDraft(e.target.value)}
               onBlur={() => {
-                if (memoDraft.trim() !== node.memo) {
+                if (!readOnly && memoDraft.trim() !== node.memo) {
                   commit((d) => {
                     d.memo = memoDraft.trim();
                   }, `[${node.key}] 설명 수정`);
@@ -420,13 +467,14 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
                   기본 입력 대기(초)
                 </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  className="studio-input mono"
-                  style={{ width: '100%' }}
-                  value={node.properties.ERR?.ErrMaxTime || '5'}
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    className="studio-input mono"
+                    style={{ width: '100%' }}
+                    disabled={readOnly}
+                    value={node.properties.ERR?.ErrMaxTime || '5'}
                   onChange={(e) =>
                     commit((d) => {
                       d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxTime: e.target.value };
@@ -444,6 +492,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   max={10}
                   className="studio-input mono"
                   style={{ width: '100%' }}
+                  disabled={readOnly}
                   value={node.properties.ERR?.ErrMaxCount || '3'}
                   onChange={(e) =>
                     commit((d) => {
@@ -474,6 +523,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 list="wise-node-vars"
                 className="studio-input mono"
                 style={{ width: '100%' }}
+                disabled={readOnly}
                 value={varNameDraft}
                 onChange={(e) => setVarNameDraft(e.target.value)}
                 onBlur={() =>
@@ -493,6 +543,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   type="text"
                   className="studio-input mono"
                   style={{ width: '100%' }}
+                  disabled={readOnly}
                   value={varLenDraft}
                   onChange={(e) => setVarLenDraft(e.target.value)}
                   onBlur={() =>
@@ -511,6 +562,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   type="text"
                   className="studio-input mono"
                   style={{ width: '100%' }}
+                  disabled={readOnly}
                   value={endDigitsDraft}
                   onChange={(e) => setEndDigitsDraft(e.target.value)}
                   onBlur={() =>
@@ -537,6 +589,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   type="text"
                   className="studio-input mono"
                   style={{ width: '100%' }}
+                  disabled={readOnly}
                   value={dnDraft}
                   onChange={(e) => setDnDraft(e.target.value)}
                   onBlur={() =>
@@ -555,6 +608,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   type="text"
                   className="studio-input mono"
                   style={{ width: '100%' }}
+                  disabled={readOnly}
                   value={acdDraft}
                   onChange={(e) => setAcdDraft(e.target.value)}
                   onBlur={() =>
@@ -573,6 +627,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <select
                 className="studio-select mono"
                 style={{ width: '100%' }}
+                disabled={readOnly}
                 value={node.transfer_info?.pop_data || ''}
                 onChange={(e) =>
                   commit((d) => {
@@ -604,6 +659,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               list="wise-scenario-files"
               className="studio-input mono"
               style={{ width: '100%' }}
+              disabled={readOnly}
               value={linkFileDraft}
               onChange={(e) => setLinkFileDraft(e.target.value)}
               onBlur={() =>
@@ -641,28 +697,30 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
                 변수 할당 ({node.variables.length})
               </span>
-              <button
-                type="button"
-                className="studio-btn is-sm is-primary"
-                onClick={() =>
-                  commit((d) => {
-                    d.variables = [
-                      ...d.variables,
-                      {
-                        seq: String(d.variables.length + 1),
-                        name: '',
-                        expr: '',
-                        flag1: '1',
-                        flag2: '1',
-                        desc: '값입력',
-                      },
-                    ];
-                  }, `[${node.key}] 변수 행 추가`)
-                }
-              >
-                <Plus size={12} />
-                행 추가
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  className="studio-btn is-sm is-primary"
+                  onClick={() =>
+                    commit((d) => {
+                      d.variables = [
+                        ...d.variables,
+                        {
+                          seq: String(d.variables.length + 1),
+                          name: '',
+                          expr: '',
+                          flag1: '1',
+                          flag2: '1',
+                          desc: '값입력',
+                        },
+                      ];
+                    }, `[${node.key}] 변수 행 추가`)
+                  }
+                >
+                  <Plus size={12} />
+                  행 추가
+                </button>
+              )}
             </div>
             {node.variables.length === 0 ? (
               <div
@@ -699,6 +757,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         <select
                           className="studio-select"
                           style={{ height: 28, fontSize: 11, width: 88, flexShrink: 0 }}
+                          disabled={readOnly}
                           value={mode}
                           onChange={(e) => {
                             const m = e.target.value;
@@ -727,6 +786,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           list="wise-node-vars"
                           className="studio-input mono"
                           style={{ height: 28, fontSize: 11.5, flex: 1, minWidth: 0 }}
+                          disabled={readOnly}
                           defaultValue={mode === 'init' ? v.expr : v.name}
                           key={`vn-${idx}-${v.name}-${v.flag1}`}
                           placeholder="변수명"
@@ -741,18 +801,20 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             }, `[${node.key}] 변수명 수정`);
                           }}
                         />
-                        <button
-                          type="button"
-                          className="studio-btn is-sm is-icon"
-                          style={{ height: 26, width: 26, color: 'var(--err-fg)', flexShrink: 0 }}
-                          onClick={() =>
-                            commit((d) => {
-                              d.variables = d.variables.filter((_, i) => i !== idx);
-                            }, `[${node.key}] 변수 행 삭제`)
-                          }
-                        >
-                          <Trash2 size={11} />
-                        </button>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            className="studio-btn is-sm is-icon"
+                            style={{ height: 26, width: 26, color: 'var(--err-fg)', flexShrink: 0 }}
+                            onClick={() =>
+                              commit((d) => {
+                                d.variables = d.variables.filter((_, i) => i !== idx);
+                              }, `[${node.key}] 변수 행 삭제`)
+                            }
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        )}
                       </div>
                       {mode !== 'init' && (
                         <input
@@ -760,6 +822,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           list="wise-node-vars"
                           className="studio-input mono"
                           style={{ height: 28, fontSize: 11.5, width: '100%' }}
+                          disabled={readOnly}
                           defaultValue={v.expr}
                           key={`ve-${idx}-${v.expr}`}
                           placeholder="값 또는 수식 (예: 73001, ANI, TRIM(var), plus(x))"
@@ -794,6 +857,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <select
                     className="studio-select mono"
                     style={{ width: '100%' }}
+                    disabled={readOnly}
                     value={curCode}
                     onChange={(e) => {
                       const code = e.target.value;
@@ -834,6 +898,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 type="text"
                 className="studio-input mono"
                 style={{ width: '100%' }}
+                disabled={readOnly}
                 defaultValue={node.link_component?.scenario_file || ''}
                 onBlur={(e) =>
                   commit((d) => {
@@ -851,6 +916,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 type="text"
                 className="studio-input mono"
                 style={{ width: '100%' }}
+                disabled={readOnly}
                 defaultValue={node.link_component?.component_index || ''}
                 onBlur={(e) =>
                   commit((d) => {
@@ -873,6 +939,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               className="code-console"
               rows={7}
               style={{ width: '100%', resize: 'vertical' }}
+              readOnly={readOnly}
               value={userVxmlDraft}
               onChange={(e) => setUserVxmlDraft(e.target.value)}
               onBlur={() => {
@@ -896,6 +963,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               type="text"
               className="studio-input mono"
               style={{ width: '100%' }}
+              disabled={readOnly}
               value={mobileTplDraft}
               onChange={(e) => setMobileTplDraft(e.target.value)}
               onBlur={() =>
@@ -917,6 +985,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             <select
               className="studio-select mono"
               style={{ width: '100%' }}
+              disabled={readOnly}
               value={((node.mobile_server || {}) as Record<string, any>).recv_packet?.packet_code || ''}
               onChange={(e) => {
                 const code = e.target.value;
@@ -1017,6 +1086,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     <label key={opt.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
                       <input
                         type="checkbox"
+                        disabled={readOnly}
                         checked={checked}
                         onChange={(e) =>
                           commit((d) => {
@@ -1044,6 +1114,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     type="number"
                     className="studio-input mono"
                     style={{ width: '100%', height: 30 }}
+                    disabled={readOnly}
                     value={node.properties.ERR?.ErrMaxTime || '5'}
                     onChange={(e) =>
                       commit((d) => {
@@ -1060,6 +1131,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     type="number"
                     className="studio-input mono"
                     style={{ width: '100%', height: 30 }}
+                    disabled={readOnly}
                     value={node.properties.ERR?.ErrMaxCount || '3'}
                     onChange={(e) =>
                       commit((d) => {
@@ -1080,6 +1152,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <select
                     className="studio-select"
                     style={{ width: '100%', height: 30 }}
+                    disabled={readOnly}
                     value={node.transfer_info?.transfer_mode || '1'}
                     onChange={(e) =>
                       commit((d) => {
@@ -1100,6 +1173,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     type="text"
                     className="studio-input mono"
                     style={{ width: '100%', height: 30 }}
+                    disabled={readOnly}
                     value={node.transfer_info?.uui_token || '|'}
                     onChange={(e) =>
                       commit((d) => {
@@ -1121,6 +1195,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     type="number"
                     className="studio-input mono"
                     style={{ width: '100%', height: 30 }}
+                    disabled={readOnly}
                     value={String((node.server_comm as Record<string, any>)?.timeout || '15')}
                     onChange={(e) =>
                       commit((d) => {
@@ -1136,6 +1211,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <select
                     className="studio-select mono"
                     style={{ width: '100%', height: 30 }}
+                    disabled={readOnly}
                     value={String((node.server_comm as Record<string, any>)?.recv_length_type || '1')}
                     onChange={(e) =>
                       commit((d) => {
@@ -1165,6 +1241,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   list="wise-service-codes"
                   className="studio-input mono"
                   style={{ width: '100%', height: 30 }}
+                  disabled={readOnly}
                   value={svcCodeDraft}
                   onChange={(e) => {
                     const code = e.target.value;
@@ -1192,6 +1269,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   type="text"
                   className="studio-input"
                   style={{ width: '100%', height: 30 }}
+                  disabled={readOnly}
                   value={svcNameDraft}
                   onChange={(e) => setSvcNameDraft(e.target.value)}
                   onBlur={() =>
@@ -1209,6 +1287,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
               <input
                 type="checkbox"
+                disabled={readOnly}
                 checked={node.common.itemLocationMemory === '1'}
                 onChange={(e) =>
                   commit((d) => {
@@ -1247,22 +1326,25 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 className="code-console"
                 rows={6}
                 style={{ width: '100%', resize: 'vertical' }}
+                readOnly={readOnly}
                 value={rawOverrideDraft}
                 onChange={(e) => setRawOverrideDraft(e.target.value)}
               />
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
-                <button
-                  type="button"
-                  className="studio-btn is-sm"
-                  onClick={() =>
-                    commit((d) => {
-                      d.raw_xml_override = rawOverrideDraft;
-                    }, `[${node.key}] Raw XML 직접 적용`)
-                  }
-                >
-                  Raw XML 적용
-                </button>
-              </div>
+              {!readOnly && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="studio-btn is-sm"
+                    onClick={() =>
+                      commit((d) => {
+                        d.raw_xml_override = rawOverrideDraft;
+                      }, `[${node.key}] Raw XML 직접 적용`)
+                    }
+                  >
+                    Raw XML 적용
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </AccordionSection>

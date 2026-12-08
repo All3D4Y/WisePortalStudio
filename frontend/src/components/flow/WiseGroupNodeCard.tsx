@@ -1,0 +1,116 @@
+import React from 'react';
+import { Handle, NodeProps, Position } from '@xyflow/react';
+import { AlertTriangle, Layers } from 'lucide-react';
+import { ScenarioGroupMeta, ScenarioNodeDto } from '../../types/studio';
+
+export interface WiseGroupFlowNodeData extends Record<string, unknown> {
+  group: ScenarioGroupMeta;
+  members: ScenarioNodeDto[];
+  internalEdgeCount: number;
+  hasWarning: boolean;
+  warningMsg?: string;
+}
+
+export const WiseGroupNodeCard: React.FC<NodeProps> = ({ data, selected, sourcePosition, targetPosition }) => {
+  const d = data as unknown as WiseGroupFlowNodeData;
+  const g = d.group;
+  const members = d.members || [];
+  const accent = g.color || 'var(--primary)';
+
+  return (
+    <div
+      style={{
+        width: 274,
+        borderRadius: 14,
+        background: 'var(--surface)',
+        border: `2px solid ${selected ? 'var(--primary)' : accent}`,
+        outline: selected ? '3px solid color-mix(in srgb, var(--primary) 24%, transparent)' : '3px solid color-mix(in srgb, var(--primary) 10%, transparent)',
+        boxShadow: selected ? 'var(--shadow-hover)' : 'var(--shadow-card)',
+        overflow: 'hidden',
+        transition: 'box-shadow 140ms ease, outline-color 140ms ease',
+      }}
+    >
+      <Handle
+        type="target"
+        position={targetPosition || Position.Left}
+        className="wise-handle"
+        style={{ background: accent, width: 11, height: 11, border: '2px solid var(--surface)' }}
+      />
+
+      {/* Double stripe header bar signifying a Group */}
+      <div
+        style={{
+          height: 5,
+          background: `repeating-linear-gradient(135deg, ${accent}, ${accent} 8px, color-mix(in srgb, ${accent} 55%, var(--surface)) 8px, color-mix(in srgb, ${accent} 55%, var(--surface)) 14px)`,
+        }}
+      />
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 6,
+          padding: '8px 11px 7px',
+          background: 'var(--chip-bg)',
+          borderBottom: '1px solid var(--border)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <Layers size={14} style={{ color: accent, flexShrink: 0 }} />
+          <span
+            style={{
+              fontWeight: 800,
+              fontSize: 12.5,
+              color: 'var(--text)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {g.name}
+          </span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          <span className="pill pill-chip mono" style={{ fontSize: 10, padding: '1px 6px' }}>
+            {members.length}노드
+          </span>
+          {d.hasWarning && (
+            <span title={d.warningMsg} style={{ color: 'var(--warn-fg)', display: 'inline-flex' }}>
+              <AlertTriangle size={13} />
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div style={{ padding: '8px 11px 9px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+          {members.slice(0, 4).map((m) => (
+            <span
+              key={m.key}
+              className="pill pill-muted mono"
+              style={{ fontSize: 10, padding: '2px 6px', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis' }}
+            >
+              #{m.key} {m.kind_label}
+            </span>
+          ))}
+          {members.length > 4 && (
+            <span className="pill pill-muted mono" style={{ fontSize: 10, padding: '2px 6px' }}>
+              +{members.length - 4}
+            </span>
+          )}
+        </div>
+        <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+          내부 연결 {d.internalEdgeCount}건
+        </div>
+      </div>
+
+      <Handle
+        type="source"
+        position={sourcePosition || Position.Right}
+        className="wise-handle"
+        style={{ background: accent, width: 11, height: 11, border: '2px solid var(--surface)' }}
+      />
+    </div>
+  );
+};
