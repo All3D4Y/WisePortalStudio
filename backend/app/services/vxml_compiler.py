@@ -56,14 +56,26 @@ def _format_time_cond(tag_value: str) -> str:
     return digits
 
 
-def _render_audio_tags(
+def _render_voice_items(
     voices: List[VoiceRef],
     indent: str,
     bargein_switch: Optional[str] = None,
     bargein_dtmf: Optional[str] = None,
-) -> List[str]:
+) -> Tuple[List[str], List[str]]:
+    """Render <audio> or <sayas><value/></sayas> tags and collect referenced TTS variables."""
     lines: List[str] = []
+    sayas_vars: List[str] = []
     for v in voices:
+        if v.subkind.upper() == "VARIABLE" or (v.kind.lower() != "file" and v.var_name):
+            vname = v.var_name or v.file_path.split("--")[0]
+            if vname:
+                if vname not in sayas_vars:
+                    sayas_vars.append(vname)
+                sclass = v.kind.lower() or "text"
+                lines.append(f'{indent}<sayas class="{_xml_attr(sclass)}">')
+                lines.append(f'{indent}  <value expr="{_xml_attr(vname)}" />')
+                lines.append(f"{indent}</sayas>")
+            continue
         if not v.file_path:
             continue
         attrs = [f'src="{_xml_attr(v.file_path)}"']
@@ -72,6 +84,16 @@ def _render_audio_tags(
         if bargein_dtmf is not None:
             attrs.append(f'bargeindtmf="{bargein_dtmf}"')
         lines.append(f"{indent}<audio {' '.join(attrs)} />")
+    return lines, sayas_vars
+
+
+def _render_audio_tags(
+    voices: List[VoiceRef],
+    indent: str,
+    bargein_switch: Optional[str] = None,
+    bargein_dtmf: Optional[str] = None,
+) -> List[str]:
+    lines, _ = _render_voice_items(voices, indent, bargein_switch=bargein_switch, bargein_dtmf=bargein_dtmf)
     return lines
 
 
@@ -152,9 +174,12 @@ def compile_node_form(
         bs = _bargein_bool(pv.get("BargeinSwitch", "0"), "false")
         bd = _bargein_bool(pv.get("BargeinDTMF", "1"), "true")
         pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
-        if pv_voices:
+        audio_lines, sayas_vars = _render_voice_items(pv_voices, "      ", bargein_switch=bs, bargein_dtmf=bd)
+        for sv in sayas_vars:
+            lines.append(f'    <value name="{_xml_attr(sv)}" />')
+        if audio_lines:
             lines.append(f'    <block clear="{clear}">')
-            lines.extend(_render_audio_tags(pv_voices, "      ", bargein_switch=bs, bargein_dtmf=bd))
+            lines.extend(audio_lines)
             lines.append("    </block>")
         else:
             lines.append(f'    <block clear="{clear}" />')
@@ -178,9 +203,10 @@ def compile_node_form(
         lines.append(f'    <property name="count" value="{_xml_attr(max_count)}" />')
         lines.append(f'    <prompt bargein="{bargein}">')
         pv_voices = [v for v in node.voices if v.source_field == "SelectVoice"]
-        if pv_voices:
+        audio_lines, _ = _render_voice_items(pv_voices, "        ", bargein_switch=bs, bargein_dtmf=bd)
+        if audio_lines:
             lines.append(f'      <block clear="{clear}">')
-            lines.extend(_render_audio_tags(pv_voices, "        ", bargein_switch=bs, bargein_dtmf=bd))
+            lines.extend(audio_lines)
             lines.append("      </block>")
         else:
             lines.append(f'      <block clear="{clear}" />')
@@ -194,11 +220,15 @@ def compile_node_form(
                 lines.append(f'    <choice dtmf="{_xml_attr(e.tag_value)}" next="#{_xml_attr(e.target)}" />')
 
         # Inherit ERR prompts from START4/ERR when node's own ERR field is empty
+        has_custom_time_err = bool(err.get("ErrTimeOver"))
         err_input_raw = err.get("ErrInput") or start_err_defaults.get("ErrInput") or ""
-        err_time_raw = err.get("ErrTimeOver") or start_err_defaults.get("ErrTimeOver") or ""
+        err_time_default_raw = start_err_defaults.get("ErrTimeOver") or err.get("ErrTimeOver") or ""
+        err_time_node_raw = err.get("ErrTimeOver") or start_err_defaults.get("ErrTimeOver") or ""
         err_count_raw = err.get("ErrCountOver") or start_err_defaults.get("ErrCountOver") or ""
+
         err_input_v = parse_select_voice(err_input_raw, "ErrInput")
-        err_time_v = parse_select_voice(err_time_raw, "ErrTimeOver")
+        err_time_default_v = parse_select_voice(err_time_default_raw, "ErrTimeOver")
+        err_time_node_v = parse_select_voice(err_time_node_raw, "ErrTimeOver")
         err_count_v = parse_select_voice(err_count_raw, "ErrCountOver")
         last_bargein = _bargein_bool(err.get("ErrLastBargein", start_err_defaults.get("ErrLastBargein", "0")), "false")
 
@@ -208,9 +238,9 @@ def compile_node_form(
         lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
         lines.append("        <disconnect />")
         lines.append("      </repromptend>")
-        if err_time_v or err_input_v:
+        if err_time_default_v or err_input_v:
             lines.append("      <if cond=\"DIGIT_STOPREASON == 'TIMEOUT'\">")
-            lines.extend(_render_audio_tags(err_time_v or err_input_v, "        "))
+            lines.extend(_render_audio_tags(err_time_default_v or err_input_v, "        "))
             lines.append("        <else />")
             lines.extend(_render_audio_tags(err_input_v, "        "))
             lines.append("      </if>")
@@ -220,9 +250,11 @@ def compile_node_form(
         # <noinput>
         lines.append("    <noinput>")
         lines.append("      <repromptend>")
+        if not has_custom_time_err and err_count_v:
+            lines.extend(_render_audio_tags(err_count_v, "        ", bargein_dtmf=last_bargein))
         lines.append("        <disconnect />")
         lines.append("      </repromptend>")
-        lines.extend(_render_audio_tags(err_time_v, "      "))
+        lines.extend(_render_audio_tags(err_time_node_v, "      "))
         lines.append("      <reprompt />")
         lines.append("    </noinput>")
 
@@ -472,12 +504,18 @@ def compile_node_form(
             lines.append(f'    <goto next="#{_xml_attr(next_edge.target)}" />')
 
     elif tk == 15:  # INPUTVARIABLE4
-        for v in node.variables:
+        normal_vars = [v for v in node.variables if v.get("flag1") != "initValueNew"]
+        init_vars = [v for v in node.variables if v.get("flag1") == "initValueNew"]
+        for v in normal_vars:
             if v.get("name"):
                 lines.append(f'    <value name="{_xml_attr(v["name"])}" />')
-        for v in node.variables:
+        for v in normal_vars:
             if v.get("name"):
                 lines.append(f'    <assign name="{_xml_attr(v["name"])}" expr="{_xml_attr(v.get("expr", ""))}" />')
+        for v in init_vars:
+            target_var = v.get("expr") or v.get("name") or ""
+            if target_var:
+                lines.append(f'    <value name="{_xml_attr(target_var)}" expr="" />')
 
         cond_edges = [e for e in out_edges if e.tag_type == "C" and e.condition_expr]
         else_edge = next((e for e in out_edges if e.tag_type == "C" and not e.condition_expr), None)
@@ -532,6 +570,9 @@ def compile_scenario_to_vxml(
         forms_map[node.key] = f_xml
         form_blocks.append(f_xml)
 
+    # Deotis always appends a sentinel `<form id="next" memory="false" />`
+    form_blocks.append('  <form id="next" memory="false" />')
+
     full_vxml = (
         '<?xml version="1.0" encoding="euc-kr"?>\n'
         '<vxml version="2.0">\n'
@@ -557,25 +598,29 @@ def _canonicalize_element(el: ET.Element, ignore_oracle_placeholders: bool = Tru
         attrs[k] = norm_v
 
     children = [_canonicalize_element(ch, ignore_oracle_placeholders) for ch in el]
-    # Normalize duplicate <value> declarations order inside a <form>
+    # Normalize duplicate <value name="..."/> declarations order inside a <form> (keep expr="" init values in place)
     if el.tag == "form":
-        vals = sorted(
-            {c[1].get("name", "") for c in children if c[0] == "value"}
+        decl_vals = sorted(
+            {c[1].get("name", "") for c in children if c[0] == "value" and "expr" not in c[1]}
         )
-        non_vals = [c for c in children if c[0] != "value"]
-        children = [("value", {"name": n}, []) for n in vals] + non_vals
+        non_decl_vals = [c for c in children if not (c[0] == "value" and "expr" not in c[1])]
+        children = [("value", {"name": n}, []) for n in decl_vals] + non_decl_vals
 
     return (el.tag, attrs, children)
 
 
 def _mask_oracle_expr_in_ref(ast_node: Any, compiled_node: Any) -> Tuple[Any, Any]:
-    """When Oracle is offline, compare <attach>/<send>/<recv> structurally without penalizing DB expr."""
+    """Recursively mask Oracle-resolved expr attributes on <attach>/<send>/<recv>."""
     tag1, a1, ch1 = ast_node
     tag2, a2, ch2 = compiled_node
     if tag1 == tag2 and tag1 in ("attach", "send", "recv"):
         if a2.get("expr") == "__ORACLE_RESOLVED__":
             a1 = dict(a1)
             a1["expr"] = "__ORACLE_RESOLVED__"
+    # At <form> level, strip <value name="..."/> declarations before comparing body structure
+    if tag1 == "form" and tag2 == "form":
+        ch1 = [c for c in ch1 if not (c[0] == "value" and "expr" not in c[1])]
+        ch2 = [c for c in ch2 if not (c[0] == "value" and "expr" not in c[1])]
     if tag1 == tag2 and len(ch1) == len(ch2):
         n_ch1, n_ch2 = [], []
         for c1, c2 in zip(ch1, ch2):
@@ -715,10 +760,7 @@ def compare_vxml_golden(
 
         if not oracle_connected and has_oracle_placeholder:
             r_masked, c_masked = _mask_oracle_expr_in_ref(r_ast, c_ast)
-            # Also ignore Oracle-populated <value> list when Oracle is offline
-            r_non_val = [x for x in r_masked[2] if x[0] != "value"]
-            c_non_val = [x for x in c_masked[2] if x[0] != "value"]
-            if (r_masked[0], r_masked[1], r_non_val) == (c_masked[0], c_masked[1], c_non_val):
+            if r_masked == c_masked:
                 struct_cnt += 1
                 oracle_def_cnt += 1
                 results.append(

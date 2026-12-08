@@ -93,9 +93,10 @@ def encode_wise_xml(text: str, encoding: str = "euc-kr") -> bytes:
 class VoiceRef:
     record_file_code: Optional[int]
     seq: int
-    kind: str         # File | Variable | TTS | FormatRead ...
-    subkind: str      # VOICE_FILE | ...
-    file_path: str    # e.g. sound/GS_retail/gs25_coupon-init.vce
+    kind: str         # File | text | number | ...
+    subkind: str      # VOICE_FILE | VARIABLE | ...
+    file_path: str    # e.g. sound/GS_retail/gs25_coupon-init.vce (or varname--)
+    var_name: str = ""
     source_field: str = "SelectVoice"  # SelectVoice | ErrInput | ErrTimeOver | ErrCountOver | WaitSound
     raw_entry: str = ""
     script_text: Optional[str] = None  # enriched from MASTER_RECORD_FILE.RECORD_FILE_DESC
@@ -107,6 +108,7 @@ class VoiceRef:
             "kind": self.kind,
             "subkind": self.subkind,
             "file_path": self.file_path,
+            "var_name": self.var_name,
             "source_field": self.source_field,
             "script_text": self.script_text,
         }
@@ -294,6 +296,9 @@ def parse_select_voice(raw_val: str, source_field: str = "SelectVoice") -> List[
         kind = parts[2].strip() if len(parts) > 2 else "File"
         subkind = parts[3].strip() if len(parts) > 3 else ""
         path_or_val = parts[4].strip() if len(parts) > 4 else ""
+        var_name = ""
+        if subkind.upper() == "VARIABLE" or kind.lower() != "file":
+            var_name = code_str if not code_str.isdigit() else path_or_val.split("--")[0]
         refs.append(
             VoiceRef(
                 record_file_code=code_int,
@@ -301,6 +306,7 @@ def parse_select_voice(raw_val: str, source_field: str = "SelectVoice") -> List[
                 kind=kind,
                 subkind=subkind,
                 file_path=path_or_val,
+                var_name=var_name,
                 source_field=source_field,
                 raw_entry="@" + chunk,
             )
