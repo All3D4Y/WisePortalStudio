@@ -15,6 +15,7 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useUpdateNodeInternals,
   Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -243,6 +244,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
 }) => {
   const { isDark } = useTheme();
   const { fitView, setCenter, zoomIn, zoomOut, zoomTo, getViewport, setViewport, screenToFlowPosition } = useReactFlow();
+  const updateNodeInternals = useUpdateNodeInternals();
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [nodeQuery, setNodeQuery] = useState('');
@@ -651,6 +653,15 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   useEffect(() => {
     setEdges(computedEdges);
   }, [computedEdges, setEdges]);
+
+  // Refresh React Flow cached handleBounds after newly mounted nodes or handleDir change
+  useEffect(() => {
+    const ids = nodes.map((n) => n.id);
+    if (ids.length === 0) return;
+    const raf = window.requestAnimationFrame(() => updateNodeInternals(ids));
+    return () => window.cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handleDir, nodes.length, updateNodeInternals]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -1254,6 +1265,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         nodesConnectable={isEditMode}
         nodesDraggable={isEditMode}
         elementsSelectable={true}
+        connectionRadius={45}
+        connectionLineStyle={{ stroke: 'var(--primary)', strokeWidth: 2.6 }}
         deleteKeyCode={null}
         fitView
         minZoom={0.12}

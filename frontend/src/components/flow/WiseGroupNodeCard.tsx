@@ -19,26 +19,20 @@ export const WiseGroupNodeCard: React.FC<NodeProps> = ({ data, selected, sourceP
   const accent = g.color || 'var(--primary)';
 
   return (
-    <div
-      style={{
-        width: 274,
-        borderRadius: 14,
-        background: 'var(--surface)',
-        border: `2px solid ${selected ? 'var(--primary)' : accent}`,
-        outline: selected ? '3px solid color-mix(in srgb, var(--primary) 24%, transparent)' : '3px solid color-mix(in srgb, var(--primary) 10%, transparent)',
-        boxShadow: selected ? 'var(--shadow-hover)' : 'var(--shadow-card)',
-        overflow: 'hidden',
-        transition: 'box-shadow 140ms ease, outline-color 140ms ease',
-      }}
-    >
-      <Handle
-        type="target"
-        position={targetPosition || Position.Left}
-        className="wise-handle"
-        style={{ background: accent, width: 11, height: 11, border: '2px solid var(--surface)' }}
-      />
-
-      {/* Double stripe header bar signifying a Group */}
+    <div style={{ position: 'relative', width: 274 }}>
+      <div
+        style={{
+          width: 274,
+          borderRadius: 14,
+          background: 'var(--surface)',
+          border: `2px solid ${selected ? 'var(--primary)' : accent}`,
+          outline: selected ? '3px solid color-mix(in srgb, var(--primary) 24%, transparent)' : '3px solid color-mix(in srgb, var(--primary) 10%, transparent)',
+          boxShadow: selected ? 'var(--shadow-hover)' : 'var(--shadow-card)',
+          overflow: 'hidden',
+          transition: 'box-shadow 140ms ease, outline-color 140ms ease',
+        }}
+      >
+        {/* Double stripe header bar signifying a Group */}
       <div
         style={{
           height: 5,
@@ -124,12 +118,19 @@ export const WiseGroupNodeCard: React.FC<NodeProps> = ({ data, selected, sourceP
           내부 연결 {d.internalEdgeCount}건
         </div>
       </div>
+      </div>
 
+      <Handle
+        type="target"
+        position={targetPosition || Position.Left}
+        className="wise-handle"
+        style={{ background: accent, width: 12, height: 12, border: '2px solid var(--surface)' }}
+      />
       <Handle
         type="source"
         position={sourcePosition || Position.Right}
         className="wise-handle"
-        style={{ background: accent, width: 11, height: 11, border: '2px solid var(--surface)' }}
+        style={{ background: accent, width: 12, height: 12, border: '2px solid var(--surface)' }}
       />
     </div>
   );

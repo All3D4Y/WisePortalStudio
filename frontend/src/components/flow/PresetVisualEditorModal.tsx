@@ -13,6 +13,7 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useUpdateNodeInternals,
   Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -122,6 +123,7 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
   onClose,
 }) => {
   const { fitView, zoomIn, zoomOut, zoomTo, getViewport, setViewport, screenToFlowPosition } = useReactFlow();
+  const updateNodeInternals = useUpdateNodeInternals();
 
   const syntheticDetail = useMemo(() => buildSyntheticDetail(preset), [preset]);
   const editor = useScenarioEditor(syntheticDetail, preset?.id ?? -1);
@@ -218,6 +220,14 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
     });
     setEdges(computedEdges);
   }, [computedNodes, computedEdges, setNodes, setEdges]);
+
+  useEffect(() => {
+    const ids = nodes.map((n) => n.id);
+    if (ids.length === 0) return;
+    const raf = window.requestAnimationFrame(() => updateNodeInternals(ids));
+    return () => window.cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handleDir, nodes.length, updateNodeInternals]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -598,6 +608,8 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
             multiSelectionKeyCode={['Control', 'Meta']}
             nodesConnectable={true}
             nodesDraggable={true}
+            connectionRadius={45}
+            connectionLineStyle={{ stroke: 'var(--primary)', strokeWidth: 2.6 }}
             deleteKeyCode={null}
             minZoom={0.2}
             maxZoom={2}

@@ -86,26 +86,20 @@ export const WiseNodeCard: React.FC<NodeProps> = ({ data, selected, sourcePositi
     : 'var(--border)';
 
   return (
-    <div
-      style={{
-        width: 262,
-        borderRadius: 12,
-        background: n.is_memo ? 'var(--warn-bg)' : 'var(--surface)',
-        border: n.is_orphan ? '1.5px dashed var(--muted)' : `1.5px solid ${borderColor}`,
-        boxShadow: selected || d.isHighlighted ? 'var(--shadow-hover)' : 'var(--shadow-card)',
-        opacity: n.is_orphan ? 0.62 : 1,
-        overflow: 'hidden',
-        transition: 'box-shadow 140ms ease, border-color 140ms ease',
-      }}
-    >
-      <Handle
-        type="target"
-        position={targetPosition || Position.Left}
-        className="wise-handle"
-        style={{ background: accent, width: 10, height: 10, border: '2px solid var(--surface)' }}
-      />
-
-      <div style={{ height: 3.5, background: accent }} />
+    <div style={{ position: 'relative', width: 262 }}>
+      <div
+        style={{
+          width: 262,
+          borderRadius: 12,
+          background: n.is_memo ? 'var(--warn-bg)' : 'var(--surface)',
+          border: n.is_orphan ? '1.5px dashed var(--muted)' : `1.5px solid ${borderColor}`,
+          boxShadow: selected || d.isHighlighted ? 'var(--shadow-hover)' : 'var(--shadow-card)',
+          opacity: n.is_orphan ? 0.68 : 1,
+          overflow: 'hidden',
+          transition: 'box-shadow 140ms ease, border-color 140ms ease',
+        }}
+      >
+        <div style={{ height: 3.5, background: accent }} />
 
       {/* Header row */}
       <div
@@ -300,13 +294,25 @@ export const WiseNodeCard: React.FC<NodeProps> = ({ data, selected, sourcePositi
           </div>
         )}
       </div>
+      </div>
 
-      <Handle
-        type="source"
-        position={sourcePosition || Position.Right}
-        className="wise-handle"
-        style={{ background: accent, width: 10, height: 10, border: '2px solid var(--surface)' }}
-      />
+      {/* Unclipped Handles rendered outside overflow:hidden card with high z-index for effortless drag-connect */}
+      {n.tablekind !== 0 && n.tablekind !== 40 && (
+        <Handle
+          type="target"
+          position={targetPosition || Position.Left}
+          className="wise-handle"
+          style={{ background: accent, width: 12, height: 12, border: '2px solid var(--surface)' }}
+        />
+      )}
+      {n.tablekind !== 40 && (
+        <Handle
+          type="source"
+          position={sourcePosition || Position.Right}
+          className="wise-handle"
+          style={{ background: accent, width: 12, height: 12, border: '2px solid var(--surface)' }}
+        />
+      )}
     </div>
   );
 };

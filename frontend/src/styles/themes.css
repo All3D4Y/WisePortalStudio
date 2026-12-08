@@ -913,12 +913,21 @@ body.is-modal-dragging-any {
   background: var(--surface-alt) !important;
 }
 .wise-handle {
-  transition: transform 120ms ease, box-shadow 120ms ease;
+  z-index: 12 !important;
+  transition: box-shadow 120ms ease, background-color 120ms ease, border-color 120ms ease;
   cursor: crosshair !important;
 }
-.wise-handle:hover {
-  transform: scale(1.38);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 26%, transparent);
+/* Generous invisible 30x30px hit target around every 12x12 handle WITHOUT altering React Flow's transform! */
+.wise-handle::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border-radius: 999px;
+  background: transparent;
+}
+.wise-handle:hover,
+.wise-handle.connectingto {
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 34%, transparent);
 }
 .inspector-accordion {
   border: 1px solid var(--border);
