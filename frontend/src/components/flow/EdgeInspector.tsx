@@ -1,0 +1,372 @@
+import React, { useEffect, useState } from 'react';
+import { Eye, EyeOff, Trash2, X } from 'lucide-react';
+import { DAY_BRANCH_OPTIONS, DTMF_KEY_OPTIONS } from '../../editor/nodeFactory';
+import { ScenarioEdgeDto, ScenarioNodeDto } from '../../types/studio';
+
+interface EdgeInspectorProps {
+  edge: ScenarioEdgeDto;
+  sourceNode: ScenarioNodeDto | null;
+  allNodes: ScenarioNodeDto[];
+  dnisList: string[];
+  onUpdate: (edgeId: string, patch: Partial<ScenarioEdgeDto>, label?: string) => void;
+  onDelete: (edgeId: string) => void;
+  onClose: () => void;
+}
+
+export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
+  edge,
+  sourceNode,
+  allNodes,
+  dnisList,
+  onUpdate,
+  onDelete,
+  onClose,
+}) => {
+  const [condExpr, setCondExpr] = useState(edge.condition_expr);
+  const [textLabel, setTextLabel] = useState(edge.text);
+  const [dnisVal, setDnisVal] = useState(edge.tag_value);
+  const [startHHMM, setStartHHMM] = useState(edge.tag_value.length === 8 ? edge.tag_value.slice(0, 4) : '0900');
+  const [endHHMM, setEndHHMM] = useState(edge.tag_value.length === 8 ? edge.tag_value.slice(4, 8) : '1800');
+
+  useEffect(() => {
+    setCondExpr(edge.condition_expr);
+    setTextLabel(edge.text);
+    setDnisVal(edge.tag_value);
+    setStartHHMM(edge.tag_value.length === 8 ? edge.tag_value.slice(0, 4) : '0900');
+    setEndHHMM(edge.tag_value.length === 8 ? edge.tag_value.slice(4, 8) : '1800');
+  }, [edge]);
+
+  const tt = edge.tag_type;
+
+  const commitCondition = (nextExpr: string, nextText: string) => {
+    const trimmed = nextExpr.trim();
+    onUpdate(
+      edge.id,
+      {
+        tag_type: 'C',
+        tag_value: trimmed ? edge.tag_value || '1' : '',
+        condition_expr: trimmed,
+        text: trimmed ? nextText.trim() || trimmed : '조건외(else)',
+      },
+      '조건 분기 수정'
+    );
+  };
+
+  const commitTime = (s: string, e: string) => {
+    const s4 = s.replace(/\D/g, '').padStart(4, '0').slice(0, 4);
+    const e4 = e.replace(/\D/g, '').padStart(4, '0').slice(0, 4);
+    onUpdate(
+      edge.id,
+      {
+        tag_type: 'T',
+        tag_value: `${s4}${e4}`,
+        text: `Time : ${s4.slice(0, 2)}-${e4.slice(0, 2)}`,
+      },
+      `시간 분기 수정 (${s4}-${e4})`
+    );
+  };
+
+  return (
+    <aside
+      style={{
+        position: 'absolute',
+        top: 0,
+        right: 0,
+        bottom: 0,
+        width: 'min(360px, 92%)',
+        zIndex: 26,
+        display: 'flex',
+        flexDirection: 'column',
+        background: 'var(--surface)',
+        borderLeft: '1px solid var(--border)',
+        boxShadow: 'var(--shadow-modal)',
+        overflow: 'hidden',
+      }}
+    >
+      <div
+        style={{
+          padding: '12px 14px',
+          borderBottom: '1px solid var(--border)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          background: 'var(--surface-alt)',
+        }}
+      >
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span className="pill pill-chip">분기 연결</span>
+            <span className="mono" style={{ fontWeight: 800, fontSize: 13 }}>
+              #{edge.source} → #{edge.target}
+            </span>
+          </div>
+          {sourceNode && (
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 3 }}>
+              출발: [{sourceNode.key}] {sourceNode.kind_label}
+            </div>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 4 }}>
+          <button
+            type="button"
+            className="studio-btn is-icon"
+            title={edge.enabled ? '비활성화' : '활성화'}
+            onClick={() => onUpdate(edge.id, { enabled: !edge.enabled }, edge.enabled ? '연결 비활성화' : '연결 활성화')}
+          >
+            {edge.enabled ? <Eye size={14} /> : <EyeOff size={14} />}
+          </button>
+          <button
+            type="button"
+            className="studio-btn is-icon"
+            style={{ color: 'var(--err-fg)' }}
+            title="연결선 삭제 (Del)"
+            onClick={() => onDelete(edge.id)}
+          >
+            <Trash2 size={14} />
+          </button>
+          <button type="button" className="studio-btn is-icon" onClick={onClose} title="닫기 (Esc)">
+            <X size={15} />
+          </button>
+        </div>
+      </div>
+
+      <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {/* Target node selector */}
+        <section>
+          <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
+            도착 노드
+          </label>
+          <select
+            className="studio-select mono"
+            style={{ width: '100%' }}
+            value={edge.target}
+            onChange={(e) => {
+              const targetKey = e.target.value;
+              const targetNode = allNodes.find((n) => n.key === targetKey);
+              onUpdate(
+                edge.id,
+                { target: targetKey, dst_kind: targetNode?.tablekind ?? edge.dst_kind },
+                `연결 대상 변경 (#${edge.source} → #${targetKey})`
+              );
+            }}
+          >
+            {allNodes
+              .filter((n) => n.tablekind !== 0 && n.tablekind !== 40)
+              .map((n) => (
+                <option key={n.key} value={n.key}>
+                  [{n.key}] {n.kind_label} {n.memo ? `· ${n.memo.slice(0, 18)}` : ''}
+                </option>
+              ))}
+          </select>
+        </section>
+
+        {/* Tailored branch editor by tag_type */}
+        {tt === 'A' && (
+          <section>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 8 }}>
+              요일 / 휴일 분기
+            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              {DAY_BRANCH_OPTIONS.map((opt) => {
+                const active = edge.tag_value.toLowerCase() === opt.value;
+                return (
+                  <button
+                    key={opt.value || 'else'}
+                    type="button"
+                    className={`studio-btn is-sm ${active ? 'is-primary' : ''}`}
+                    style={{ justifyContent: 'flex-start' }}
+                    onClick={() =>
+                      onUpdate(
+                        edge.id,
+                        {
+                          tag_type: 'A',
+                          tag_value: opt.value,
+                          text: opt.value ? `Day : ${opt.value}` : 'Day : 이외',
+                        },
+                        `요일 분기 → ${opt.label}`
+                      )
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {tt === 'D' && (
+          <section>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 8 }}>
+              DTMF 키 선택
+            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+              {DTMF_KEY_OPTIONS.map((k) => {
+                const active = edge.tag_value.toUpperCase() === k.toUpperCase();
+                return (
+                  <button
+                    key={k || 'else'}
+                    type="button"
+                    className={`studio-btn is-sm mono ${active ? 'is-primary' : ''}`}
+                    onClick={() =>
+                      onUpdate(
+                        edge.id,
+                        {
+                          tag_type: 'D',
+                          tag_value: k,
+                          text: k ? `DTMF : ${k}` : '이외',
+                        },
+                        `DTMF 분기 → ${k || '이외'}`
+                      )
+                    }
+                  >
+                    {k === '' ? '이외' : k}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {tt === 'T' && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>시간 범위 (HHMM)</label>
+              <button
+                type="button"
+                className={`studio-btn is-sm ${!edge.tag_value ? 'is-primary' : ''}`}
+                onClick={() => onUpdate(edge.id, { tag_type: 'T', tag_value: '', text: 'Time : 이외' }, '시간 분기 → 이외')}
+              >
+                이외(else)
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 8 }}>
+              <input
+                type="text"
+                maxLength={4}
+                className="studio-input mono"
+                value={startHHMM}
+                onChange={(e) => setStartHHMM(e.target.value)}
+                onBlur={() => commitTime(startHHMM, endHHMM)}
+                placeholder="0900"
+              />
+              <span style={{ color: 'var(--muted)', fontWeight: 700 }}>~</span>
+              <input
+                type="text"
+                maxLength={4}
+                className="studio-input mono"
+                value={endHHMM}
+                onChange={(e) => setEndHHMM(e.target.value)}
+                onBlur={() => commitTime(startHHMM, endHHMM)}
+                placeholder="1800"
+              />
+            </div>
+            <button type="button" className="studio-btn is-sm is-primary" onClick={() => commitTime(startHHMM, endHHMM)}>
+              시간 범위 적용
+            </button>
+          </section>
+        )}
+
+        {tt === 'S' && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>DNIS 번호</label>
+              <button
+                type="button"
+                className={`studio-btn is-sm ${!edge.tag_value ? 'is-primary' : ''}`}
+                onClick={() => onUpdate(edge.id, { tag_type: 'S', tag_value: '', text: '이외' }, 'DNIS → 이외')}
+              >
+                이외(else)
+              </button>
+            </div>
+            <input
+              type="text"
+              list="wise-dnis-list"
+              className="studio-input mono"
+              value={dnisVal}
+              onChange={(e) => setDnisVal(e.target.value)}
+              onBlur={() =>
+                onUpdate(
+                  edge.id,
+                  { tag_type: 'S', tag_value: dnisVal.trim(), text: dnisVal.trim() ? `DNIS : ${dnisVal.trim()}` : '이외' },
+                  `DNIS 분기 → ${dnisVal.trim() || '이외'}`
+                )
+              }
+              placeholder="예: 60101"
+            />
+            <datalist id="wise-dnis-list">
+              {dnisList.map((d) => (
+                <option key={d} value={d} />
+              ))}
+            </datalist>
+          </section>
+        )}
+
+        {tt === 'C' && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>조건식 (VXML cond)</label>
+              <button
+                type="button"
+                className={`studio-btn is-sm ${!edge.condition_expr ? 'is-primary' : ''}`}
+                onClick={() => {
+                  setCondExpr('');
+                  setTextLabel('조건외(else)');
+                  commitCondition('', '조건외(else)');
+                }}
+              >
+                조건외(else)
+              </button>
+            </div>
+            <input
+              type="text"
+              className="studio-input mono"
+              value={condExpr}
+              onChange={(e) => setCondExpr(e.target.value)}
+              onBlur={() => commitCondition(condExpr, textLabel)}
+              placeholder="예: rt_code == '00'"
+            />
+            <div>
+              <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 5 }}>
+                라벨 (선택)
+              </label>
+              <input
+                type="text"
+                className="studio-input"
+                style={{ width: '100%' }}
+                value={textLabel}
+                onChange={(e) => setTextLabel(e.target.value)}
+                onBlur={() => commitCondition(condExpr, textLabel)}
+                placeholder="예: 성공"
+              />
+            </div>
+            <button
+              type="button"
+              className="studio-btn is-sm is-primary"
+              onClick={() => commitCondition(condExpr, textLabel)}
+            >
+              조건 적용
+            </button>
+          </section>
+        )}
+
+        {tt === 'N' && (
+          <section>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
+              연결 라벨
+            </label>
+            <input
+              type="text"
+              className="studio-input"
+              style={{ width: '100%' }}
+              value={textLabel}
+              onChange={(e) => setTextLabel(e.target.value)}
+              onBlur={() => onUpdate(edge.id, { text: textLabel.trim() || '다음' }, '연결 라벨 수정')}
+            />
+          </section>
+        )}
+      </div>
+    </aside>
+  );
+};

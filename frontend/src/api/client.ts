@@ -1,11 +1,17 @@
 import {
   AuditLogDto,
+  BackupSnapshotItem,
   HolidayMatrixResponse,
   MasterTableResponse,
+  NodeTemplateDto,
+  PreviewCompileResponse,
   ScanProgressDto,
   ScanReportDto,
   ScenarioDetailDto,
+  ScenarioEdgeDto,
+  ScenarioNodeDto,
   ScenarioTreeResponse,
+  ServerCompareResponse,
   SystemStatusDto,
   UserDto,
   VoiceCatalogResponse,
@@ -111,15 +117,41 @@ export const api = {
   // Scenarios
   scenarioTree: (search = '') =>
     request<ScenarioTreeResponse>(`/api/scenarios/tree?search=${encodeURIComponent(search)}`),
-  scenarioDetail: (siteCode: number, scenarioCode: number, forceRefresh = false) =>
+  scenarioDetail: (siteCode: number, scenarioCode: number, forceRefresh = false, serverCode = 0) =>
     request<ScenarioDetailDto>(
-      `/api/scenarios/${siteCode}/${scenarioCode}?force_refresh=${forceRefresh ? 'true' : 'false'}`
+      `/api/scenarios/${siteCode}/${scenarioCode}?force_refresh=${forceRefresh ? 'true' : 'false'}&server_code=${serverCode}`
     ),
   fetchScenarioFromDs: (site_code: number, scenario_code: number, server_code = 0, force_refresh = true) =>
     request<ScenarioDetailDto>('/api/scenarios/fetch-ds', {
       method: 'POST',
       body: JSON.stringify({ site_code, scenario_code, server_code, force_refresh }),
     }),
+  nodeTemplates: () => request<{ items: NodeTemplateDto[] }>('/api/scenarios/node-templates'),
+  previewCompile: (payload: {
+    site_code: number;
+    scenario_code: number;
+    server_code?: number;
+    scenario_flow?: string;
+    nodes: ScenarioNodeDto[];
+    edges: ScenarioEdgeDto[];
+    start_err_defaults?: Record<string, string>;
+  }) =>
+    request<PreviewCompileResponse>('/api/scenarios/preview-compile', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  scenarioBackups: (siteCode: number, scenarioCode: number) =>
+    request<{ oracle_connected: boolean; items: BackupSnapshotItem[] }>(
+      `/api/scenarios/${siteCode}/${scenarioCode}/backups`
+    ),
+  loadBackupSnapshot: (siteCode: number, scenarioCode: number, backupName: string, serverCode = 0) =>
+    request<ScenarioDetailDto & { backup_name: string }>(
+      `/api/scenarios/${siteCode}/${scenarioCode}/backups/${encodeURIComponent(backupName)}?server_code=${serverCode}`
+    ),
+  compareServers: (siteCode: number, scenarioCode: number, forceRefresh = true) =>
+    request<ServerCompareResponse>(
+      `/api/scenarios/${siteCode}/${scenarioCode}/servers-status?force_refresh=${forceRefresh ? 'true' : 'false'}`
+    ),
   latestScan: () =>
     request<{ has_report: boolean; report: ScanReportDto | null; progress?: ScanProgressDto }>(
       '/api/scenarios/scan/latest'

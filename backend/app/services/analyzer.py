@@ -240,7 +240,137 @@ class ScenarioStudioService:
         data["raw_xml"] = parsed.raw_xml
         data["compiled_vxml"] = compiled_vxml
         data["reference_vxml"] = ref_vxml_text
+        data["server_code"] = self.settings.ds_default_server_code if server_code is None else server_code
         return data
+
+    def list_scenario_backups(self, site_code: int, scenario_code: int, limit: int = 80) -> Dict[str, Any]:
+        """Return deduplicated backup snapshots from Oracle MASTER_SCENARIO_BACKUP."""
+        if not self.oracle.is_configured:
+            return {"oracle_connected": False, "items": []}
+        rows = self.oracle.get_scenario_backups(site_code=site_code, scenario_code=scenario_code, limit=limit * 3)
+        grouped: Dict[str, Dict[str, Any]] = {}
+        order: List[str] = []
+        for r in rows:
+            bname = str(r.get("backup_name") or "").strip()
+            if not bname:
+                continue
+            dt = r.get("backup_datetime")
+            dt_str = dt.isoformat(sep=" ", timespec="seconds") if hasattr(dt, "isoformat") else str(dt or "")
+            if bname not in grouped:
+                order.append(bname)
+                grouped[bname] = {
+                    "backup_code": r.get("backup_code"),
+                    "backup_name": bname,
+                    "backup_datetime": dt_str,
+                    "update_user": str(r.get("update_user") or ""),
+                    "backup_desc": str(r.get("backup_desc") or ""),
+                    "client_ip": str(r.get("client_ip") or ""),
+                    "copy_count": 1,
+                }
+            else:
+                grouped[bname]["copy_count"] += 1
+        return {
+            "oracle_connected": True,
+            "items": [grouped[k] for k in order[:limit]],
+        }
+
+    def load_backup_snapshot(
+        self,
+        site_code: int,
+        scenario_code: int,
+        backup_name: str,
+        server_code: int = 0,
+    ) -> Dict[str, Any]:
+        """Download a `.xmlback` snapshot from DS `backupvxml` (read-only) and parse it."""
+        safe_name = Path(backup_name).name
+        if not safe_name or ".." in safe_name or "/" in backup_name or "\\" in backup_name:
+            raise ValueError("잘못된 백업 파일명입니다.")
+        from app.services.ds_client import FILE_TYPE_ASCII
+
+        res = self.ds.download_file(
+            server_path=self.settings.ds_backup_path,
+            file_name=safe_name,
+            file_type=FILE_TYPE_ASCII,
+            scenario_code=scenario_code,
+            server_code=server_code,
+            use_cache=True,
+            force_refresh=False,
+        )
+        by_code, by_path = self._build_voice_maps(site_code=site_code)
+        parsed = parse_scenario_xml(
+            res.body,
+            site_code=site_code,
+            scenario_code=scenario_code,
+            voice_script_map=by_code,
+            voice_path_map=by_path,
+        )
+        uui_res, pkt_res, known_vars = self._make_resolvers(site_code)
+        compiled_vxml, forms_map = compile_scenario_to_vxml(
+            parsed, uui_resolver=uui_res, packet_resolver=pkt_res, known_vars=known_vars
+        )
+        data = parsed.to_dict(include_raw=False)
+        data["backup_name"] = safe_name
+        data["server_code"] = server_code
+        data["xml_size"] = len(res.body)
+        data["raw_xml"] = parsed.raw_xml
+        data["compiled_vxml"] = compiled_vxml
+        data["compiled_forms"] = forms_map
+        return data
+
+    def compare_scenario_servers(
+        self,
+        site_code: int,
+        scenario_code: int,
+        force_refresh: bool = True,
+    ) -> Dict[str, Any]:
+        """Compare `.xml` SHA-256 across IVR#1 (0), IVR#2 (1), IVR#TEST (2) read-only."""
+        targets = [
+            {"server_code": 0, "name": "IVR#1", "ip": "10.62.130.61", "role": "메인"},
+            {"server_code": 1, "name": "IVR#2", "ip": "10.62.130.62", "role": "백업"},
+            {"server_code": 2, "name": "IVR#TEST", "ip": "10.62.130.63", "role": "테스트"},
+        ]
+        results = []
+        primary_sha: Optional[str] = None
+        for t in targets:
+            try:
+                res = self.ds.download_scenario_xml(
+                    site_code,
+                    scenario_code,
+                    server_code=t["server_code"],
+                    force_refresh=force_refresh,
+                )
+                if t["server_code"] == 0:
+                    primary_sha = res.sha256
+                results.append(
+                    {
+                        **t,
+                        "exists": True,
+                        "size": len(res.body),
+                        "sha256": res.sha256,
+                        "elapsed_ms": res.elapsed_ms,
+                        "error": None,
+                    }
+                )
+            except Exception as exc:
+                results.append(
+                    {
+                        **t,
+                        "exists": False,
+                        "size": 0,
+                        "sha256": None,
+                        "elapsed_ms": 0.0,
+                        "error": str(exc),
+                    }
+                )
+        for item in results:
+            item["matches_primary"] = bool(primary_sha and item["sha256"] == primary_sha)
+        all_synced = bool(primary_sha) and all(r["exists"] and r["matches_primary"] for r in results)
+        return {
+            "site_code": site_code,
+            "scenario_code": scenario_code,
+            "all_synced": all_synced,
+            "servers": results,
+        }
 
     def preview_edits(
         self,

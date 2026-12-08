@@ -101,7 +101,8 @@ export const WiseNodeCard: React.FC<NodeProps> = ({ data, selected, sourcePositi
       <Handle
         type="target"
         position={targetPosition || Position.Left}
-        style={{ background: accent, width: 8, height: 8, border: '2px solid var(--surface)' }}
+        className="wise-handle"
+        style={{ background: accent, width: 10, height: 10, border: '2px solid var(--surface)' }}
       />
 
       <div style={{ height: 3.5, background: accent }} />
@@ -303,7 +304,8 @@ export const WiseNodeCard: React.FC<NodeProps> = ({ data, selected, sourcePositi
       <Handle
         type="source"
         position={sourcePosition || Position.Right}
-        style={{ background: accent, width: 8, height: 8, border: '2px solid var(--surface)' }}
+        className="wise-handle"
+        style={{ background: accent, width: 10, height: 10, border: '2px solid var(--surface)' }}
       />
     </div>
   );

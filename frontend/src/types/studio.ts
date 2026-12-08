@@ -86,7 +86,10 @@ export interface VoiceRefDto {
   subkind: string;
   file_path: string;
   var_name: string;
+  front?: string;
+  back?: string;
   source_field: string;
+  raw_entry?: string;
   script_text: string | null;
 }
 
@@ -111,8 +114,13 @@ export interface ScenarioNodeDto {
   variables: Array<Record<string, string>>;
   transfer_info: Record<string, string> | null;
   link_scenario: string | null;
+  link_component?: { type?: string; scenario_file?: string; component_index?: string } | null;
   server_comm: Record<string, unknown> | null;
+  mobile_play?: { template_file?: string; template_string?: string } | null;
+  mobile_server?: Record<string, unknown> | null;
+  user_vxml?: string | null;
   raw_xml: string;
+  raw_xml_override?: string;
 }
 
 export interface ScenarioEdgeDto {
@@ -193,6 +201,67 @@ export interface ScenarioDetailDto {
   raw_xml: string;
   compiled_vxml: string;
   reference_vxml: string | null;
+  server_code?: number;
+}
+
+export interface NodeTemplateDto {
+  tablekind: number;
+  code: string;
+  label: string;
+  category: string;
+  tag: string;
+  table_only: boolean;
+  default_properties: Record<string, Record<string, string>>;
+}
+
+export interface PreviewCompileResponse {
+  site_code: number;
+  scenario_code: number;
+  valid: boolean;
+  vxml_parse_error: string | null;
+  xml_bytes_len: number;
+  xml_text: string;
+  vxml_text: string;
+  xml_diff: string;
+  vxml_diff: string;
+  graph: {
+    nodes: ScenarioNodeDto[];
+    edges: ScenarioEdgeDto[];
+    warnings: ValidationWarningDto[];
+    stats: ScenarioDetailDto['stats'];
+    start_err_defaults: Record<string, string>;
+  };
+  golden_vs_ds: GoldenResultDto | null;
+}
+
+export interface BackupSnapshotItem {
+  backup_code: number;
+  backup_name: string;
+  backup_datetime: string;
+  update_user: string;
+  backup_desc: string;
+  client_ip: string;
+  copy_count: number;
+}
+
+export interface ServerCompareItem {
+  server_code: number;
+  name: string;
+  ip: string;
+  role: string;
+  exists: boolean;
+  size: number;
+  sha256: string | null;
+  elapsed_ms: number;
+  error: string | null;
+  matches_primary: boolean;
+}
+
+export interface ServerCompareResponse {
+  site_code: number;
+  scenario_code: number;
+  all_synced: boolean;
+  servers: ServerCompareItem[];
 }
 
 export interface VoiceUsageItem {

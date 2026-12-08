@@ -904,3 +904,46 @@ body.is-modal-dragging-any {
   font-size: 10.5px;
   font-weight: 600;
 }
+
+/* ==================== Interactive Editor Polish ==================== */
+.ctx-menu-item:hover:not(:disabled) {
+  background: var(--surface-alt) !important;
+}
+.wise-handle {
+  transition: transform 120ms ease, box-shadow 120ms ease;
+  cursor: crosshair !important;
+}
+.wise-handle:hover {
+  transform: scale(1.38);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 26%, transparent);
+}
+.inspector-accordion {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+.inspector-accordion-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 11px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.inspector-accordion-trigger:hover {
+  color: var(--text);
+}
+.inspector-accordion-body {
+  padding: 10px 11px 11px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}

@@ -1,32 +1,283 @@
-import React, { useState } from 'react';
-import { ExternalLink, Play, Volume2, X } from 'lucide-react';
-import { ScenarioEdgeDto, ScenarioNodeDto, ValidationWarningDto } from '../../types/studio';
-import { SegmentedTabs } from '../SegmentedTabs';
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  Play,
+  Plus,
+  Sparkles,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
+import {
+  ScenarioEdgeDto,
+  ScenarioNodeDto,
+  ValidationWarningDto,
+  VoiceCatalogItem,
+  VoiceRefDto,
+} from '../../types/studio';
+import { VoicePickerModal } from './VoicePickerModal';
+
+export interface EditorMasterPickers {
+  voices: VoiceCatalogItem[];
+  variables: string[];
+  uuis: Array<{ code: string; name: string }>;
+  packets: Array<{ code: string; name: string }>;
+  serviceCodes: Array<{ code: string; name: string }>;
+  scenarioFiles: Array<{ file: string; label: string }>;
+}
 
 interface NodeInspectorProps {
+  siteCode: number;
   node: ScenarioNodeDto;
   outgoingEdges: ScenarioEdgeDto[];
   warnings: ValidationWarningDto[];
   compiledFormVxml: string | null;
+  masters: EditorMasterPickers;
+  onUpdateNode: (nodeKey: string, nextNode: ScenarioNodeDto, label?: string) => void;
+  onDuplicateNode: (nodeKey: string) => void;
+  onDeleteNode: (nodeKey: string) => void;
+  onSelectEdge: (edgeId: string) => void;
+  onAddQuickHolidayBranch?: (node: ScenarioNodeDto) => void;
   onClose: () => void;
   onPlayVoice: (filePath: string, scriptText?: string | null, recordCode?: number | null) => void;
   onFocusNode: (nodeKey: string) => void;
   onJumpScenario: (fileName: string) => void;
 }
 
-type InspectorTab = 'props' | 'xml' | 'vxml';
+const AccordionSection: React.FC<{
+  title: string;
+  badge?: string;
+  children: React.ReactNode;
+}> = ({ title, badge, children }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="inspector-accordion">
+      <button type="button" className="inspector-accordion-trigger" onClick={() => setOpen((v) => !v)}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          {title}
+        </span>
+        {badge && (
+          <span className="pill pill-muted mono" style={{ fontSize: 10, padding: '1px 6px' }}>
+            {badge}
+          </span>
+        )}
+      </button>
+      {open && <div className="inspector-accordion-body">{children}</div>}
+    </div>
+  );
+};
+
+function cloneNode(n: ScenarioNodeDto): ScenarioNodeDto {
+  return JSON.parse(JSON.stringify(n));
+}
 
 export const NodeInspector: React.FC<NodeInspectorProps> = ({
+  siteCode,
   node,
   outgoingEdges,
   warnings,
   compiledFormVxml,
+  masters,
+  onUpdateNode,
+  onDuplicateNode,
+  onDeleteNode,
+  onSelectEdge,
+  onAddQuickHolidayBranch,
   onClose,
   onPlayVoice,
   onFocusNode,
   onJumpScenario,
 }) => {
-  const [tab, setTab] = useState<InspectorTab>('props');
+  const [memoDraft, setMemoDraft] = useState(node.memo || '');
+  const [voicePickerField, setVoicePickerField] = useState<string | null>(null);
+  const [rawOverrideDraft, setRawOverrideDraft] = useState(node.raw_xml_override || node.raw_xml || '');
+
+  // Local text drafts for fields where we want 1 clean Undo step on blur
+  const [dnDraft, setDnDraft] = useState(node.transfer_info?.dn || '');
+  const [acdDraft, setAcdDraft] = useState(node.transfer_info?.acd || '');
+  const [linkFileDraft, setLinkFileDraft] = useState(node.link_scenario || '');
+  const [varNameDraft, setVarNameDraft] = useState(
+    node.properties.INPUTDTMF?.VarName || node.properties.FLOWDTMF?.VarName || ''
+  );
+  const [varLenDraft, setVarLenDraft] = useState(node.properties.INPUTDTMF?.VarLength || '');
+  const [endDigitsDraft, setEndDigitsDraft] = useState(node.properties.INPUTDTMF?.EndDigits || '');
+  const [mobileTplDraft, setMobileTplDraft] = useState(node.mobile_play?.template_file || '');
+  const [userVxmlDraft, setUserVxmlDraft] = useState(node.user_vxml || '');
+  const [svcCodeDraft, setSvcCodeDraft] = useState(node.common.itemservicecode || '');
+  const [svcNameDraft, setSvcNameDraft] = useState(node.common.itemservicename || '');
+
+  useEffect(() => {
+    setMemoDraft(node.memo || '');
+    setRawOverrideDraft(node.raw_xml_override || node.raw_xml || '');
+    setDnDraft(node.transfer_info?.dn || '');
+    setAcdDraft(node.transfer_info?.acd || '');
+    setLinkFileDraft(node.link_scenario || '');
+    setVarNameDraft(node.properties.INPUTDTMF?.VarName || node.properties.FLOWDTMF?.VarName || '');
+    setVarLenDraft(node.properties.INPUTDTMF?.VarLength || '');
+    setEndDigitsDraft(node.properties.INPUTDTMF?.EndDigits || '');
+    setMobileTplDraft(node.mobile_play?.template_file || '');
+    setUserVxmlDraft(node.user_vxml || '');
+    setSvcCodeDraft(node.common.itemservicecode || '');
+    setSvcNameDraft(node.common.itemservicename || '');
+  }, [node]);
+
+  const commit = (mutator: (draft: ScenarioNodeDto) => void, label?: string) => {
+    const next = cloneNode(node);
+    mutator(next);
+    onUpdateNode(node.key, next, label);
+  };
+
+  const tk = node.tablekind;
+  const hasVoiceSection = [1, 2, 3, 5, 6, 45].includes(tk);
+  const selectVoices = node.voices.filter((v) => v.source_field === 'SelectVoice');
+  const missingHoliday = warnings.some((w) => w.code === 'MISSING_HOLIDAY_BRANCH');
+
+  const updateVoicesForField = (field: string, nextFieldVoices: VoiceRefDto[], label: string) => {
+    commit((d) => {
+      const others = d.voices.filter((v) => v.source_field !== field);
+      const renumbered = nextFieldVoices.map((v, i) => ({ ...v, seq: i + 1, source_field: field }));
+      d.voices = [...others, ...renumbered];
+    }, label);
+  };
+
+  const moveSelectVoice = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= selectVoices.length) return;
+    const copy = [...selectVoices];
+    const [item] = copy.splice(idx, 1);
+    copy.splice(target, 0, item);
+    updateVoicesForField('SelectVoice', copy, `[${node.key}] 음성 순서 변경`);
+  };
+
+  const renderVoiceList = (field: string, title: string, items: VoiceRefDto[]) => (
+    <section>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+        <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
+          {title} ({items.length})
+        </span>
+        <button
+          type="button"
+          className="studio-btn is-sm is-primary"
+          onClick={() => setVoicePickerField(field)}
+        >
+          <Plus size={12} />
+          추가
+        </button>
+      </div>
+      {items.length === 0 ? (
+        <div
+          style={{
+            padding: '10px 12px',
+            borderRadius: 9,
+            border: '1px dashed var(--border)',
+            color: 'var(--muted)',
+            fontSize: 12,
+            textAlign: 'center',
+          }}
+        >
+          설정된 음성 없음
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {items.map((v, idx) => (
+            <div
+              key={`${v.source_field}-${idx}-${v.file_path}`}
+              style={{
+                padding: '7px 9px',
+                borderRadius: 9,
+                background: 'var(--surface-alt)',
+                border: '1px solid var(--border)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                  <span className="pill pill-chip mono" style={{ fontSize: 10 }}>
+                    {v.subkind === 'VOICE_FILE' || v.kind.toLowerCase() === 'file'
+                      ? v.record_file_code != null
+                        ? `@${v.record_file_code}`
+                        : 'FILE'
+                      : v.subkind || 'TTS'}
+                  </span>
+                  {v.back && (
+                    <span className="pill pill-muted" style={{ fontSize: 10 }}>
+                      +{v.back}
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                  {v.kind.toLowerCase() === 'file' && v.file_path && (
+                    <button
+                      type="button"
+                      className="studio-btn is-sm is-icon"
+                      style={{ height: 24, width: 24 }}
+                      title="재생"
+                      onClick={() => onPlayVoice(v.file_path, v.script_text, v.record_file_code)}
+                    >
+                      <Play size={10} fill="currentColor" />
+                    </button>
+                  )}
+                  {field === 'SelectVoice' && items.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        className="studio-btn is-sm is-icon"
+                        style={{ height: 24, width: 24 }}
+                        disabled={idx === 0}
+                        onClick={() => moveSelectVoice(idx, -1)}
+                        title="위로"
+                      >
+                        <ArrowUp size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className="studio-btn is-sm is-icon"
+                        style={{ height: 24, width: 24 }}
+                        disabled={idx === items.length - 1}
+                        onClick={() => moveSelectVoice(idx, 1)}
+                        title="아래로"
+                      >
+                        <ArrowDown size={11} />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="studio-btn is-sm is-icon"
+                    style={{ height: 24, width: 24, color: 'var(--err-fg)' }}
+                    title="삭제"
+                    onClick={() => {
+                      const next = items.filter((_, i) => i !== idx);
+                      updateVoicesForField(field, next, `[${node.key}] 음성 삭제`);
+                    }}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              </div>
+              {v.script_text && (
+                <div style={{ fontSize: 12, color: 'var(--text)', lineHeight: 1.4, display: 'flex', gap: 5 }}>
+                  <Volume2 size={12} style={{ flexShrink: 0, marginTop: 3, color: 'var(--primary)' }} />
+                  <span>{v.script_text}</span>
+                </div>
+              )}
+              <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', wordBreak: 'break-all' }}>
+                {v.file_path || v.var_name}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
 
   return (
     <aside
@@ -35,7 +286,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         top: 0,
         right: 0,
         bottom: 0,
-        width: 'min(380px, 92%)',
+        width: 'min(400px, 92%)',
         zIndex: 25,
         display: 'flex',
         flexDirection: 'column',
@@ -45,10 +296,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         overflow: 'hidden',
       }}
     >
-      {/* Header */}
+      {/* Compact Header */}
       <div
         style={{
-          padding: '12px 14px',
+          padding: '11px 14px',
           borderBottom: '1px solid var(--border)',
           display: 'flex',
           alignItems: 'center',
@@ -57,277 +308,987 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           background: 'var(--surface-alt)',
         }}
       >
-        <div style={{ minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span className="pill pill-chip">{node.kind_label}</span>
-            <span className="mono" style={{ fontWeight: 800, fontSize: 13.5 }}>
-              [{node.key}]
-            </span>
-            <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-              kind={node.tablekind}
-            </span>
-          </div>
-          {node.memo && (
-            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 4, whiteSpace: 'pre-line' }}>
-              {node.memo}
-            </div>
-          )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <span className="pill pill-chip">{node.kind_label}</span>
+          <span className="mono" style={{ fontWeight: 800, fontSize: 13.5 }}>
+            #{node.key}
+          </span>
         </div>
-        <button type="button" className="studio-btn is-icon" onClick={onClose} aria-label="닫기">
-          <X size={15} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {tk !== 0 && (
+            <>
+              <button
+                type="button"
+                className="studio-btn is-icon"
+                title="노드 복제 (Ctrl+D)"
+                onClick={() => onDuplicateNode(node.key)}
+              >
+                <Copy size={14} />
+              </button>
+              <button
+                type="button"
+                className="studio-btn is-icon"
+                style={{ color: 'var(--err-fg)' }}
+                title="노드 삭제 (Del)"
+                onClick={() => onDeleteNode(node.key)}
+              >
+                <Trash2 size={14} />
+              </button>
+            </>
+          )}
+          <button type="button" className="studio-btn is-icon" onClick={onClose} title="닫기 (Esc)">
+            <X size={15} />
+          </button>
+        </div>
       </div>
 
-      {/* Mode Switch */}
-      <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
-        <SegmentedTabs
-          value={tab}
-          onChange={setTab}
-          items={[
-            { value: 'props', label: '속성' },
-            { value: 'xml', label: '원본 XML' },
-            { value: 'vxml', label: '컴파일 VXML' },
-          ]}
-        />
-      </div>
-
-      {/* Body */}
+      {/* Progressive Disclosure Body */}
       <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        {tab === 'props' && (
-          <>
-            {/* Warnings */}
-            {warnings.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {warnings.map((w, i) => (
-                  <div
-                    key={i}
-                    className={`pill ${w.severity === 'error' ? 'pill-err' : w.severity === 'warn' ? 'pill-warn' : 'pill-muted'}`}
-                    style={{ borderRadius: 9, padding: '7px 10px', whiteSpace: 'normal', lineHeight: 1.4 }}
-                  >
-                    {w.message}
-                  </div>
-                ))}
+        {/* Warnings (only when present) */}
+        {warnings.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {warnings.map((w, i) => (
+              <div
+                key={i}
+                className={`pill ${w.severity === 'error' ? 'pill-err' : w.severity === 'warn' ? 'pill-warn' : 'pill-muted'}`}
+                style={{ borderRadius: 9, padding: '7px 10px', whiteSpace: 'normal', lineHeight: 1.4 }}
+              >
+                {w.message}
               </div>
+            ))}
+            {missingHoliday && onAddQuickHolidayBranch && (
+              <button
+                type="button"
+                className="studio-btn is-sm is-primary"
+                style={{ justifyContent: 'center' }}
+                onClick={() => onAddQuickHolidayBranch(node)}
+              >
+                <Sparkles size={13} />
+                공휴일(holiday) 분기 바로 추가
+              </button>
             )}
+          </div>
+        )}
 
-            {/* Link scenario */}
+        {/* Memo (Universal) */}
+        <section>
+          <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 5 }}>
+            {tk === 40 ? '메모 내용' : '노드 설명 (메모)'}
+          </label>
+          {tk === 40 ? (
+            <textarea
+              className="studio-input"
+              rows={4}
+              style={{ width: '100%', height: 'auto', padding: 9 }}
+              value={memoDraft}
+              onChange={(e) => setMemoDraft(e.target.value)}
+              onBlur={() => {
+                if (memoDraft.trim() !== node.memo) {
+                  commit((d) => {
+                    d.memo = memoDraft.trim();
+                  }, `[${node.key}] 메모 수정`);
+                }
+              }}
+              placeholder="메모 내용 입력"
+            />
+          ) : (
+            <input
+              type="text"
+              className="studio-input"
+              style={{ width: '100%' }}
+              value={memoDraft}
+              onChange={(e) => setMemoDraft(e.target.value)}
+              onBlur={() => {
+                if (memoDraft.trim() !== node.memo) {
+                  commit((d) => {
+                    d.memo = memoDraft.trim();
+                  }, `[${node.key}] 설명 수정`);
+                }
+              }}
+              placeholder="간략 설명 (선택)"
+            />
+          )}
+        </section>
+
+        {/* === NODE-TYPE SPECIFIC ESSENTIALS === */}
+
+        {/* START4 (0): Global ERR defaults */}
+        {tk === 0 && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                  기본 입력 대기(초)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  className="studio-input mono"
+                  style={{ width: '100%' }}
+                  value={node.properties.ERR?.ErrMaxTime || '5'}
+                  onChange={(e) =>
+                    commit((d) => {
+                      d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxTime: e.target.value };
+                    }, '기본 입력 대기시간 수정')
+                  }
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                  기본 재시도 횟수
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  className="studio-input mono"
+                  style={{ width: '100%' }}
+                  value={node.properties.ERR?.ErrMaxCount || '3'}
+                  onChange={(e) =>
+                    commit((d) => {
+                      d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxCount: e.target.value };
+                    }, '기본 재시도 횟수 수정')
+                  }
+                />
+              </div>
+            </div>
+            {renderVoiceList('ErrInput', '전역 오입력 안내 (ErrInput)', node.voices.filter((v) => v.source_field === 'ErrInput'))}
+            {renderVoiceList('ErrTimeOver', '전역 미입력 안내 (ErrTimeOver)', node.voices.filter((v) => v.source_field === 'ErrTimeOver'))}
+            {renderVoiceList('ErrCountOver', '전역 횟수초과 안내 (ErrCountOver)', node.voices.filter((v) => v.source_field === 'ErrCountOver'))}
+          </section>
+        )}
+
+        {/* Voice list (PLAYVOICE, FLOWDTMF, INPUTDTMF, CALLEND, CALLTRANS, PLAYMOBILE) */}
+        {hasVoiceSection && renderVoiceList('SelectVoice', '안내 음성 · TTS', selectVoices)}
+
+        {/* INPUTDTMF (3) Essentials */}
+        {tk === 3 && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                입력 저장 변수
+              </label>
+              <input
+                type="text"
+                list="wise-node-vars"
+                className="studio-input mono"
+                style={{ width: '100%' }}
+                value={varNameDraft}
+                onChange={(e) => setVarNameDraft(e.target.value)}
+                onBlur={() =>
+                  commit((d) => {
+                    d.properties.INPUTDTMF = { ...(d.properties.INPUTDTMF || {}), VarName: varNameDraft.trim() };
+                  }, `[${node.key}] 입력 변수 수정`)
+                }
+                placeholder="예: input_jumin"
+              />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                  자리수 (VarLength)
+                </label>
+                <input
+                  type="text"
+                  className="studio-input mono"
+                  style={{ width: '100%' }}
+                  value={varLenDraft}
+                  onChange={(e) => setVarLenDraft(e.target.value)}
+                  onBlur={() =>
+                    commit((d) => {
+                      d.properties.INPUTDTMF = { ...(d.properties.INPUTDTMF || {}), VarLength: varLenDraft.trim() };
+                    }, `[${node.key}] 자리수 수정`)
+                  }
+                  placeholder="예: 10 또는 11|12"
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                  종료키 (EndDigits)
+                </label>
+                <input
+                  type="text"
+                  className="studio-input mono"
+                  style={{ width: '100%' }}
+                  value={endDigitsDraft}
+                  onChange={(e) => setEndDigitsDraft(e.target.value)}
+                  onBlur={() =>
+                    commit((d) => {
+                      d.properties.INPUTDTMF = { ...(d.properties.INPUTDTMF || {}), EndDigits: endDigitsDraft.trim() };
+                    }, `[${node.key}] 종료키 수정`)
+                  }
+                  placeholder="예: #"
+                />
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* CALLTRANS (6) Essentials */}
+        {tk === 6 && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                  전환 번호 (DN / RSI)
+                </label>
+                <input
+                  type="text"
+                  className="studio-input mono"
+                  style={{ width: '100%' }}
+                  value={dnDraft}
+                  onChange={(e) => setDnDraft(e.target.value)}
+                  onBlur={() =>
+                    commit((d) => {
+                      d.transfer_info = { ...(d.transfer_info || {}), dn: dnDraft.trim() };
+                    }, `[${node.key}] 전환 번호 수정`)
+                  }
+                  placeholder="예: 61551"
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                  오류 전환 (ACD)
+                </label>
+                <input
+                  type="text"
+                  className="studio-input mono"
+                  style={{ width: '100%' }}
+                  value={acdDraft}
+                  onChange={(e) => setAcdDraft(e.target.value)}
+                  onBlur={() =>
+                    commit((d) => {
+                      d.transfer_info = { ...(d.transfer_info || {}), acd: acdDraft.trim() };
+                    }, `[${node.key}] ACD 수정`)
+                  }
+                  placeholder="예: 61551"
+                />
+              </div>
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                UUI 코드 (PopData)
+              </label>
+              <select
+                className="studio-select mono"
+                style={{ width: '100%' }}
+                value={node.transfer_info?.pop_data || ''}
+                onChange={(e) =>
+                  commit((d) => {
+                    d.transfer_info = { ...(d.transfer_info || {}), pop_data: e.target.value };
+                  }, `[${node.key}] UUI 코드 변경`)
+                }
+              >
+                <option value="">(UUI 미전송)</option>
+                {masters.uuis.map((u) => (
+                  <option key={u.code} value={u.code}>
+                    {u.code} · {u.name}
+                  </option>
+                ))}
+                {node.transfer_info?.pop_data &&
+                  !masters.uuis.some((u) => u.code === node.transfer_info?.pop_data) && (
+                    <option value={node.transfer_info.pop_data}>{node.transfer_info.pop_data} (현재값)</option>
+                  )}
+              </select>
+            </div>
+          </section>
+        )}
+
+        {/* LINKSCENARIO (10) Essentials */}
+        {tk === 10 && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>연결 대상 시나리오 (.vxml)</label>
+            <input
+              type="text"
+              list="wise-scenario-files"
+              className="studio-input mono"
+              style={{ width: '100%' }}
+              value={linkFileDraft}
+              onChange={(e) => setLinkFileDraft(e.target.value)}
+              onBlur={() =>
+                commit((d) => {
+                  d.link_scenario = linkFileDraft.trim();
+                }, `[${node.key}] 연결 시나리오 수정`)
+              }
+              placeholder="예: 1-2.vxml"
+            />
+            <datalist id="wise-scenario-files">
+              {masters.scenarioFiles.map((sf) => (
+                <option key={sf.file} value={sf.file}>
+                  {sf.label}
+                </option>
+              ))}
+            </datalist>
             {node.link_scenario && (
-              <section>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>연결 시나리오</div>
-                <button
-                  type="button"
-                  className="studio-btn is-primary"
-                  style={{ width: '100%', justifyContent: 'space-between' }}
-                  onClick={() => onJumpScenario(node.link_scenario!)}
-                >
-                  <span className="mono">{node.link_scenario}</span>
-                  <ExternalLink size={14} />
-                </button>
-              </section>
+              <button
+                type="button"
+                className="studio-btn is-sm"
+                style={{ justifyContent: 'space-between' }}
+                onClick={() => onJumpScenario(node.link_scenario!)}
+              >
+                <span className="mono">{node.link_scenario} 열기</span>
+                <ExternalLink size={13} />
+              </button>
             )}
+          </section>
+        )}
 
-            {/* Voices */}
-            {node.voices.length > 0 && (
-              <section>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
-                  음성 · 멘트 ({node.voices.length})
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  {node.voices.map((v, i) => (
+        {/* INPUTVARIABLE (15) Essentials */}
+        {tk === 15 && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
+                변수 할당 ({node.variables.length})
+              </span>
+              <button
+                type="button"
+                className="studio-btn is-sm is-primary"
+                onClick={() =>
+                  commit((d) => {
+                    d.variables = [
+                      ...d.variables,
+                      {
+                        seq: String(d.variables.length + 1),
+                        name: '',
+                        expr: '',
+                        flag1: '1',
+                        flag2: '1',
+                        desc: '값입력',
+                      },
+                    ];
+                  }, `[${node.key}] 변수 행 추가`)
+                }
+              >
+                <Plus size={12} />
+                행 추가
+              </button>
+            </div>
+            {node.variables.length === 0 ? (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 9,
+                  border: '1px dashed var(--border)',
+                  color: 'var(--muted)',
+                  fontSize: 12,
+                  textAlign: 'center',
+                }}
+              >
+                할당된 변수 없음
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                {node.variables.map((v, idx) => {
+                  const mode =
+                    v.flag1 === 'initValueNew' ? 'init' : v.flag1 === 'append' ? 'append' : 'assign';
+                  return (
                     <div
-                      key={i}
+                      key={idx}
                       style={{
-                        padding: '8px 10px',
+                        padding: 8,
                         borderRadius: 9,
                         background: 'var(--surface-alt)',
                         border: '1px solid var(--border)',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: 4,
+                        gap: 6,
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                          <span className="pill pill-muted mono" style={{ fontSize: 10 }}>
-                            {v.source_field}
-                          </span>
-                          {v.record_file_code != null && (
-                            <span className="pill pill-chip mono" style={{ fontSize: 10 }}>
-                              @{v.record_file_code}
-                            </span>
-                          )}
-                        </div>
-                        {v.kind.toLowerCase() === 'file' && v.file_path && (
-                          <button
-                            type="button"
-                            className="studio-btn is-sm is-primary"
-                            onClick={() => onPlayVoice(v.file_path, v.script_text, v.record_file_code)}
-                          >
-                            <Play size={11} fill="currentColor" />
-                            재생
-                          </button>
-                        )}
+                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                        <select
+                          className="studio-select"
+                          style={{ height: 28, fontSize: 11, width: 88, flexShrink: 0 }}
+                          value={mode}
+                          onChange={(e) => {
+                            const m = e.target.value;
+                            commit((d) => {
+                              const row = { ...d.variables[idx] };
+                              if (m === 'init') {
+                                row.flag1 = 'initValueNew';
+                                row.expr = row.expr || row.name;
+                                row.name = '';
+                              } else if (m === 'append') {
+                                row.flag1 = 'append';
+                                row.flag2 = '0';
+                              } else {
+                                row.flag1 = '0';
+                              }
+                              d.variables[idx] = row;
+                            }, `[${node.key}] 변수 연산 변경`);
+                          }}
+                        >
+                          <option value="assign">할당(=)</option>
+                          <option value="append">이어붙임</option>
+                          <option value="init">초기화</option>
+                        </select>
+                        <input
+                          type="text"
+                          list="wise-node-vars"
+                          className="studio-input mono"
+                          style={{ height: 28, fontSize: 11.5, flex: 1, minWidth: 0 }}
+                          defaultValue={mode === 'init' ? v.expr : v.name}
+                          key={`vn-${idx}-${v.name}-${v.flag1}`}
+                          placeholder="변수명"
+                          onBlur={(e) => {
+                            const val = e.target.value.trim();
+                            if ((mode === 'init' ? v.expr : v.name) === val) return;
+                            commit((d) => {
+                              const row = { ...d.variables[idx] };
+                              if (mode === 'init') row.expr = val;
+                              else row.name = val;
+                              d.variables[idx] = row;
+                            }, `[${node.key}] 변수명 수정`);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="studio-btn is-sm is-icon"
+                          style={{ height: 26, width: 26, color: 'var(--err-fg)', flexShrink: 0 }}
+                          onClick={() =>
+                            commit((d) => {
+                              d.variables = d.variables.filter((_, i) => i !== idx);
+                            }, `[${node.key}] 변수 행 삭제`)
+                          }
+                        >
+                          <Trash2 size={11} />
+                        </button>
                       </div>
-                      <div className="mono" style={{ fontSize: 11.5, wordBreak: 'break-all' }}>
-                        {v.file_path || v.var_name}
-                      </div>
-                      {v.script_text && (
-                        <div style={{ fontSize: 12, color: 'var(--text)', lineHeight: 1.45, display: 'flex', gap: 5 }}>
-                          <Volume2 size={13} style={{ flexShrink: 0, marginTop: 2, color: 'var(--primary)' }} />
-                          <span>{v.script_text}</span>
-                        </div>
+                      {mode !== 'init' && (
+                        <input
+                          type="text"
+                          list="wise-node-vars"
+                          className="studio-input mono"
+                          style={{ height: 28, fontSize: 11.5, width: '100%' }}
+                          defaultValue={v.expr}
+                          key={`ve-${idx}-${v.expr}`}
+                          placeholder="값 또는 수식 (예: 73001, ANI, TRIM(var), plus(x))"
+                          onBlur={(e) => {
+                            const val = e.target.value.trim();
+                            if (v.expr === val) return;
+                            commit((d) => {
+                              d.variables[idx] = { ...d.variables[idx], expr: val };
+                            }, `[${node.key}] 변수 값 수정`);
+                          }}
+                        />
                       )}
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Transfer Info */}
-            {node.transfer_info && (
-              <section>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
-                  콜전환 (CALLTANS)
-                </div>
-                <div className="studio-table-wrap">
-                  <table className="studio-table">
-                    <tbody>
-                      {Object.entries(node.transfer_info).map(([k, val]) => (
-                        <tr key={k}>
-                          <td className="mono" style={{ fontWeight: 600, color: 'var(--muted)', width: 120 }}>
-                            {k}
-                          </td>
-                          <td className="mono">{val || '-'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            )}
-
-            {/* Variables */}
-            {node.variables.length > 0 && (
-              <section>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
-                  변수 할당 ({node.variables.length})
-                </div>
-                <div className="studio-table-wrap">
-                  <table className="studio-table">
-                    <thead>
-                      <tr>
-                        <th>변수</th>
-                        <th>값 / 수식</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {node.variables.map((v, i) => (
-                        <tr key={i}>
-                          <td className="mono" style={{ fontWeight: 600 }}>
-                            {v.flag1 === 'initValueNew' ? v.expr : v.name}
-                          </td>
-                          <td className="mono">{v.flag1 === 'initValueNew' ? '(빈값 초기화)' : v.expr}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            )}
-
-            {/* Outgoing Branches */}
-            {outgoingEdges.length > 0 && (
-              <section>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
-                  분기 연결 ({outgoingEdges.length})
-                </div>
-                <div className="studio-table-wrap">
-                  <table className="studio-table">
-                    <thead>
-                      <tr>
-                        <th>조건 / 라벨</th>
-                        <th>대상</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {outgoingEdges.map((e) => (
-                        <tr key={e.id}>
-                          <td>
-                            <div style={{ fontWeight: 600 }}>{e.label}</div>
-                            {e.condition_expr && (
-                              <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                                {e.condition_expr}
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className="studio-btn is-sm mono"
-                              onClick={() => onFocusNode(e.target)}
-                            >
-                              #{e.target}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            )}
-
-            {/* Raw structured component properties */}
-            {Object.keys(node.properties).length > 0 && (
-              <section>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
-                  컴포넌트 상세 속성
-                </div>
-                {Object.entries(node.properties).map(([secName, kv]) => {
-                  const nonEmpty = Object.entries(kv).filter(([, val]) => val !== '');
-                  if (nonEmpty.length === 0) return null;
-                  return (
-                    <div key={secName} style={{ marginBottom: 8 }}>
-                      <div className="mono" style={{ fontSize: 11, fontWeight: 700, color: 'var(--primary)', marginBottom: 4 }}>
-                        &lt;{secName}&gt;
-                      </div>
-                      <div className="studio-table-wrap">
-                        <table className="studio-table">
-                          <tbody>
-                            {nonEmpty.map(([k, val]) => (
-                              <tr key={k}>
-                                <td className="mono" style={{ color: 'var(--muted)', width: 130, fontSize: 11.5 }}>
-                                  {k}
-                                </td>
-                                <td className="mono" style={{ fontSize: 11.5, wordBreak: 'break-all' }}>
-                                  {val}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
                     </div>
                   );
                 })}
-              </section>
+              </div>
             )}
-          </>
+          </section>
         )}
 
-        {tab === 'xml' && <pre className="code-console">{node.raw_xml}</pre>}
-
-        {tab === 'vxml' && (
-          <pre className="code-console">
-            {compiledFormVxml ||
-              (node.is_orphan
-                ? '<!-- 고아 노드: VXML 컴파일 시 자동 제외 -->'
-                : node.is_memo
-                ? '<!-- 메모 노드: VXML 미생성 -->'
-                : '<!-- 시작/비실행 노드 -->')}
-          </pre>
+        {/* SERVERTCPIP (13) Essentials */}
+        {tk === 13 && (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {(['send_packet', 'recv_packet'] as const).map((pField) => {
+              const sc = (node.server_comm || {}) as Record<string, any>;
+              const curCode = sc[pField]?.packet_code || '';
+              return (
+                <div key={pField}>
+                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                    {pField === 'send_packet' ? '송신 패킷' : '수신 패킷'}
+                  </label>
+                  <select
+                    className="studio-select mono"
+                    style={{ width: '100%' }}
+                    value={curCode}
+                    onChange={(e) => {
+                      const code = e.target.value;
+                      const found = masters.packets.find((p) => p.code === code);
+                      commit((d) => {
+                        const prevSc = (d.server_comm || {}) as Record<string, any>;
+                        d.server_comm = {
+                          ...prevSc,
+                          [pField]: code ? { packet_code: code, name: found?.name || code, id: code } : null,
+                        };
+                      }, `[${node.key}] 패킷 변경`);
+                    }}
+                  >
+                    <option value="">(미선택)</option>
+                    {masters.packets.map((p) => (
+                      <option key={p.code} value={p.code}>
+                        {p.code} · {p.name}
+                      </option>
+                    ))}
+                    {curCode && !masters.packets.some((p) => p.code === curCode) && (
+                      <option value={curCode}>{curCode} (현재값)</option>
+                    )}
+                  </select>
+                </div>
+              );
+            })}
+          </section>
         )}
+
+        {/* LINKCOMPONENT (14) Essentials */}
+        {tk === 14 && (
+          <section style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: 8 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                대상 시나리오
+              </label>
+              <input
+                type="text"
+                className="studio-input mono"
+                style={{ width: '100%' }}
+                defaultValue={node.link_component?.scenario_file || ''}
+                onBlur={(e) =>
+                  commit((d) => {
+                    d.link_component = { ...(d.link_component || {}), scenario_file: e.target.value.trim() };
+                  }, `[${node.key}] 컴포넌트 대상 수정`)
+                }
+                placeholder="2-8.vxml"
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                노드 ID
+              </label>
+              <input
+                type="text"
+                className="studio-input mono"
+                style={{ width: '100%' }}
+                defaultValue={node.link_component?.component_index || ''}
+                onBlur={(e) =>
+                  commit((d) => {
+                    d.link_component = { ...(d.link_component || {}), component_index: e.target.value.trim() };
+                  }, `[${node.key}] 컴포넌트 인덱스 수정`)
+                }
+                placeholder="12"
+              />
+            </div>
+          </section>
+        )}
+
+        {/* INPUTVXML (38) Essentials */}
+        {tk === 38 && (
+          <section>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 5 }}>
+              사용자 VXML 코드
+            </label>
+            <textarea
+              className="code-console"
+              rows={7}
+              style={{ width: '100%', resize: 'vertical' }}
+              value={userVxmlDraft}
+              onChange={(e) => setUserVxmlDraft(e.target.value)}
+              onBlur={() => {
+                if (userVxmlDraft !== (node.user_vxml || '')) {
+                  commit((d) => {
+                    d.user_vxml = userVxmlDraft;
+                  }, `[${node.key}] 유저 VXML 수정`);
+                }
+              }}
+            />
+          </section>
+        )}
+
+        {/* PLAYMOBILE (45) Essentials */}
+        {tk === 45 && (
+          <section>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 5 }}>
+              보이는ARS 화면 경로
+            </label>
+            <input
+              type="text"
+              className="studio-input mono"
+              style={{ width: '100%' }}
+              value={mobileTplDraft}
+              onChange={(e) => setMobileTplDraft(e.target.value)}
+              onBlur={() =>
+                commit((d) => {
+                  d.mobile_play = { ...(d.mobile_play || {}), template_file: mobileTplDraft.trim() };
+                }, `[${node.key}] 모바일 경로 수정`)
+              }
+              placeholder="#/index"
+            />
+          </section>
+        )}
+
+        {/* SERVERMOBILE (46) Essentials */}
+        {tk === 46 && (
+          <section>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+              모바일 수신 패킷
+            </label>
+            <select
+              className="studio-select mono"
+              style={{ width: '100%' }}
+              value={((node.mobile_server || {}) as Record<string, any>).recv_packet?.packet_code || ''}
+              onChange={(e) => {
+                const code = e.target.value;
+                const found = masters.packets.find((p) => p.code === code);
+                commit((d) => {
+                  const prev = (d.mobile_server || {}) as Record<string, any>;
+                  d.mobile_server = {
+                    ...prev,
+                    recv_packet: code ? { packet_code: code, name: found?.name || code, id: code } : null,
+                  };
+                }, `[${node.key}] 모바일 패킷 변경`);
+              }}
+            >
+              <option value="">(미선택)</option>
+              {masters.packets.map((p) => (
+                <option key={p.code} value={p.code}>
+                  {p.code} · {p.name}
+                </option>
+              ))}
+            </select>
+          </section>
+        )}
+
+        {/* Outgoing Branches (clickable to edit directly in EdgeInspector) */}
+        {outgoingEdges.length > 0 && (
+          <section>
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
+              나가는 분기 ({outgoingEdges.length})
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {outgoingEdges.map((e) => (
+                <div
+                  key={e.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 6,
+                    padding: '6px 9px',
+                    borderRadius: 8,
+                    background: 'var(--surface-alt)',
+                    border: '1px solid var(--border)',
+                    opacity: e.enabled ? 1 : 0.45,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectEdge(e.id)}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--text)',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  >
+                    <div style={{ fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {e.label}
+                    </div>
+                    {e.condition_expr && (
+                      <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {e.condition_expr}
+                      </div>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="studio-btn is-sm mono"
+                    style={{ height: 24, padding: '0 7px' }}
+                    onClick={() => onFocusNode(e.target)}
+                  >
+                    #{e.target}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* === PROGRESSIVE DISCLOSURE ACCORDIONS (ALL COLLAPSED BY DEFAULT) === */}
+
+        {/* 1. Playback / ERR / Transfer / Server fine-grained options */}
+        {(hasVoiceSection || tk === 13) && (
+          <AccordionSection title="세부 옵션">
+            {hasVoiceSection && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                {[
+                  { key: 'ClearDTMF', label: '버퍼 초기화(Clear)' },
+                  { key: 'BargeinDTMF', label: '키 끼어들기(Bargein)' },
+                  { key: 'BargeinSwitch', label: '스위치 끼어들기' },
+                  { key: 'Async', label: '비동기 재생(Async)' },
+                ].map((opt) => {
+                  const checked = (node.properties.PLAYVOICE?.[opt.key] || '0') === '1';
+                  return (
+                    <label key={opt.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          commit((d) => {
+                            d.properties.PLAYVOICE = {
+                              ...(d.properties.PLAYVOICE || {}),
+                              [opt.key]: e.target.checked ? '1' : '0',
+                            };
+                          }, `[${node.key}] ${opt.key} 변경`)
+                        }
+                      />
+                      {opt.label}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            {(tk === 2 || tk === 3) && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
+                    대기시간(초)
+                  </label>
+                  <input
+                    type="number"
+                    className="studio-input mono"
+                    style={{ width: '100%', height: 30 }}
+                    value={node.properties.ERR?.ErrMaxTime || '5'}
+                    onChange={(e) =>
+                      commit((d) => {
+                        d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxTime: e.target.value };
+                      }, `[${node.key}] 대기시간 수정`)
+                    }
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
+                    재시도 횟수
+                  </label>
+                  <input
+                    type="number"
+                    className="studio-input mono"
+                    style={{ width: '100%', height: 30 }}
+                    value={node.properties.ERR?.ErrMaxCount || '3'}
+                    onChange={(e) =>
+                      commit((d) => {
+                        d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxCount: e.target.value };
+                      }, `[${node.key}] 재시도 횟수 수정`)
+                    }
+                  />
+                </div>
+              </div>
+            )}
+
+            {tk === 6 && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
+                    전환 방식
+                  </label>
+                  <select
+                    className="studio-select"
+                    style={{ width: '100%', height: 30 }}
+                    value={node.transfer_info?.transfer_mode || '1'}
+                    onChange={(e) =>
+                      commit((d) => {
+                        d.transfer_info = { ...(d.transfer_info || {}), transfer_mode: e.target.value };
+                      }, `[${node.key}] 전환 방식 수정`)
+                    }
+                  >
+                    <option value="1">blind</option>
+                    <option value="0">bridge</option>
+                    <option value="2">consultation</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
+                    UUI 구분자
+                  </label>
+                  <input
+                    type="text"
+                    className="studio-input mono"
+                    style={{ width: '100%', height: 30 }}
+                    value={node.transfer_info?.uui_token || '|'}
+                    onChange={(e) =>
+                      commit((d) => {
+                        d.transfer_info = { ...(d.transfer_info || {}), uui_token: e.target.value };
+                      }, `[${node.key}] UUI 토큰 수정`)
+                    }
+                  />
+                </div>
+              </div>
+            )}
+
+            {tk === 13 && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
+                    타임아웃(초)
+                  </label>
+                  <input
+                    type="number"
+                    className="studio-input mono"
+                    style={{ width: '100%', height: 30 }}
+                    value={String((node.server_comm as Record<string, any>)?.timeout || '15')}
+                    onChange={(e) =>
+                      commit((d) => {
+                        d.server_comm = { ...(d.server_comm || {}), timeout: e.target.value };
+                      }, `[${node.key}] 타임아웃 수정`)
+                    }
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
+                    수신 길이 타입
+                  </label>
+                  <select
+                    className="studio-select mono"
+                    style={{ width: '100%', height: 30 }}
+                    value={String((node.server_comm as Record<string, any>)?.recv_length_type || '1')}
+                    onChange={(e) =>
+                      commit((d) => {
+                        d.server_comm = { ...(d.server_comm || {}), recv_length_type: e.target.value };
+                      }, `[${node.key}] 수신 타입 수정`)
+                    }
+                  >
+                    <option value="1">STR</option>
+                    <option value="2">FIX</option>
+                  </select>
+                </div>
+              </div>
+            )}
+          </AccordionSection>
+        )}
+
+        {/* 2. Service Code & CTI Trace (only when non-table-only) */}
+        {![4, 8, 9, 40].includes(tk) && (
+          <AccordionSection title="서비스코드 · CTI" badge={node.common.itemservicecode || undefined}>
+            <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: 8 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
+                  서비스코드
+                </label>
+                <input
+                  type="text"
+                  list="wise-service-codes"
+                  className="studio-input mono"
+                  style={{ width: '100%', height: 30 }}
+                  value={svcCodeDraft}
+                  onChange={(e) => {
+                    const code = e.target.value;
+                    setSvcCodeDraft(code);
+                    const hit = masters.serviceCodes.find((s) => s.code === code.trim());
+                    if (hit) setSvcNameDraft(hit.name);
+                  }}
+                  onBlur={() =>
+                    commit((d) => {
+                      d.common = {
+                        ...d.common,
+                        itemservicecode: svcCodeDraft.trim(),
+                        itemservicename: svcNameDraft.trim(),
+                      };
+                    }, `[${node.key}] 서비스코드 수정`)
+                  }
+                  placeholder="예: 73001"
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
+                  서비스명
+                </label>
+                <input
+                  type="text"
+                  className="studio-input"
+                  style={{ width: '100%', height: 30 }}
+                  value={svcNameDraft}
+                  onChange={(e) => setSvcNameDraft(e.target.value)}
+                  onBlur={() =>
+                    commit((d) => {
+                      d.common = {
+                        ...d.common,
+                        itemservicecode: svcCodeDraft.trim(),
+                        itemservicename: svcNameDraft.trim(),
+                      };
+                    }, `[${node.key}] 서비스명 수정`)
+                  }
+                />
+              </div>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={node.common.itemLocationMemory === '1'}
+                onChange={(e) =>
+                  commit((d) => {
+                    d.common = { ...d.common, itemLocationMemory: e.target.checked ? '1' : '0' };
+                  }, `[${node.key}] 위치 기억 변경`)
+                }
+              />
+              이전 위치 기억 (memory="true")
+            </label>
+            <datalist id="wise-service-codes">
+              {masters.serviceCodes.map((s) => (
+                <option key={s.code} value={s.code}>
+                  {s.name}
+                </option>
+              ))}
+            </datalist>
+          </AccordionSection>
+        )}
+
+        {/* 3. Compiled VXML & Raw XML Escape Hatch */}
+        <AccordionSection title="고급 · VXML / 원본 XML">
+          {compiledFormVxml && (
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>컴파일 VXML</div>
+              <pre className="code-console" style={{ maxHeight: 190, margin: 0 }}>
+                {compiledFormVxml}
+              </pre>
+            </div>
+          )}
+          {![4, 8, 9].includes(tk) && (
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                원본 컴포넌트 XML (직접 편집)
+              </div>
+              <textarea
+                className="code-console"
+                rows={6}
+                style={{ width: '100%', resize: 'vertical' }}
+                value={rawOverrideDraft}
+                onChange={(e) => setRawOverrideDraft(e.target.value)}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="studio-btn is-sm"
+                  onClick={() =>
+                    commit((d) => {
+                      d.raw_xml_override = rawOverrideDraft;
+                    }, `[${node.key}] Raw XML 직접 적용`)
+                  }
+                >
+                  Raw XML 적용
+                </button>
+              </div>
+            </div>
+          )}
+        </AccordionSection>
+
+        <datalist id="wise-node-vars">
+          {masters.variables.slice(0, 250).map((vn) => (
+            <option key={vn} value={vn} />
+          ))}
+        </datalist>
       </div>
+
+      {/* Voice / TTS Picker Modal */}
+      {voicePickerField && (
+        <VoicePickerModal
+          siteCode={siteCode}
+          voicesCatalog={masters.voices}
+          variables={masters.variables}
+          sourceField={voicePickerField}
+          onPlayVoice={onPlayVoice}
+          onClose={() => setVoicePickerField(null)}
+          onSelect={(newVoice) => {
+            const cur = node.voices.filter((v) => v.source_field === voicePickerField);
+            updateVoicesForField(voicePickerField, [...cur, newVoice], `[${node.key}] 음성 추가`);
+          }}
+        />
+      )}
     </aside>
   );
 };

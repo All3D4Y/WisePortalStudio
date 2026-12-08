@@ -190,6 +190,53 @@ def run_batch_scan(
     return report
 
 
+@router.get("/{site_code}/{scenario_code}/backups")
+def list_scenario_backups(
+    site_code: int,
+    scenario_code: int,
+    limit: int = Query(default=60, ge=1, le=200),
+    _user: User = Depends(get_current_user),
+):
+    return studio_service.list_scenario_backups(site_code=site_code, scenario_code=scenario_code, limit=limit)
+
+
+@router.get("/{site_code}/{scenario_code}/backups/{backup_name}")
+def load_scenario_backup_snapshot(
+    site_code: int,
+    scenario_code: int,
+    backup_name: str,
+    server_code: int = Query(default=0, ge=0, le=255),
+    _user: User = Depends(get_current_user),
+):
+    try:
+        return studio_service.load_backup_snapshot(
+            site_code=site_code,
+            scenario_code=scenario_code,
+            backup_name=backup_name,
+            server_code=server_code,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except DsProtocolError as exc:
+        raise HTTPException(status_code=404, detail=f"백업 스냅샷을 찾을 수 없습니다: {exc}")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"백업 로드 오류: {exc}")
+
+
+@router.get("/{site_code}/{scenario_code}/servers-status")
+def compare_scenario_servers(
+    site_code: int,
+    scenario_code: int,
+    force_refresh: bool = Query(default=True),
+    _user: User = Depends(get_current_user),
+):
+    return studio_service.compare_scenario_servers(
+        site_code=site_code,
+        scenario_code=scenario_code,
+        force_refresh=force_refresh,
+    )
+
+
 @router.get("/{site_code}/{scenario_code}")
 def get_scenario_detail(
     site_code: int,
