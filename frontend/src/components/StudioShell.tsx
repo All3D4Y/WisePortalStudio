@@ -142,7 +142,7 @@ export const StudioShell: React.FC = () => {
           : prev
       );
       toast.push(
-        next ? 'info' : 'ok',
+        next ? 'ok' : 'warn',
         next
           ? '테스트 모드 ON — IVR#TEST만 배포 허용 (운영 서버 · Oracle 쓰기 차단)'
           : '테스트 모드 OFF — 운영 배포 및 Oracle 반영이 개방되었습니다.'
