@@ -199,9 +199,37 @@ class GoogleTtsService:
         try:
             body = resp.json()
             err = body.get("error") or {}
-            msg = err.get("message") or resp.text[:220]
-            status = err.get("status") or f"HTTP {resp.status_code}"
-            return f"Google TTS 오류 ({status}): {msg}"
+            msg = str(err.get("message") or resp.text[:220]).strip()
+            status = str(err.get("status") or f"HTTP {resp.status_code}")
+            reasons: List[str] = []
+            meta_hints: List[str] = []
+            for d in err.get("details") or []:
+                if not isinstance(d, dict):
+                    continue
+                if d.get("reason"):
+                    reasons.append(str(d["reason"]))
+                meta = d.get("metadata")
+                if isinstance(meta, dict):
+                    for k in ("service", "consumer", "ip", "referer"):
+                        if meta.get(k):
+                            meta_hints.append(f"{k}={meta[k]}")
+
+            reason_str = "/".join(dict.fromkeys(reasons))
+            guide = ""
+            if "BILLING_DISABLED" in reasons:
+                guide = " → GCP 콘솔 [결제]에서 프로젝트에 결제 계정을 연결해 주세요(무료 한도 내 $0)."
+            elif "SERVICE_DISABLED" in reasons:
+                guide = " → GCP 콘솔 [API 및 서비스 > 라이브러리]에서 'Cloud Text-to-Speech API'를 [사용]으로 켜주세요."
+            elif "API_KEY_IP_ADDRESS_BLOCKED" in reasons:
+                guide = " → API 키 [애플리케이션 제한사항]에 서버 외부 IP를 허용하거나 '없음'으로 변경해 주세요."
+            elif "API_KEY_HTTP_REFERRER_BLOCKED" in reasons:
+                guide = " → 서버 호출은 HTTP 리퍼러가 없으므로 API 키 [애플리케이션 제한사항]을 '없음' 또는 IP 제한으로 변경해 주세요."
+            elif "API_KEY_SERVICE_BLOCKED" in reasons:
+                guide = " → API 키 [API 제한사항]에 'Cloud Text-to-Speech API'를 추가해 주세요."
+
+            code_part = f"{status}/{reason_str}" if reason_str else status
+            extra = f" [{', '.join(meta_hints)}]" if meta_hints else ""
+            return f"Google TTS 오류 ({code_part}): {msg}{extra}{guide}"
         except Exception:
             return f"Google TTS HTTP {resp.status_code}: {resp.text[:220]}"
 
@@ -217,7 +245,8 @@ class GoogleTtsService:
         with httpx.Client(timeout=12.0) as client:
             resp = client.get(
                 f"{GOOGLE_TTS_BASE}/voices",
-                params={"languageCode": "ko-KR", "key": api_key},
+                params={"languageCode": "ko-KR"},
+                headers={"X-Goog-Api-Key": api_key},
             )
         if resp.status_code != 200:
             raise ValueError(self._parse_google_error(resp))
@@ -404,7 +433,7 @@ class GoogleTtsService:
             with httpx.Client(timeout=20.0) as client:
                 resp = client.post(
                     f"{GOOGLE_TTS_BASE}/text:synthesize",
-                    params={"key": api_key},
+                    headers={"X-Goog-Api-Key": api_key},
                     json=body,
                 )
             if resp.status_code != 200:
