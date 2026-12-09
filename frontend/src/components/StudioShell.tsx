@@ -52,14 +52,14 @@ const NAV_GROUPS: NavGroup[] = [
     title: '시나리오 · 음성',
     items: [
       { id: 'scenarios', label: '시나리오 뷰어', icon: Workflow },
-      { id: 'voices', label: '음성 · 역추적', icon: Volume2 },
+      { id: 'voices', label: '멘트 변경', icon: Volume2 },
       { id: 'analyzer', label: '스캔 · 골든 테스트', icon: BarChart3 },
     ],
   },
   {
     title: '휴일 · 마스터',
     items: [
-      { id: 'holidays', label: '휴일 매트릭스', icon: CalendarDays },
+      { id: 'holidays', label: '휴일', icon: CalendarDays },
       { id: 'masters', label: '마스터 조회', icon: Database },
     ],
   },

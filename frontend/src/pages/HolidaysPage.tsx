@@ -69,7 +69,7 @@ export const HolidaysPage: React.FC = () => {
       try {
         setData(await api.holidayMatrix(y));
       } catch (err) {
-        toast.push('err', err instanceof Error ? err.message : '휴일 매트릭스 조회 실패');
+        toast.push('err', err instanceof Error ? err.message : '휴일 조회 실패');
       } finally {
         setLoading(false);
       }
@@ -232,7 +232,7 @@ export const HolidaysPage: React.FC = () => {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
         <div className="studio-subheader-title">
-          <span style={{ fontWeight: 800, fontSize: 15 }}>휴일 매트릭스</span>
+          <span style={{ fontWeight: 800, fontSize: 15.5, letterSpacing: '-0.02em' }}>휴일</span>
           {data?.oracle_connected && (
             <span className="pill pill-chip mono">
               {data.year}년 · {kpis.dates}일 · {data.sites.length}사이트

@@ -127,7 +127,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
         <div className="studio-subheader-title">
-          <span style={{ fontWeight: 800, fontSize: 15 }}>음성 · 역추적</span>
+          <span style={{ fontWeight: 800, fontSize: 15.5, letterSpacing: '-0.02em' }}>멘트 변경</span>
           {subTab === 'catalog' && data && (
             <span className="pill pill-chip mono">
               {filtered.length.toLocaleString()} / {data.total.toLocaleString()}건
@@ -143,7 +143,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
               value: 'catalog',
               label: (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Volume2 size={12} /> 음성 카탈로그
+                  <Volume2 size={12} /> 음성
                 </span>
               ),
             },
@@ -151,7 +151,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
               value: 'tts',
               label: (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Mic size={12} /> 구글 TTS 테스트
+                  <Mic size={12} /> TTS
                 </span>
               ),
             },

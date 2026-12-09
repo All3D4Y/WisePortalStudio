@@ -202,7 +202,7 @@ export const AdminUsersPage: React.FC = () => {
             <div>
               <span className="pill pill-ok mono">EDITOR</span>
               <div style={{ color: 'var(--muted)', marginTop: 5, lineHeight: 1.45 }}>
-                시나리오 편집·프리셋·전수 스캔, 음성 카탈로그·TTS 생성, 휴일 매트릭스 편집
+                시나리오 편집·프리셋·전수 스캔, 음성·TTS 생성, 휴일 편집
               </div>
             </div>
             <div>
