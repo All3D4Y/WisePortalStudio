@@ -3,9 +3,11 @@ import {
   BookmarkPlus,
   ChevronDown,
   ChevronUp,
+  Clock,
   Code2,
   Download,
   KeyRound,
+  ListMusic,
   Mic,
   Play,
   RefreshCw,
@@ -13,7 +15,6 @@ import {
   Sparkles,
   Trash2,
   Volume2,
-  X,
 } from 'lucide-react';
 import { api, buildTtsAudioUrl } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
@@ -51,6 +52,16 @@ const TIER_GROUP_ORDER = [
   { tier: 'chirp3_hd', label: 'Chirp 3: HD (최신 자연음성 · 무료 1M)' },
 ];
 
+interface ActivePlayerTrack {
+  cacheKey: string;
+  title: string;
+  voiceName: string;
+  durationSec: number;
+  vceBytesLen: number;
+  sourceKind: 'result' | 'clip';
+  clipId?: number;
+}
+
 function formatCompactCount(n: number): string {
   if (n >= 1_000_000) {
     return `${Number((n / 1_000_000).toFixed(1))}M`;
@@ -77,21 +88,21 @@ export const TtsStudioPanel: React.FC = () => {
   const [clips, setClips] = useState<TtsClipDto[]>([]);
   const [loadingInit, setLoadingInit] = useState(true);
 
-  // Progressive Disclosure toggles — everything secondary starts tucked away cleanly!
+  // Progressive Disclosure toggles
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
   const [keyEditorOpen, setKeyEditorOpen] = useState(false);
   const [samplesOpen, setSamplesOpen] = useState(false);
   const [ssmlToolsOpen, setSsmlToolsOpen] = useState(false);
   const [audioOptionsOpen, setAudioOptionsOpen] = useState(false);
   const [saveClipFormOpen, setSaveClipFormOpen] = useState(false);
-  const [clipsOpen, setClipsOpen] = useState(false);
+  const [clipsMenuOpen, setClipsMenuOpen] = useState(false);
 
   // API key form (ADMIN)
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [savingKey, setSavingKey] = useState(false);
   const [loadingVoices, setLoadingVoices] = useState(false);
 
-  // Synthesis controls
+  // Synthesis controls (Default: ko-KR-Standard-A)
   const [scriptText, setScriptText] = useState(SAMPLE_PROMPTS[0].text);
   const [voiceName, setVoiceName] = useState('ko-KR-Standard-A');
   const [speakingRate, setSpeakingRate] = useState(1.0);
@@ -99,24 +110,20 @@ export const TtsStudioPanel: React.FC = () => {
   const [telephonyOpt, setTelephonyOpt] = useState(true);
   const [synthesizing, setSynthesizing] = useState(false);
 
-  // Active preview & A/B toggle ('ivr' = real 8kHz G.711 A-law .vce | 'orig' = 8kHz PCM WAV)
+  // Latest synthesis result & unified docked player state
   const [result, setResult] = useState<TtsSynthesizeResponse | null>(null);
+  const [activeTrack, setActiveTrack] = useState<ActivePlayerTrack | null>(null);
   const [previewFmt, setPreviewFmt] = useState<'ivr' | 'orig'>('ivr');
   const [clipTitle, setClipTitle] = useState('');
   const [savingClip, setSavingClip] = useState(false);
 
-  // Controlled single-play audio refs (never relies on DOM autoPlay)
-  const [playingClipId, setPlayingClipId] = useState<number | null>(null);
-  const clipAudioRef = useRef<HTMLAudioElement | null>(null);
+  // Unified single-play audio element ref (never relies on DOM autoPlay)
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const pendingAutoPlayUrlRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const clipsDropupRef = useRef<HTMLDivElement>(null);
 
-  const playPreviewExplicitly = useCallback((url: string) => {
-    if (clipAudioRef.current) {
-      clipAudioRef.current.pause();
-      setPlayingClipId(null);
-    }
+  const playTrackExplicitly = useCallback((url: string) => {
     const el = previewAudioRef.current;
     if (!el) {
       pendingAutoPlayUrlRef.current = url;
@@ -135,9 +142,28 @@ export const TtsStudioPanel: React.FC = () => {
   useEffect(() => {
     const pendingUrl = pendingAutoPlayUrlRef.current;
     if (pendingUrl && previewAudioRef.current) {
-      playPreviewExplicitly(pendingUrl);
+      playTrackExplicitly(pendingUrl);
     }
-  }, [result, previewFmt, playPreviewExplicitly]);
+  }, [activeTrack, previewFmt, playTrackExplicitly]);
+
+  // Close drop-up clips menu on outside click or Escape
+  useEffect(() => {
+    if (!clipsMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (clipsDropupRef.current && !clipsDropupRef.current.contains(e.target as Node)) {
+        setClipsMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setClipsMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [clipsMenuOpen]);
 
   const loadAll = useCallback(async () => {
     setLoadingInit(true);
@@ -164,10 +190,6 @@ export const TtsStudioPanel: React.FC = () => {
   useEffect(() => {
     loadAll();
     return () => {
-      if (clipAudioRef.current) {
-        clipAudioRef.current.pause();
-        clipAudioRef.current.src = '';
-      }
       if (previewAudioRef.current) {
         previewAudioRef.current.pause();
         previewAudioRef.current.src = '';
@@ -262,13 +284,21 @@ export const TtsStudioPanel: React.FC = () => {
       setResult(res);
       setPreviewFmt('ivr');
       setSaveClipFormOpen(false);
-      playPreviewExplicitly(url);
+      setActiveTrack({
+        cacheKey: res.cache_key,
+        title: res.voice_name,
+        voiceName: res.voice_name,
+        durationSec: res.duration_sec,
+        vceBytesLen: res.vce_bytes_len,
+        sourceKind: 'result',
+      });
+      playTrackExplicitly(url);
       setStatus((prev) => (prev ? { ...prev, usage: res.usage } : prev));
       toast.push(
         'ok',
         res.from_cache
-          ? `캐시 적중 · 0자 과금 (${res.duration_sec}초, ${(res.vce_bytes_len / 1024).toFixed(1)}KB .vce)`
-          : `생성 완료 · ${res.char_count}자 (${res.duration_sec}초, ${(res.vce_bytes_len / 1024).toFixed(1)}KB .vce)`
+          ? `캐시 적중 · 0자 과금 (${res.duration_sec}초, ${(res.vce_bytes_len / 1024).toFixed(1)}KB)`
+          : `생성 완료 · ${res.char_count}자 (${res.duration_sec}초, ${(res.vce_bytes_len / 1024).toFixed(1)}KB)`
       );
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : 'TTS 음성 생성 실패');
@@ -313,8 +343,7 @@ export const TtsStudioPanel: React.FC = () => {
       setClips((prev) => [saved, ...prev]);
       setClipTitle('');
       setSaveClipFormOpen(false);
-      setClipsOpen(true);
-      toast.push('ok', `비교 클립 "${saved.title}" 저장 완료`);
+      toast.push('ok', `비교 클립 "${saved.title}" 저장 완료 (7일 후 자동 삭제)`);
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '클립 저장 실패');
     } finally {
@@ -323,35 +352,31 @@ export const TtsStudioPanel: React.FC = () => {
   };
 
   const handlePlaySavedClip = (clip: TtsClipDto) => {
-    if (previewAudioRef.current) {
-      previewAudioRef.current.pause();
-    }
-    if (playingClipId === clip.id && clipAudioRef.current) {
-      clipAudioRef.current.pause();
-      setPlayingClipId(null);
-      return;
-    }
-    if (!clipAudioRef.current) clipAudioRef.current = new Audio();
-    const audio = clipAudioRef.current;
-    audio.onended = () => setPlayingClipId(null);
-    audio.onerror = () => {
-      setPlayingClipId(null);
-      toast.push('err', '오디오 재생 실패 (캐시 만료 시 다시 생성하세요)');
-    };
-    setPlayingClipId(clip.id);
-    audio.src = buildTtsAudioUrl(clip.cache_key, 'ivr');
-    audio.play().catch(() => setPlayingClipId(null));
+    setPreviewFmt('ivr');
+    setActiveTrack({
+      cacheKey: clip.cache_key,
+      title: clip.title,
+      voiceName: clip.voice_name,
+      durationSec: clip.duration_sec,
+      vceBytesLen: clip.vce_bytes_len,
+      sourceKind: 'clip',
+      clipId: clip.id,
+    });
+    playTrackExplicitly(buildTtsAudioUrl(clip.cache_key, 'ivr'));
   };
 
   const handleDeleteClip = async (clipId: number) => {
     try {
       await api.deleteTtsClip(clipId);
       setClips((prev) => prev.filter((c) => c.id !== clipId));
-      if (playingClipId === clipId && clipAudioRef.current) {
-        clipAudioRef.current.pause();
-        setPlayingClipId(null);
+      if (activeTrack?.clipId === clipId) {
+        if (previewAudioRef.current) {
+          previewAudioRef.current.pause();
+          previewAudioRef.current.src = '';
+        }
+        setActiveTrack(null);
       }
-      toast.push('ok', '클립 삭제 완료');
+      toast.push('ok', '비교 클립 삭제 완료');
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '클립 삭제 실패');
     }
@@ -378,6 +403,7 @@ export const TtsStudioPanel: React.FC = () => {
 
   return (
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      {/* Main Calm Workspace (Only Status Bar + Focal Synthesis Card) */}
       <div className="studio-scroll" style={{ flex: 1, minHeight: 0 }}>
         <div
           style={{
@@ -388,7 +414,7 @@ export const TtsStudioPanel: React.FC = () => {
             gap: 12,
           }}
         >
-          {/* 1. Slim Single-Line Status Strip (Progressive Disclosure for Quota & Key Config) */}
+          {/* 1. Slim Single-Line Status Strip */}
           <div
             className="studio-card"
             style={{
@@ -451,7 +477,6 @@ export const TtsStudioPanel: React.FC = () => {
                   gap: 10,
                 }}
               >
-                {/* Connection controls */}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                   <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                     {status?.ready ? (
@@ -531,7 +556,6 @@ export const TtsStudioPanel: React.FC = () => {
                   </form>
                 )}
 
-                {/* Monthly free-tier breakdown (Compact K/M + Pure %) */}
                 {usage && (
                   <div
                     style={{
@@ -591,9 +615,8 @@ export const TtsStudioPanel: React.FC = () => {
             )}
           </div>
 
-          {/* 2. Calm Focal Synthesis Card (Text -> Voice -> Generate, Secondary Options Collapsed) */}
+          {/* 2. Calm Focal Synthesis Card + Bottom Export / Clip Save Bar */}
           <div className="studio-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {/* Prompt header + compact sample disclosure */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 13.5 }}>
                 <Mic size={15} style={{ color: 'var(--primary)' }} />
@@ -629,7 +652,6 @@ export const TtsStudioPanel: React.FC = () => {
               </div>
             )}
 
-            {/* Clean Script Textarea */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <textarea
                 ref={textareaRef}
@@ -715,7 +737,7 @@ export const TtsStudioPanel: React.FC = () => {
               </div>
             </div>
 
-            {/* Primary Voice + Generate Action Row */}
+            {/* Primary Voice + Generate Row */}
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <select
                 className="studio-select mono"
@@ -747,7 +769,7 @@ export const TtsStudioPanel: React.FC = () => {
               </button>
             </div>
 
-            {/* Collapsed Secondary Audio Tuning Row */}
+            {/* Collapsed Secondary Audio Options */}
             <div
               style={{
                 borderTop: '1px solid var(--border)',
@@ -853,48 +875,272 @@ export const TtsStudioPanel: React.FC = () => {
                 </div>
               )}
             </div>
-          </div>
 
-          {/* 3. Collapsible Saved Comparison Clips Drawer */}
-          <div className="studio-card" style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <button
-              type="button"
-              onClick={() => setClipsOpen((v) => !v)}
+            {/* Bottom Export & Save-Clip Action Strip inside the Synthesis Card */}
+            {result && (
+              <div
+                style={{
+                  borderTop: '1px solid var(--border)',
+                  paddingTop: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 9,
+                }}
+              >
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                  <a
+                    href={buildTtsAudioUrl(result.cache_key, 'vce', true)}
+                    className="studio-btn"
+                    style={{ height: 34, justifyContent: 'center', textDecoration: 'none', fontWeight: 600 }}
+                    title="8kHz G.711 A-law .vce 다운로드"
+                  >
+                    <Download size={13} />
+                    .vce 다운로드
+                  </a>
+                  <a
+                    href={buildTtsAudioUrl(result.cache_key, 'ivr', true)}
+                    className="studio-btn"
+                    style={{ height: 34, justifyContent: 'center', textDecoration: 'none', fontWeight: 600 }}
+                    title="8kHz PCM .wav 다운로드"
+                  >
+                    <Download size={13} />
+                    .wav 다운로드
+                  </a>
+                  <button
+                    type="button"
+                    className={`studio-btn ${saveClipFormOpen ? 'is-primary' : ''}`}
+                    style={{ height: 34, justifyContent: 'center', fontWeight: 600 }}
+                    onClick={() => setSaveClipFormOpen((v) => !v)}
+                  >
+                    <BookmarkPlus size={13} />
+                    비교 클립 저장
+                  </button>
+                </div>
+
+                {saveClipFormOpen && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 9,
+                      background: 'var(--surface-alt)',
+                      border: '1px solid var(--border)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                    }}
+                  >
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <input
+                        type="text"
+                        autoFocus
+                        className="studio-input"
+                        style={{ flex: '1 1 220px', height: 30, fontSize: 12 }}
+                        placeholder="클립 이름 (비우면 목소리·멘트 앞부분으로 자동 생성)"
+                        value={clipTitle}
+                        onChange={(e) => setClipTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !savingClip) handleSaveClip();
+                          if (e.key === 'Escape') setSaveClipFormOpen(false);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="studio-btn is-sm is-primary"
+                        disabled={savingClip}
+                        onClick={handleSaveClip}
+                      >
+                        {savingClip ? '저장 중...' : '저장'}
+                      </button>
+                      <button
+                        type="button"
+                        className="studio-btn is-sm"
+                        onClick={() => setSaveClipFormOpen(false)}
+                      >
+                        취소
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
+                      <Clock size={11} />
+                      비교 클립은 저장 후 <strong>7일 뒤 자동 삭제</strong>됩니다. 우측 하단 <strong>비교 클립</strong>에서 언제든 다시 들을 수 있습니다.
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Dedicated Tall Bottom Media Player Dock + Centered Track Slider + Right Drop-Up Clips Menu */}
+      <div
+        style={{
+          flexShrink: 0,
+          background: 'var(--header-bg)',
+          borderTop: '1px solid var(--border)',
+          padding: '14px 22px',
+          minHeight: 84,
+          display: 'grid',
+          gridTemplateColumns: 'minmax(175px, 240px) minmax(0, 1fr) auto',
+          alignItems: 'center',
+          gap: 18,
+          boxShadow: '0 -4px 18px rgba(15, 23, 42, 0.06)',
+        }}
+      >
+        {/* Left: Active Track Meta + A/B Format Toggle */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          <div
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 10,
+              background: activeTrack ? 'var(--chip-bg)' : 'var(--surface-alt)',
+              color: activeTrack ? 'var(--chip-fg)' : 'var(--muted)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <Volume2 size={17} />
+          </div>
+          {activeTrack ? (
+            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <div
+                className="mono"
+                title={activeTrack.title}
+                style={{
+                  fontWeight: 700,
+                  fontSize: 12,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {activeTrack.title}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                  {activeTrack.durationSec}초 · {(activeTrack.vceBytesLen / 1024).toFixed(1)}KB
+                </span>
+                <button
+                  type="button"
+                  className={`pill mono ${previewFmt === 'ivr' ? 'pill-chip' : 'pill-muted'}`}
+                  style={{ fontSize: 9.5, padding: '1px 6px', cursor: 'pointer', border: 'none' }}
+                  onClick={() => {
+                    setPreviewFmt('ivr');
+                    playTrackExplicitly(buildTtsAudioUrl(activeTrack.cacheKey, 'ivr'));
+                  }}
+                >
+                  .vce
+                </button>
+                <button
+                  type="button"
+                  className={`pill mono ${previewFmt === 'orig' ? 'pill-chip' : 'pill-muted'}`}
+                  style={{ fontSize: 9.5, padding: '1px 6px', cursor: 'pointer', border: 'none' }}
+                  onClick={() => {
+                    setPreviewFmt('orig');
+                    playTrackExplicitly(buildTtsAudioUrl(activeTrack.cacheKey, 'orig'));
+                  }}
+                >
+                  PCM
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)' }}>재생 대기 중</div>
+              <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>8kHz .vce 미리듣기</div>
+            </div>
+          )}
+        </div>
+
+        {/* Center: Wide, Prominent Track Slider */}
+        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', width: '100%' }}>
+          {activeTrack ? (
+            <audio
+              ref={previewAudioRef}
+              controls
+              preload="auto"
+              style={{ width: '100%', maxWidth: 560, height: 44 }}
+            />
+          ) : (
+            <div
               style={{
+                width: '100%',
+                maxWidth: 520,
+                height: 44,
+                borderRadius: 999,
+                border: '1px dashed var(--border)',
+                background: 'var(--surface-alt)',
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
-                width: '100%',
-                background: 'none',
-                border: 'none',
-                padding: 0,
-                cursor: 'pointer',
-                color: 'var(--text)',
+                justifyContent: 'center',
+                fontSize: 12,
+                color: 'var(--muted)',
               }}
             >
-              <span style={{ fontWeight: 700, fontSize: 12.5 }}>
-                저장된 비교 클립 ({clips.length})
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--muted)' }}>
-                목소리별 8kHz .vce 비교 청취
-                {clipsOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-              </span>
-            </button>
+              멘트를 생성하거나 우측 <strong style={{ margin: '0 4px', color: 'var(--text)' }}>비교 클립</strong>을 선택해 재생하세요
+            </div>
+          )}
+        </div>
 
-            {clipsOpen && (
-              clips.length === 0 ? (
-                <div style={{ padding: '10px 4px', textAlign: 'center', fontSize: 11.5, color: 'var(--muted)' }}>
-                  하단 플레이어에서 <strong>클립 저장</strong>을 눌러 두면 여기서 목소리별로 바로 비교 청취할 수 있습니다.
+        {/* Right: Upward Drop-Up Comparison Clips Dropdown */}
+        <div ref={clipsDropupRef} style={{ position: 'relative', display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className={`studio-btn ${clipsMenuOpen ? 'is-primary' : ''}`}
+            style={{ height: 36, padding: '0 12px', fontSize: 12, fontWeight: 700, gap: 6 }}
+            onClick={() => setClipsMenuOpen((v) => !v)}
+          >
+            <ListMusic size={14} />
+            비교 클립 ({clips.length})
+            {clipsMenuOpen ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+          </button>
+
+          {clipsMenuOpen && (
+            <div
+              className="studio-card"
+              style={{
+                position: 'absolute',
+                bottom: 'calc(100% + 12px)',
+                right: 0,
+                width: 375,
+                maxWidth: 'calc(100vw - 36px)',
+                padding: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                boxShadow: 'var(--shadow-card)',
+                zIndex: 80,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ fontWeight: 800, fontSize: 12.5 }}>저장된 비교 클립 ({clips.length})</span>
+                <span
+                  className="pill pill-muted"
+                  style={{ fontSize: 10, padding: '1px 7px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                >
+                  <Clock size={10} />
+                  7일 후 자동 삭제
+                </span>
+              </div>
+
+              {clips.length === 0 ? (
+                <div style={{ padding: '18px 8px', textAlign: 'center', fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.5 }}>
+                  저장된 비교 클립이 없습니다.
+                  <br />
+                  음성 생성 후 <strong>비교 클립 저장</strong>을 눌러 보세요.
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 300, overflowY: 'auto' }}>
                   {clips.map((c) => {
-                    const isPlaying = playingClipId === c.id;
+                    const isPlaying = activeTrack?.clipId === c.id;
+                    const rem = c.days_remaining;
                     return (
                       <div
                         key={c.id}
                         style={{
-                          padding: '7px 10px',
+                          padding: '7px 9px',
                           borderRadius: 9,
                           background: isPlaying ? 'var(--chip-bg)' : 'var(--surface-alt)',
                           border: `1px solid ${isPlaying ? 'var(--primary)' : 'var(--border)'}`,
@@ -908,26 +1154,41 @@ export const TtsStudioPanel: React.FC = () => {
                           className={`studio-btn is-sm is-icon ${isPlaying ? 'is-primary' : ''}`}
                           style={{ width: 28, height: 28, flexShrink: 0 }}
                           onClick={() => handlePlaySavedClip(c)}
-                          title="8kHz .vce 전화 음질 재생"
+                          title="하단 플레이어에서 재생"
                         >
                           {isPlaying ? <Volume2 size={12} /> : <Play size={11} fill="currentColor" />}
                         </button>
                         <div
                           style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}
-                          title="클릭하여 편집기에 설정 불러오기"
+                          title="클릭하여 편집기에 멘트·목소리 설정 불러오기"
                           onClick={() => {
                             setScriptText(c.script_text);
                             setVoiceName(c.voice_name);
                             setSpeakingRate(c.speaking_rate);
                             setPitch(c.pitch);
                             setTelephonyOpt(c.telephony_opt);
+                            handlePlaySavedClip(c);
                           }}
                         >
-                          <div style={{ fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {c.title}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <span style={{ fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {c.title}
+                            </span>
+                            {typeof rem === 'number' && (
+                              <span
+                                className="mono"
+                                style={{
+                                  fontSize: 9.5,
+                                  color: rem <= 1 ? 'var(--warn-fg)' : 'var(--muted)',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                {rem === 0 ? '오늘 만료' : `D-${rem}`}
+                              </span>
+                            )}
                           </div>
                           <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                            {c.voice_name} · {c.speaking_rate.toFixed(2)}x · {c.duration_sec}초 · {(c.vce_bytes_len / 1024).toFixed(1)}KB
+                            {c.voice_name} · {c.speaking_rate.toFixed(2)}x · {c.duration_sec}초
                           </div>
                         </div>
                         <a
@@ -951,172 +1212,11 @@ export const TtsStudioPanel: React.FC = () => {
                     );
                   })}
                 </div>
-              )
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Dedicated Docked Bottom TTS Media Player Bar (separate from scrollable cards above) */}
-      {result && (
-        <div
-          style={{
-            flexShrink: 0,
-            background: 'var(--header-bg)',
-            borderTop: '1px solid var(--border)',
-            padding: '8px 16px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-            boxShadow: '0 -4px 16px rgba(15, 23, 42, 0.06)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            {/* Track meta */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 165, flex: '1 1 180px' }}>
-              <div
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 9,
-                  background: 'var(--chip-bg)',
-                  color: 'var(--chip-fg)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                <Volume2 size={15} />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <span className="mono" style={{ fontWeight: 700, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {result.voice_name}
-                  </span>
-                  <span className={`pill mono ${result.from_cache ? 'pill-ok' : 'pill-muted'}`} style={{ fontSize: 9.5, padding: '0 5px' }}>
-                    {result.from_cache ? '캐시' : `${result.char_count}자`}
-                  </span>
-                </div>
-                <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                  {result.duration_sec}초 · {(result.vce_bytes_len / 1024).toFixed(1)} KB
-                </div>
-              </div>
-            </div>
-
-            {/* Audio scrubber */}
-            <audio
-              ref={previewAudioRef}
-              controls
-              preload="auto"
-              style={{ height: 32, width: 290, maxWidth: '40vw', flex: '0 1 290px' }}
-            />
-
-            {/* A/B Format + Export + Save + Dismiss */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', marginLeft: 'auto' }}>
-              <button
-                type="button"
-                className={`studio-btn is-sm ${previewFmt === 'ivr' ? 'is-primary' : ''}`}
-                style={{ height: 26, padding: '0 8px', fontSize: 11 }}
-                onClick={() => {
-                  setPreviewFmt('ivr');
-                  playPreviewExplicitly(buildTtsAudioUrl(result.cache_key, 'ivr'));
-                }}
-              >
-                전화 .vce
-              </button>
-              <button
-                type="button"
-                className={`studio-btn is-sm ${previewFmt === 'orig' ? 'is-primary' : ''}`}
-                style={{ height: 26, padding: '0 8px', fontSize: 11 }}
-                onClick={() => {
-                  setPreviewFmt('orig');
-                  playPreviewExplicitly(buildTtsAudioUrl(result.cache_key, 'orig'));
-                }}
-              >
-                PCM
-              </button>
-
-              <a
-                href={buildTtsAudioUrl(result.cache_key, 'vce', true)}
-                className="studio-btn is-sm"
-                style={{ height: 26, padding: '0 8px', fontSize: 11, textDecoration: 'none' }}
-                title="8kHz G.711 A-law .vce 다운로드"
-              >
-                <Download size={11} />
-                .vce
-              </a>
-              <a
-                href={buildTtsAudioUrl(result.cache_key, 'ivr', true)}
-                className="studio-btn is-sm"
-                style={{ height: 26, padding: '0 8px', fontSize: 11, textDecoration: 'none' }}
-                title=".wav 다운로드"
-              >
-                <Download size={11} />
-                .wav
-              </a>
-              <button
-                type="button"
-                className={`studio-btn is-sm ${saveClipFormOpen ? 'is-primary' : ''}`}
-                style={{ height: 26, padding: '0 8px', fontSize: 11 }}
-                onClick={() => setSaveClipFormOpen((v) => !v)}
-              >
-                <BookmarkPlus size={11} />
-                클립 저장
-              </button>
-              <button
-                type="button"
-                className="studio-btn is-icon"
-                style={{ width: 26, height: 26 }}
-                aria-label="TTS 플레이어 닫기"
-                onClick={() => {
-                  if (previewAudioRef.current) {
-                    previewAudioRef.current.pause();
-                    previewAudioRef.current.src = '';
-                  }
-                  setResult(null);
-                  setSaveClipFormOpen(false);
-                }}
-              >
-                <X size={13} />
-              </button>
-            </div>
-          </div>
-
-          {saveClipFormOpen && (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
-              <input
-                type="text"
-                autoFocus
-                className="studio-input"
-                style={{ width: 260, maxWidth: '60vw', height: 28, fontSize: 11.5 }}
-                placeholder="클립 이름 (비우면 자동 생성)"
-                value={clipTitle}
-                onChange={(e) => setClipTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !savingClip) handleSaveClip();
-                  if (e.key === 'Escape') setSaveClipFormOpen(false);
-                }}
-              />
-              <button
-                type="button"
-                className="studio-btn is-sm is-primary"
-                disabled={savingClip}
-                onClick={handleSaveClip}
-              >
-                저장
-              </button>
-              <button
-                type="button"
-                className="studio-btn is-sm"
-                onClick={() => setSaveClipFormOpen(false)}
-              >
-                취소
-              </button>
+              )}
             </div>
           )}
         </div>
-      )}
+      </div>
     </div>
   );
 };

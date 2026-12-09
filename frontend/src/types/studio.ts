@@ -563,4 +563,6 @@ export interface TtsClipDto {
   vce_bytes_len: number;
   created_by: string;
   created_at: string | null;
+  expires_at?: string | null;
+  days_remaining?: number;
 }

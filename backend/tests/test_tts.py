@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import base64
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func
 
-from app.db.local_db import AuditLog, SessionLocal, TtsClip, TtsUsageLog
+from app.db.local_db import AuditLog, SessionLocal, TtsClip, TtsUsageLog, utcnow
 from app.main import app
 from app.services.audio_converter import AudioConverter
 from app.services.tts_service import classify_voice_tier, mask_api_key, tts_service
@@ -131,7 +132,35 @@ def test_tts_synthesize_cache_and_vce_roundtrip(tmp_path, monkeypatch):
 
             c_list = client.get("/api/tts/clips", headers=headers)
             assert c_list.status_code == 200
-            assert any(item["id"] == clip_id for item in c_list.json()["items"])
+            matched = [item for item in c_list.json()["items"] if item["id"] == clip_id]
+            assert len(matched) == 1
+            assert matched[0]["days_remaining"] == 7
+
+            # Verify clips older than 7 days are automatically purged on list
+            with SessionLocal() as db:
+                stale = TtsClip(
+                    title="stale-clip-8d",
+                    script_text="오래된 클립",
+                    voice_name="ko-KR-Standard-A",
+                    model_tier="standard",
+                    speaking_rate="1.0",
+                    pitch="0.0",
+                    telephony_opt=True,
+                    cache_key=d1["cache_key"],
+                    duration_sec="0.5",
+                    vce_bytes_len=4000,
+                    created_by="admin",
+                    created_at=utcnow() - timedelta(days=8),
+                )
+                db.add(stale)
+                db.commit()
+                stale_id = stale.id
+
+            c_list2 = client.get("/api/tts/clips", headers=headers)
+            assert c_list2.status_code == 200
+            ids_after = {item["id"] for item in c_list2.json()["items"]}
+            assert stale_id not in ids_after
+            assert clip_id in ids_after
 
             c_del = client.delete(f"/api/tts/clips/{clip_id}", headers=headers)
             assert c_del.status_code == 200

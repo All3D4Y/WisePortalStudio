@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -24,6 +24,7 @@ from app.services.audio_converter import AudioConverter
 
 GOOGLE_TTS_BASE = "https://texttospeech.googleapis.com/v1"
 MAX_TTS_CHARS = 2000
+CLIP_RETENTION_DAYS = 7
 
 # Monthly free allowances & per-1M pay-as-you-go rates (USD) by Google Cloud TTS model tier
 TIER_QUOTAS: Dict[str, Dict[str, Any]] = {
@@ -182,6 +183,7 @@ class GoogleTtsService:
         }
 
     def get_status(self, db: Session) -> Dict[str, Any]:
+        self.purge_expired_clips(db)
         api_key, source = self.resolve_api_key(db)
         clip_count = db.query(func.count(TtsClip.id)).scalar() or 0
         return {
@@ -190,6 +192,7 @@ class GoogleTtsService:
             "key_source": source,
             "masked_key": mask_api_key(api_key),
             "max_chars": MAX_TTS_CHARS,
+            "clip_retention_days": CLIP_RETENTION_DAYS,
             "defaults": self.get_defaults(db),
             "usage": self.get_monthly_usage(db),
             "clip_count": int(clip_count),
@@ -496,26 +499,50 @@ class GoogleTtsService:
             raise FileNotFoundError("캐시된 IVR 미리듣기 오디오를 찾을 수 없습니다.")
         return ivr_wav_path.read_bytes(), "audio/wav", f"tts_{cache_key[:10]}_ivr8k.wav"
 
+    @staticmethod
+    def _as_utc(dt: Optional[datetime]) -> datetime:
+        if dt is None:
+            return utcnow()
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+    def purge_expired_clips(self, db: Session) -> int:
+        """Delete saved TTS comparison clips older than CLIP_RETENTION_DAYS (7 days)."""
+        cutoff = utcnow() - timedelta(days=CLIP_RETENTION_DAYS)
+        rows = db.query(TtsClip).all()
+        expired_ids = [r.id for r in rows if self._as_utc(r.created_at) < cutoff]
+        if not expired_ids:
+            return 0
+        db.query(TtsClip).filter(TtsClip.id.in_(expired_ids)).delete(synchronize_session=False)
+        db.commit()
+        return len(expired_ids)
+
+    def _serialize_clip(self, r: TtsClip) -> Dict[str, Any]:
+        created_utc = self._as_utc(r.created_at)
+        expires_utc = created_utc + timedelta(days=CLIP_RETENTION_DAYS)
+        rem_sec = (expires_utc - utcnow()).total_seconds()
+        days_remaining = max(0, int((rem_sec + 86399) // 86400))
+        return {
+            "id": r.id,
+            "title": r.title,
+            "script_text": r.script_text,
+            "voice_name": r.voice_name,
+            "model_tier": r.model_tier,
+            "speaking_rate": float(r.speaking_rate or 1.0),
+            "pitch": float(r.pitch or 0.0),
+            "telephony_opt": bool(r.telephony_opt),
+            "cache_key": r.cache_key,
+            "duration_sec": float(r.duration_sec or 0.0),
+            "vce_bytes_len": int(r.vce_bytes_len or 0),
+            "created_by": r.created_by,
+            "created_at": created_utc.isoformat(),
+            "expires_at": expires_utc.isoformat(),
+            "days_remaining": days_remaining,
+        }
+
     def list_clips(self, db: Session) -> List[Dict[str, Any]]:
+        self.purge_expired_clips(db)
         rows = db.query(TtsClip).order_by(TtsClip.id.desc()).limit(60).all()
-        return [
-            {
-                "id": r.id,
-                "title": r.title,
-                "script_text": r.script_text,
-                "voice_name": r.voice_name,
-                "model_tier": r.model_tier,
-                "speaking_rate": float(r.speaking_rate or 1.0),
-                "pitch": float(r.pitch or 0.0),
-                "telephony_opt": bool(r.telephony_opt),
-                "cache_key": r.cache_key,
-                "duration_sec": float(r.duration_sec or 0.0),
-                "vce_bytes_len": int(r.vce_bytes_len or 0),
-                "created_by": r.created_by,
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-            }
-            for r in rows
-        ]
+        return [self._serialize_clip(r) for r in rows]
 
     def save_clip(
         self,
@@ -531,6 +558,7 @@ class GoogleTtsService:
         vce_bytes_len: int,
         actor: str = "system",
     ) -> Dict[str, Any]:
+        self.purge_expired_clips(db)
         # Ensure artifact exists
         _, vce_path, _ = self._artifact_paths(cache_key)
         if not vce_path.is_file():
@@ -551,21 +579,7 @@ class GoogleTtsService:
         db.add(rec)
         db.commit()
         db.refresh(rec)
-        return {
-            "id": rec.id,
-            "title": rec.title,
-            "script_text": rec.script_text,
-            "voice_name": rec.voice_name,
-            "model_tier": rec.model_tier,
-            "speaking_rate": float(rec.speaking_rate or 1.0),
-            "pitch": float(rec.pitch or 0.0),
-            "telephony_opt": bool(rec.telephony_opt),
-            "cache_key": rec.cache_key,
-            "duration_sec": float(rec.duration_sec or 0.0),
-            "vce_bytes_len": int(rec.vce_bytes_len or 0),
-            "created_by": rec.created_by,
-            "created_at": rec.created_at.isoformat() if rec.created_at else None,
-        }
+        return self._serialize_clip(rec)
 
     def delete_clip(self, db: Session, clip_id: int) -> None:
         rec = db.query(TtsClip).filter(TtsClip.id == clip_id).first()
