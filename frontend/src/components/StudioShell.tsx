@@ -85,6 +85,7 @@ export const StudioShell: React.FC = () => {
   const [newPw, setNewPw] = useState('');
 
   const [status, setStatus] = useState<SystemStatusDto | null>(null);
+  const [togglingTestMode, setTogglingTestMode] = useState(false);
   const [audioTrack, setAudioTrack] = useState<ActiveAudioTrack | null>(null);
   const [jumpTarget, setJumpTarget] = useState<{
     siteCode: number;
@@ -122,6 +123,34 @@ export const StudioShell: React.FC = () => {
       setNewPw('');
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '비밀번호 변경 실패');
+    }
+  };
+
+  const handleToggleTestMode = async () => {
+    if (!status?.deploy || togglingTestMode) return;
+    const next = !status.deploy.test_mode;
+    setTogglingTestMode(true);
+    try {
+      const res = await api.setDeployTestMode(next);
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              deploy: res.deploy,
+              ds: { ...prev.ds, mode: res.deploy.ds_deploy_active ? 'GET+DEPLOY' : 'GET_ONLY' },
+            }
+          : prev
+      );
+      toast.push(
+        next ? 'info' : 'ok',
+        next
+          ? '테스트 모드 ON — IVR#TEST만 배포 허용 (운영 서버 · Oracle 쓰기 차단)'
+          : '테스트 모드 OFF — 운영 배포 및 Oracle 반영이 개방되었습니다.'
+      );
+    } catch (err) {
+      toast.push('err', err instanceof Error ? err.message : '배포 모드 전환 실패');
+    } finally {
+      setTogglingTestMode(false);
     }
   };
 
@@ -290,9 +319,9 @@ export const StudioShell: React.FC = () => {
               >
                 <ShieldCheck size={9} />
                 {status.deploy?.mode === 'PROD_ENABLED'
-                  ? 'PROD 배포'
+                  ? '운영 배포'
                   : status.deploy?.mode === 'TEST_ONLY'
-                  ? 'TEST 배포'
+                  ? 'TEST 모드'
                   : 'READ-ONLY'}
               </span>
             </button>
@@ -397,15 +426,93 @@ export const StudioShell: React.FC = () => {
                 <table className="studio-table">
                   <tbody>
                     <tr>
-                      <td style={{ fontWeight: 700, width: 130 }}>동작 모드</td>
-                      <td className="mono">
-                        {status.read_only
-                          ? 'WISE_READ_ONLY=true (운영 DB·DS 쓰기 차단)'
-                          : status.deploy?.mode === 'TEST_ONLY'
-                          ? `TEST_ONLY (IVR#TEST 배포 허용 · Oracle 쓰기 ${status.deploy.oracle_writes_active ? '허용' : '차단'})`
-                          : status.deploy?.mode === 'PROD_ENABLED'
-                          ? `PROD_ENABLED (허용 서버: ${status.deploy.allowed_servers.join(', ')} · Oracle 쓰기 ${status.deploy.oracle_writes_active ? '허용' : '차단'})`
-                          : 'READ-ONLY'}
+                      <td style={{ fontWeight: 700, width: 120, verticalAlign: 'top', paddingTop: 12 }}>동작 모드</td>
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span
+                              className={`pill mono ${
+                                status.deploy?.mode === 'PROD_ENABLED'
+                                  ? 'pill-err'
+                                  : status.deploy?.mode === 'TEST_ONLY'
+                                  ? 'pill-info'
+                                  : 'pill-ok'
+                              }`}
+                              style={{ fontSize: 10.5 }}
+                            >
+                              {status.deploy?.mode || (status.read_only ? 'READ_ONLY' : 'TEST_ONLY')}
+                            </span>
+                            <span style={{ fontSize: 12, color: 'var(--text)' }}>
+                              {status.read_only
+                                ? '운영 DB · DS 쓰기 차단'
+                                : status.deploy?.mode === 'TEST_ONLY'
+                                ? 'IVR#TEST 배포만 허용 · 운영 서버/Oracle 차단'
+                                : status.deploy?.mode === 'PROD_ENABLED'
+                                ? `IVR#1 · IVR#2 · IVR#TEST 배포 · Oracle ${status.deploy.oracle_writes_active ? '반영' : '차단'}`
+                                : '읽기 전용'}
+                            </span>
+                          </div>
+
+                          {user?.role === 'ADMIN' && status.deploy?.can_toggle_test_mode && (
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 12,
+                                padding: '8px 10px',
+                                borderRadius: 9,
+                                border: '1px solid var(--border)',
+                                background: status.deploy.test_mode ? 'var(--chip-bg)' : 'var(--surface-alt)',
+                              }}
+                            >
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)' }}>
+                                  테스트 모드 {status.deploy.test_mode ? 'ON' : 'OFF'}
+                                </span>
+                                <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                                  {status.deploy.test_mode
+                                    ? '켜짐: IVR#TEST만 배포 가능, 운영 서버·Oracle 쓰기 자동 차단'
+                                    : '꺼짐: 운영 IVR#1·#2 배포 및 Oracle DB 반영 허용'}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={Boolean(status.deploy.test_mode)}
+                                aria-label="테스트 모드 전환"
+                                disabled={togglingTestMode}
+                                onClick={handleToggleTestMode}
+                                style={{
+                                  position: 'relative',
+                                  width: 44,
+                                  height: 24,
+                                  borderRadius: 999,
+                                  border: 'none',
+                                  padding: 0,
+                                  flexShrink: 0,
+                                  cursor: togglingTestMode ? 'wait' : 'pointer',
+                                  background: status.deploy.test_mode ? 'var(--primary)' : 'var(--border-strong, #cbd5e1)',
+                                  transition: 'background 160ms ease',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    position: 'absolute',
+                                    top: 3,
+                                    left: status.deploy.test_mode ? 23 : 3,
+                                    width: 18,
+                                    height: 18,
+                                    borderRadius: '50%',
+                                    background: '#ffffff',
+                                    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.28)',
+                                    transition: 'left 160ms ease',
+                                  }}
+                                />
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </td>
                     </tr>
                     <tr>

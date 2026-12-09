@@ -136,6 +136,11 @@ export const api = {
 
   // System
   systemStatus: () => request<SystemStatusDto>('/api/system/status'),
+  setDeployTestMode: (test_mode: boolean) =>
+    request<{ ok: boolean; deploy: NonNullable<SystemStatusDto['deploy']> }>('/api/system/deploy-mode', {
+      method: 'PUT',
+      body: JSON.stringify({ test_mode }),
+    }),
 
   // Scenarios
   scenarioTree: (search = '') =>

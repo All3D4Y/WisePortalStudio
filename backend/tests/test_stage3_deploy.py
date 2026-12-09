@@ -273,6 +273,52 @@ def test_ds_server_whitelist_blocks_prod_when_test_only(tmp_path: Path):
         client.upload_file("vxml", "19-4.xml", b"<x/>", server_codes=[2, 1])
 
 
+def test_runtime_test_mode_switch_restricts_prod_and_oracle(tmp_path: Path):
+    from app.services.runtime_mode import (
+        effective_deploy_state,
+        reset_runtime_test_mode_cache,
+        set_deploy_test_mode,
+    )
+
+    Session = _make_test_db(tmp_path)
+    prod_settings = Settings(
+        wise_read_only=False,
+        wise_deploy_enabled=True,
+        wise_deploy_allowed_servers="2,0,1",
+        wise_oracle_write_enabled=True,
+        studio_data_dir=str(tmp_path / "data"),
+        studio_cache_dir=str(tmp_path / "cache"),
+    )
+    try:
+        with Session() as db:
+            # Default OFF -> full prod open
+            set_deploy_test_mode(db, False, "admin")
+            st_off = effective_deploy_state(prod_settings, db)
+            assert st_off["mode"] == "PROD_ENABLED"
+            assert st_off["test_mode"] is False
+            assert st_off["can_toggle_test_mode"] is True
+            assert st_off["allowed_servers"] == {0, 1, 2}
+            assert st_off["oracle_writes_active"] is True
+
+            # Flip ON -> strictly IVR#TEST only & Oracle blocked
+            set_deploy_test_mode(db, True, "admin")
+            st_on = effective_deploy_state(prod_settings, db)
+            assert st_on["mode"] == "TEST_ONLY"
+            assert st_on["test_mode"] is True
+            assert st_on["allowed_servers"] == {2}
+            assert st_on["oracle_writes_active"] is False
+
+            # DsClient & OracleRepo must hard-block prod/Oracle while test_mode=True
+            ds = DsClient(prod_settings)
+            with pytest.raises(ReadOnlyViolationError):
+                ds.upload_file("vxml", "19-4.xml", b"<x/>", server_codes=[0])
+            oracle = OracleReadOnlyRepository(prod_settings)
+            with pytest.raises(ReadOnlyViolationError):
+                oracle._connect_rw()
+    finally:
+        reset_runtime_test_mode_cache(False)
+
+
 # ------------------------------------------------------------------
 # 3. Full Loopback TCP 7800 Deploy + Snapshot Backup + Rollback Test
 # ------------------------------------------------------------------

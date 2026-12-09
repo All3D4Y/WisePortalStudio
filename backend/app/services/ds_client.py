@@ -322,6 +322,9 @@ class DsClient:
         return target
 
     def _assert_deploy_allowed(self, server_codes: Sequence[int]) -> List[int]:
+        from app.services.runtime_mode import effective_deploy_state
+
+        st = effective_deploy_state(self.settings)
         if self.settings.wise_read_only:
             raise ReadOnlyViolationError(
                 "WISE_READ_ONLY=true: 읽기 전용 안전 잠금 상태에서는 DS 업로드·배포가 차단됩니다."
@@ -333,9 +336,14 @@ class DsClient:
         codes = sorted({int(c) for c in server_codes})
         if not codes:
             raise ValueError("배포 대상 IVR 서버를 1대 이상 선택하세요.")
-        allowed = self.settings.allowed_deploy_server_codes
+        allowed = st["allowed_servers"]
         disallowed = [c for c in codes if c not in allowed]
         if disallowed:
+            if st["test_mode"]:
+                raise ReadOnlyViolationError(
+                    f"테스트 모드가 켜져 있어 IVR#TEST(2) 외 서버({disallowed}) 배포가 차단되었습니다. "
+                    "시스템 연동 상태에서 테스트 모드를 끄고 다시 시도하세요."
+                )
             raise ReadOnlyViolationError(
                 f"허용되지 않은 대상 서버 코드가 포함되어 있습니다: {disallowed} (허용 목록: {sorted(allowed)})"
             )

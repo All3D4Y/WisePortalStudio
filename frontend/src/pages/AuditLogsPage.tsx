@@ -44,6 +44,7 @@ const ACTION_LABELS: Record<string, string> = {
   SCENARIO_ROLLBACK: '시나리오 백업 복원',
   VOICE_SERVER_SYNC: '음성 서버 반영',
   HOLIDAY_SERVER_SYNC: '휴일 Oracle 반영',
+  SYSTEM_DEPLOY_MODE_CHANGE: '배포 모드 전환',
 };
 
 function formatPrettyJson(raw: string): string {

@@ -287,6 +287,17 @@ class DeployHistory(Base):
     )
 
 
+class SystemSetting(Base):
+    """Persisted runtime studio settings (e.g. deploy_test_mode safety switch)."""
+
+    __tablename__ = "system_settings"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(String(256), nullable=False, default="")
+    updated_by = Column(String(64), nullable=False, default="system")
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
 def _build_engine():
     settings = get_settings()
     settings.data_root.mkdir(parents=True, exist_ok=True)

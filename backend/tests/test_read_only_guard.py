@@ -24,7 +24,12 @@ def test_oracle_select_only_guard():
             assert_select_only(bad)
 
 
-def test_http_read_only_hard_lock_middleware():
+def test_http_read_only_hard_lock_middleware(monkeypatch):
+    from app.config import Settings
+
+    ro_settings = Settings(wise_read_only=True)
+    monkeypatch.setattr("app.main.get_settings", lambda: ro_settings)
+    monkeypatch.setattr("app.routers.system.get_settings", lambda: ro_settings)
     with TestClient(app) as client:
         # Health is always accessible
         r = client.get("/api/system/health")

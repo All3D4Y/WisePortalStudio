@@ -489,9 +489,16 @@ class OracleReadOnlyRepository:
     # ------------------------------------------------------------------
 
     def _connect_rw(self) -> oracledb.Connection:
+        from app.services.runtime_mode import effective_deploy_state
+
+        st = effective_deploy_state(self.settings)
         if self.settings.wise_read_only:
             raise ReadOnlyViolationError(
                 "WISE_READ_ONLY=true: 읽기 전용 안전 잠금 상태에서는 Oracle DB 쓰기가 차단됩니다."
+            )
+        if st["test_mode"]:
+            raise ReadOnlyViolationError(
+                "테스트 모드가 켜져 있어 Oracle DB 쓰기가 차단되었습니다. 시스템 연동 상태에서 테스트 모드를 끄고 다시 시도하세요."
             )
         if not self.settings.wise_oracle_write_enabled:
             raise ReadOnlyViolationError(

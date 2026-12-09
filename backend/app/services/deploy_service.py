@@ -44,6 +44,7 @@ from app.services.ds_client import (
     DsUploadItem,
     ReadOnlyViolationError,
 )
+from app.services.runtime_mode import effective_deploy_state
 from app.services.vxml_compiler import compile_scenario_to_vxml
 from app.services.xml_parser import decode_wise_xml, encode_wise_xml, parse_scenario_xml
 
@@ -133,14 +134,14 @@ class DeployService:
         ivr.sort(key=lambda d: order.get(int(d["device_code"]), 99))
         return ivr
 
-    def get_deploy_config(self, user: User) -> Dict[str, Any]:
-        s = self.settings
-        allowed_env = s.allowed_deploy_server_codes
+    def get_deploy_config(self, user: User, db: Optional[Session] = None) -> Dict[str, Any]:
+        st = effective_deploy_state(self.settings, db)
+        allowed_eff = st["allowed_servers"]
         servers = []
         for d in self.list_ivr_servers():
             dc = int(d["device_code"])
             is_prod = dc in PROD_SERVER_CODES
-            env_ok = dc in allowed_env
+            env_ok = dc in allowed_eff
             user_ok = (user.role == "ADMIN") if is_prod else (user.role in ("ADMIN", "EDITOR"))
             servers.append(
                 {
@@ -156,11 +157,13 @@ class DeployService:
                 }
             )
         return {
-            "deploy_mode": s.deploy_mode,
-            "wise_read_only": s.wise_read_only,
-            "ds_deploy_active": s.ds_deploy_active,
-            "oracle_writes_active": s.oracle_writes_active,
-            "allowed_server_codes": sorted(allowed_env),
+            "deploy_mode": st["mode"],
+            "test_mode": st["test_mode"],
+            "can_toggle_test_mode": st["can_toggle_test_mode"],
+            "wise_read_only": st["read_only"],
+            "ds_deploy_active": st["ds_deploy_active"],
+            "oracle_writes_active": st["oracle_writes_active"],
+            "allowed_server_codes": sorted(allowed_eff),
             "user_role": user.role,
             "servers": servers,
         }
@@ -353,7 +356,7 @@ class DeployService:
         user: User,
     ) -> Dict[str, Any]:
         codes = sorted({int(c) for c in server_codes}) or [TEST_SERVER_CODE]
-        cfg = self.get_deploy_config(user)
+        cfg = self.get_deploy_config(user, db=db)
         _xml_text, xml_bytes, vxml_bytes, meta, _local_rec = self._resolve_candidate_scenario(
             db, site_code, scenario_code
         )
@@ -372,7 +375,11 @@ class DeployService:
         for sc in codes:
             sinfo = dev_map.get(sc, {"device_code": sc, "device_desc": f"IVR#{sc}", "device_ip": "", "is_prod": sc in PROD_SERVER_CODES, "env_allowed": False, "user_allowed": False, "can_deploy": False})
             if not sinfo["env_allowed"]:
-                block_reasons.append(f"{sinfo['device_desc']} (코드 {sc}): 서버 환경변수 허용 목록 외")
+                block_reasons.append(
+                    f"{sinfo['device_desc']} (코드 {sc}): 테스트 모드 ON 상태 (시스템 연동 상태에서 테스트 모드 OFF 시 배포 가능)"
+                    if cfg.get("test_mode")
+                    else f"{sinfo['device_desc']} (코드 {sc}): 서버 환경변수 허용 목록 외"
+                )
             if not sinfo["user_allowed"]:
                 block_reasons.append(f"{sinfo['device_desc']} (코드 {sc}): ADMIN 권한 필요")
 
@@ -533,11 +540,12 @@ class DeployService:
         )
         batch_dict = _serialize_batch_result(batch_res)
 
-        # Step 4: Optional Oracle DB metadata sync (only if WISE_ORACLE_WRITE_ENABLED=true)
+        # Step 4: Optional Oracle DB metadata sync (only if effective oracle_writes_active=True)
+        eff = effective_deploy_state(self.settings, db)
         oracle_result: Optional[Dict[str, Any]] = None
         oracle_synced = False
         oracle_error: Optional[str] = None
-        if batch_res.all_ok and self.settings.oracle_writes_active and self.oracle.is_configured:
+        if batch_res.all_ok and eff["oracle_writes_active"] and self.oracle.is_configured:
             try:
                 group_name = meta["group_name"]
                 if not group_name and meta["group_code"] > 0:
@@ -771,9 +779,10 @@ class DeployService:
             local_rec.updated_by = user.username
             local_rec.updated_at = utcnow()
 
+        eff = effective_deploy_state(self.settings, db)
         oracle_synced = False
         oracle_error: Optional[str] = None
-        if batch_res.all_ok and self.settings.oracle_writes_active and self.oracle.is_configured:
+        if batch_res.all_ok and eff["oracle_writes_active"] and self.oracle.is_configured:
             try:
                 self.oracle.record_scenario_deployment(
                     site_code=site_code,
@@ -843,7 +852,7 @@ class DeployService:
 
     def preflight_voices(self, db: Session, server_codes: Sequence[int], user: User) -> Dict[str, Any]:
         codes = sorted({int(c) for c in server_codes}) or [TEST_SERVER_CODE]
-        cfg = self.get_deploy_config(user)
+        cfg = self.get_deploy_config(user, db=db)
         folders = db.query(LocalVoiceFolder).order_by(LocalVoiceFolder.id.asc()).all()
         overrides = db.query(LocalVoiceOverride).order_by(LocalVoiceOverride.id.asc()).all()
         vdir = _local_voices_dir(self.settings)
@@ -884,21 +893,30 @@ class DeployService:
 
         has_prod = any(c in PROD_SERVER_CODES for c in codes)
         required_confirm = "운영음성반영" if has_prod else "반영한다"
+        eff = effective_deploy_state(self.settings, db)
         block_reasons: List[str] = []
         if not pending_folders and not pending_items:
             block_reasons.append("서버에 반영할 로컬 음성 변경사항이 없습니다.")
-        if self.settings.wise_read_only:
+        if eff["read_only"]:
             block_reasons.append("WISE_READ_ONLY=true (읽기 전용 잠금)")
-        elif binary_count > 0 and not self.settings.ds_deploy_active:
+        elif binary_count > 0 and not eff["ds_deploy_active"]:
             block_reasons.append("WISE_DEPLOY_ENABLED=false (DS .vce 업로드 비활성)")
-        elif binary_count == 0 and not self.settings.oracle_writes_active:
-            block_reasons.append("WISE_ORACLE_WRITE_ENABLED=false (Oracle 음성 메타데이터 쓰기 비활성)")
+        elif binary_count == 0 and not eff["oracle_writes_active"]:
+            block_reasons.append(
+                "테스트 모드가 켜져 있어 Oracle 음성 메타데이터 쓰기가 차단되어 있습니다."
+                if eff["test_mode"]
+                else "WISE_ORACLE_WRITE_ENABLED=false (Oracle 음성 메타데이터 쓰기 비활성)"
+            )
 
         dev_map = {int(s["device_code"]): s for s in cfg["servers"]}
         for sc in codes:
             sinfo = dev_map.get(sc)
             if binary_count > 0 and (not sinfo or not sinfo["env_allowed"]):
-                block_reasons.append(f"서버 코드 {sc}: 환경변수 허용 목록 외")
+                block_reasons.append(
+                    f"서버 코드 {sc}: 테스트 모드 ON 상태"
+                    if eff["test_mode"]
+                    else f"서버 코드 {sc}: 환경변수 허용 목록 외"
+                )
             if sinfo and not sinfo["user_allowed"]:
                 block_reasons.append(f"{sinfo['device_desc']}: ADMIN 권한 필요")
 
@@ -966,10 +984,11 @@ class DeployService:
             if not res.all_ok:
                 raise DsProtocolError("일부 .vce 음성 파일의 DS 동기화에 실패했습니다.")
 
+        eff = effective_deploy_state(self.settings, db)
         oracle_res: Optional[Dict[str, Any]] = None
         oracle_synced = False
         oracle_error: Optional[str] = None
-        if self.settings.oracle_writes_active and self.oracle.is_configured:
+        if eff["oracle_writes_active"] and self.oracle.is_configured:
             try:
                 oracle_res = self.oracle.sync_voice_metadata(
                     folders=[
@@ -1093,22 +1112,25 @@ class DeployService:
                 }
             )
 
+        eff = effective_deploy_state(self.settings, db)
         block_reasons: List[str] = []
         if not changes:
             block_reasons.append("Oracle DB에 반영할 로컬 휴일 변경사항이 없습니다.")
         if user.role != "ADMIN":
             block_reasons.append("Oracle MASTER_HOLIDAY 반영은 ADMIN 권한만 실행할 수 있습니다.")
-        if self.settings.wise_read_only:
+        if eff["read_only"]:
             block_reasons.append("WISE_READ_ONLY=true (전역 읽기 전용 잠금)")
-        elif not self.settings.wise_oracle_write_enabled:
+        elif eff["test_mode"]:
+            block_reasons.append("테스트 모드가 켜져 있어 Oracle DB 쓰기가 차단되어 있습니다. (시스템 연동 상태에서 테스트 모드 OFF 시 반영 가능)")
+        elif not eff["oracle_writes_active"]:
             block_reasons.append("WISE_ORACLE_WRITE_ENABLED=false (Oracle DB 쓰기 스위치 비활성)")
         if not self.oracle.is_configured:
             block_reasons.append("Oracle DB 연결 정보가 설정되지 않았습니다.")
 
         return {
             "year": year or "ALL",
-            "deploy_mode": self.settings.deploy_mode,
-            "oracle_writes_active": self.settings.oracle_writes_active,
+            "deploy_mode": eff["mode"],
+            "oracle_writes_active": eff["oracle_writes_active"],
             "can_execute": len(block_reasons) == 0,
             "block_reasons": block_reasons,
             "required_confirm_text": "휴일반영",

@@ -207,7 +207,11 @@ def test_local_scenario_group_crud_and_tree(admin_client: TestClient):
             assert r_del.status_code == 200
 
 
-def test_read_only_hard_lock_still_blocks_prod_writes(admin_client: TestClient):
+def test_read_only_hard_lock_still_blocks_prod_writes(admin_client: TestClient, monkeypatch):
+    from app.config import Settings
+
+    ro_settings = Settings(wise_read_only=True)
+    monkeypatch.setattr("app.main.get_settings", lambda: ro_settings)
     res = admin_client.post("/api/holidays/sync", json={})
     assert res.status_code == 403
     assert res.json().get("code") == "READ_ONLY_HARD_LOCK"

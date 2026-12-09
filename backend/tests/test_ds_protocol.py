@@ -37,6 +37,8 @@ def test_build_download_packet_vce():
 
 
 def test_ds_upload_blocked_in_milestone_1():
-    client = DsClient()
+    from app.config import Settings
+
+    client = DsClient(Settings(wise_read_only=True))
     with pytest.raises(ReadOnlyViolationError):
         client.upload_file("vxml", "1-1.xml", b"test")

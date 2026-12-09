@@ -17,9 +17,12 @@ export interface SystemStatusDto {
   read_only: boolean;
   deploy?: {
     mode: 'READ_ONLY' | 'TEST_ONLY' | 'PROD_ENABLED' | 'ORACLE_ONLY' | string;
+    test_mode?: boolean;
+    can_toggle_test_mode?: boolean;
     ds_deploy_active: boolean;
     oracle_writes_active: boolean;
     allowed_servers: number[];
+    env_allowed_servers?: number[];
   };
   oracle: {
     host: string;

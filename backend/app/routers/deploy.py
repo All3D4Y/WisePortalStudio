@@ -65,8 +65,8 @@ class HolidaySyncExecuteRequest(BaseModel):
 
 
 @router.get("/config")
-def get_deploy_config(user: User = Depends(get_current_user)):
-    return deploy_service.get_deploy_config(user)
+def get_deploy_config(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return deploy_service.get_deploy_config(user, db=db)
 
 
 @router.get("/history")
