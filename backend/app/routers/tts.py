@@ -143,6 +143,7 @@ def synthesize_tts(
 @router.get("/audio/{cache_key}")
 def stream_tts_audio(
     cache_key: str,
+    request: Request,
     fmt: str = Query(default="ivr"),
     download: bool = Query(default=False),
     _user: User = Depends(get_current_user_or_query_token),
@@ -154,13 +155,37 @@ def stream_tts_audio(
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
-    headers = {
+    total_len = len(data)
+    base_headers = {
+        "Accept-Ranges": "bytes",
         "Cache-Control": "private, max-age=86400",
-        "Content-Length": str(len(data)),
     }
     if download or fmt.lower() == "vce":
-        headers["Content-Disposition"] = f'attachment; filename="{fname}"'
-    return Response(content=data, media_type=media_type, headers=headers)
+        base_headers["Content-Disposition"] = f'attachment; filename="{fname}"'
+        base_headers["Content-Length"] = str(total_len)
+        return Response(content=data, media_type=media_type, headers=base_headers)
+
+    range_hdr = request.headers.get("range")
+    if range_hdr and range_hdr.startswith("bytes="):
+        try:
+            spec = range_hdr.replace("bytes=", "").split(",")[0].strip()
+            start_s, end_s = spec.split("-")
+            start = int(start_s) if start_s else 0
+            end = int(end_s) if end_s else total_len - 1
+            start = max(0, min(start, total_len - 1))
+            end = max(start, min(end, total_len - 1))
+            chunk = data[start : end + 1]
+            headers = {
+                **base_headers,
+                "Content-Range": f"bytes {start}-{end}/{total_len}",
+                "Content-Length": str(len(chunk)),
+            }
+            return Response(content=chunk, status_code=206, media_type=media_type, headers=headers)
+        except Exception:
+            pass
+
+    base_headers["Content-Length"] = str(total_len)
+    return Response(content=data, status_code=200, media_type=media_type, headers=base_headers)
 
 
 @router.get("/clips")

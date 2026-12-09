@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, X, XCircle } from 'lucide-react';
 
 type ToastTone = 'ok' | 'warn' | 'err';
@@ -27,9 +27,10 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const dismiss = (id: number) => setItems((prev) => prev.filter((x) => x.id !== id));
+  const ctxValue = useMemo(() => ({ push }), [push]);
 
   return (
-    <ToastContext.Provider value={{ push }}>
+    <ToastContext.Provider value={ctxValue}>
       {children}
       <div
         style={{

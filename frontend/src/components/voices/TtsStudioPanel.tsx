@@ -81,10 +81,40 @@ export const TtsStudioPanel: React.FC = () => {
   const [clipTitle, setClipTitle] = useState('');
   const [savingClip, setSavingClip] = useState(false);
 
-  // Quick clip player
+  // Quick clip player & controlled preview audio element (never relies on DOM autoPlay)
   const [playingClipId, setPlayingClipId] = useState<number | null>(null);
   const clipAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const pendingAutoPlayUrlRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const playPreviewExplicitly = useCallback((url: string) => {
+    // Pause any playing saved comparison clip so audio never overlaps
+    if (clipAudioRef.current) {
+      clipAudioRef.current.pause();
+      setPlayingClipId(null);
+    }
+    const el = previewAudioRef.current;
+    if (!el) {
+      pendingAutoPlayUrlRef.current = url;
+      return;
+    }
+    pendingAutoPlayUrlRef.current = null;
+    el.pause();
+    el.src = url;
+    el.currentTime = 0;
+    el.load();
+    el.play().catch(() => {
+      /* browser autoplay guard ignored */
+    });
+  }, []);
+
+  useEffect(() => {
+    const pendingUrl = pendingAutoPlayUrlRef.current;
+    if (pendingUrl && previewAudioRef.current) {
+      playPreviewExplicitly(pendingUrl);
+    }
+  }, [result, previewFmt, playPreviewExplicitly]);
 
   const loadAll = useCallback(async () => {
     setLoadingInit(true);
@@ -111,6 +141,10 @@ export const TtsStudioPanel: React.FC = () => {
       if (clipAudioRef.current) {
         clipAudioRef.current.pause();
         clipAudioRef.current.src = '';
+      }
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current.src = '';
       }
     };
   }, [loadAll]);
@@ -196,8 +230,10 @@ export const TtsStudioPanel: React.FC = () => {
         pitch: selectedVoiceMeta?.supports_pitch === false ? 0 : pitch,
         telephony_opt: selectedVoiceMeta?.supports_telephony === false ? false : telephonyOpt,
       });
+      const url = buildTtsAudioUrl(res.cache_key, 'ivr');
       setResult(res);
       setPreviewFmt('ivr');
+      playPreviewExplicitly(url);
       setStatus((prev) => (prev ? { ...prev, usage: res.usage } : prev));
       toast.push(
         'ok',
@@ -254,6 +290,9 @@ export const TtsStudioPanel: React.FC = () => {
   };
 
   const handlePlaySavedClip = (clip: TtsClipDto) => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+    }
     if (playingClipId === clip.id && clipAudioRef.current) {
       clipAudioRef.current.pause();
       setPlayingClipId(null);
@@ -673,7 +712,10 @@ export const TtsStudioPanel: React.FC = () => {
                     type="button"
                     className={`studio-btn is-sm ${previewFmt === 'ivr' ? 'is-primary' : ''}`}
                     style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                    onClick={() => setPreviewFmt('ivr')}
+                    onClick={() => {
+                      setPreviewFmt('ivr');
+                      playPreviewExplicitly(buildTtsAudioUrl(result.cache_key, 'ivr'));
+                    }}
                   >
                     전화 음질 (.vce)
                   </button>
@@ -681,7 +723,10 @@ export const TtsStudioPanel: React.FC = () => {
                     type="button"
                     className={`studio-btn is-sm ${previewFmt === 'orig' ? 'is-primary' : ''}`}
                     style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                    onClick={() => setPreviewFmt('orig')}
+                    onClick={() => {
+                      setPreviewFmt('orig');
+                      playPreviewExplicitly(buildTtsAudioUrl(result.cache_key, 'orig'));
+                    }}
                   >
                     원본 PCM
                   </button>
@@ -708,10 +753,9 @@ export const TtsStudioPanel: React.FC = () => {
             ) : (
               <>
                 <audio
-                  key={`${result.cache_key}-${previewFmt}`}
+                  ref={previewAudioRef}
                   controls
-                  autoPlay
-                  src={buildTtsAudioUrl(result.cache_key, previewFmt)}
+                  preload="auto"
                   style={{ width: '100%', height: 38 }}
                 />
 
