@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Database, RefreshCw, Search, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Database, Download, RefreshCw, Search, X } from 'lucide-react';
 import { api } from '../api/client';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
@@ -18,6 +18,61 @@ const MASTER_TABS: Array<{ value: MasterKind; label: string }> = [
   { value: 'db-history', label: 'DB이력' },
 ];
 
+const COLUMN_LABELS: Record<string, string> = {
+  site_code: '사이트#',
+  site_name: '사이트명',
+  device_code: '장비코드',
+  device_name: '장비명',
+  device_desc: '장비명',
+  device_ip: 'IP 주소',
+  device_type: '유형',
+  role: '역할',
+  log_level: '로그레벨',
+  cpu_critical: 'CPU 임계(%)',
+  memory_critical: '메모리 임계(%)',
+  hdd_critical: '디스크 임계(%)',
+  server_code: '서버코드',
+  is_test: '환경',
+  dnis: 'DNIS',
+  dnis_name: 'DNIS명',
+  dnis_code: 'DNIS코드',
+  teleoffice_code: '국사코드',
+  task_code: '업무코드',
+  dial_use_yn: '발신사용',
+  channel_limit: '채널제한',
+  monitoring_yn: '모니터링',
+  duple_yn: '이중화',
+  scenario_code: '시나리오#',
+  scenario_name: '시나리오명',
+  uui_code: 'UUI코드',
+  uui_name: 'UUI명',
+  uui_section: '구분',
+  uui_string: 'UUI 구조',
+  variable_name: '변수명',
+  variable_type: '타입',
+  variable_desc: '설명',
+  default_value: '기본값',
+  packet_code: '전문코드',
+  packet_name: '전문명',
+  send_packet_string: '송신 전문',
+  recv_packet_string: '수신 전문',
+  service_code: '서비스코드',
+  service_name: '서비스명',
+  service_code_type: '코드유형',
+  service_desc: '설명',
+  backup_code: '백업#',
+  backup_name: '백업 파일',
+  backup_datetime: '백업 일시',
+  backup_desc: '백업 설명',
+  update_user: '작업자',
+  update_datetime: '수정 일시',
+  client_ip: '클라이언트 IP',
+  work_datetime: '작업 일시',
+  work_user: '작업자',
+  work_desc: '작업 내용',
+  table_name: '테이블',
+};
+
 const PAGE_SIZE = 100;
 
 export const MastersPage: React.FC = () => {
@@ -29,6 +84,7 @@ export const MastersPage: React.FC = () => {
   const [data, setData] = useState<MasterTableResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [detailRow, setDetailRow] = useState<Record<string, unknown> | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const load = useCallback(
     async (k: MasterKind, q = '') => {
@@ -78,6 +134,30 @@ export const MastersPage: React.FC = () => {
   const columns = data && data.items.length > 0 ? Object.keys(data.items[0]).filter((c) => c !== 'fields') : [];
   const hasFields = Boolean(data?.items.some((r) => Array.isArray(r.fields)));
 
+  const handleCopy = (key: string, value: string) => {
+    navigator.clipboard?.writeText(value).then(() => {
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1400);
+    });
+  };
+
+  const handleExportCsv = () => {
+    if (filtered.length === 0 || columns.length === 0) return;
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = columns.map((c) => COLUMN_LABELS[c] || c.toUpperCase());
+    const lines = [header.map(esc).join(',')];
+    for (const row of filtered) {
+      lines.push(columns.map((c) => esc(row[c])).join(','));
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `wise_master_${kind}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
@@ -90,14 +170,24 @@ export const MastersPage: React.FC = () => {
           )}
         </div>
 
-        <button type="button" className="studio-btn is-sm" onClick={() => load(kind, search)} disabled={loading}>
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-          새로고침
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {filtered.length > 0 && (
+            <button type="button" className="studio-btn is-sm" onClick={handleExportCsv}>
+              <Download size={12} />
+              CSV
+            </button>
+          )}
+          <button type="button" className="studio-btn is-sm" onClick={() => load(kind, search)} disabled={loading}>
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            새로고침
+          </button>
+        </div>
       </header>
 
-      <div className="studio-toolbar">
-        <SegmentedTabs value={kind} onChange={setKind} items={MASTER_TABS} />
+      <div className="studio-toolbar" style={{ gap: 8 }}>
+        <div style={{ overflowX: 'auto', maxWidth: '100%', paddingBottom: 1 }}>
+          <SegmentedTabs value={kind} onChange={setKind} items={MASTER_TABS} />
+        </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {siteOptions.length > 1 && (
@@ -172,8 +262,8 @@ export const MastersPage: React.FC = () => {
                 <thead>
                   <tr>
                     {columns.map((c) => (
-                      <th key={c} className="mono">
-                        {c.toUpperCase()}
+                      <th key={c} title={c.toUpperCase()}>
+                        {COLUMN_LABELS[c] || c.toUpperCase()}
                       </th>
                     ))}
                     {hasFields && <th style={{ width: 92 }}>구성 필드</th>}
@@ -188,19 +278,19 @@ export const MastersPage: React.FC = () => {
                     </tr>
                   ) : (
                     pageItems.map((row, idx) => (
-                      <tr key={idx}>
+                      <tr key={idx} style={{ cursor: 'pointer' }} onClick={() => setDetailRow(row)}>
                         {columns.map((c) => {
                           const val = row[c];
                           const isTestFlag = c === 'is_test' && val === true;
                           const strVal = String(val ?? '-');
-                          const isLongExpr = c === 'uui_string' || c === 'send_packet_string';
+                          const isLongExpr = c === 'uui_string' || c === 'send_packet_string' || c === 'recv_packet_string';
                           return (
                             <td
                               key={c}
                               className="mono"
                               style={
                                 isLongExpr
-                                  ? { maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+                                  ? { maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
                                   : undefined
                               }
                               title={isLongExpr ? strVal : undefined}
@@ -216,7 +306,7 @@ export const MastersPage: React.FC = () => {
                           );
                         })}
                         {hasFields && (
-                          <td>
+                          <td onClick={(e) => e.stopPropagation()}>
                             {Array.isArray(row.fields) && (
                               <button type="button" className="studio-btn is-sm is-primary" onClick={() => setDetailRow(row)}>
                                 필드 {row.fields.length}
@@ -265,57 +355,105 @@ export const MastersPage: React.FC = () => {
         )}
       </div>
 
-      {/* Structured Field Table Modal */}
+      {/* Row Detail & Structured Fields Modal */}
       {detailRow && (
         <div className="modal-backdrop" onClick={() => setDetailRow(null)}>
-          <div className="modal-card is-wide" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card is-wide" style={{ maxWidth: 720 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <span style={{ fontWeight: 700 }}>
-                필드 구조 · <span className="mono">{String(detailRow.uui_name || detailRow.packet_name || '')}</span> (
-                <span className="mono">{String(detailRow.uui_code || detailRow.packet_code || '')}</span>)
+                레코드 상세 ·{' '}
+                <span className="mono">
+                  {String(
+                    detailRow.uui_name ||
+                      detailRow.packet_name ||
+                      detailRow.device_name ||
+                      detailRow.variable_name ||
+                      detailRow.dnis ||
+                      detailRow.service_name ||
+                      detailRow.backup_name ||
+                      data?.table_name ||
+                      ''
+                  )}
+                </span>
               </span>
               <button type="button" className="studio-btn is-icon" onClick={() => setDetailRow(null)}>
                 <X size={15} />
               </button>
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {Boolean(detailRow.uui_string || detailRow.send_packet_string) && (
-                <pre className="code-console" style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
-                  {String(detailRow.uui_string || detailRow.send_packet_string)}
-                </pre>
-              )}
+              {/* Key-Value detail grid */}
+              <div className="studio-table-wrap">
+                <table className="studio-table">
+                  <tbody>
+                    {Object.entries(detailRow)
+                      .filter(([k]) => k !== 'fields')
+                      .map(([k, v]) => {
+                        const textVal = String(v ?? '-');
+                        return (
+                          <tr key={k}>
+                            <td style={{ width: 145, fontWeight: 700, color: 'var(--muted)' }}>
+                              {COLUMN_LABELS[k] || k.toUpperCase()}
+                            </td>
+                            <td className="mono" style={{ wordBreak: 'break-all' }}>
+                              {textVal}
+                            </td>
+                            <td style={{ width: 42, textAlign: 'right' }}>
+                              {textVal && textVal !== '-' && (
+                                <button
+                                  type="button"
+                                  className="studio-btn is-sm is-icon"
+                                  style={{ width: 24, height: 24 }}
+                                  title="복사"
+                                  onClick={() => handleCopy(k, textVal)}
+                                >
+                                  {copiedKey === k ? <Check size={11} /> : <Copy size={11} />}
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+
               {Array.isArray(detailRow.fields) && detailRow.fields.length > 0 && (
-                <div className="studio-table-wrap">
-                  <table className="studio-table">
-                    <thead>
-                      <tr>
-                        <th>순서</th>
-                        <th>필드명</th>
-                        <th>값 / 변수</th>
-                        <th>길이</th>
-                        <th>유형</th>
-                        <th>설명</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(detailRow.fields as Array<Record<string, unknown>>).map((f, i) => (
-                        <tr key={i}>
-                          <td className="mono">{String(f.field_order ?? i)}</td>
-                          <td className="mono" style={{ fontWeight: 700 }}>
-                            {String(f.field_name ?? '-')}
-                          </td>
-                          <td className="mono">{String(f.field_val_name ?? '-')}</td>
-                          <td className="mono">{String(f.field_len ?? '-')}</td>
-                          <td>
-                            <span className={`pill mono ${f.field_val_kind === 'V' ? 'pill-chip' : 'pill-muted'}`}>
-                              {f.field_val_kind === 'V' ? '변수(V)' : '고정문자'}
-                            </span>
-                          </td>
-                          <td>{String(f.field_desc ?? '-')}</td>
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6, color: 'var(--muted)' }}>
+                    구성 필드 ({detailRow.fields.length})
+                  </div>
+                  <div className="studio-table-wrap">
+                    <table className="studio-table">
+                      <thead>
+                        <tr>
+                          <th>순서</th>
+                          <th>필드명</th>
+                          <th>값 / 변수</th>
+                          <th>길이</th>
+                          <th>유형</th>
+                          <th>설명</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {(detailRow.fields as Array<Record<string, unknown>>).map((f, i) => (
+                          <tr key={i}>
+                            <td className="mono">{String(f.field_order ?? i)}</td>
+                            <td className="mono" style={{ fontWeight: 700 }}>
+                              {String(f.field_name ?? '-')}
+                            </td>
+                            <td className="mono">{String(f.field_val_name ?? '-')}</td>
+                            <td className="mono">{String(f.field_len ?? '-')}</td>
+                            <td>
+                              <span className={`pill mono ${f.field_val_kind === 'V' ? 'pill-chip' : 'pill-muted'}`}>
+                                {f.field_val_kind === 'V' ? '변수(V)' : '고정문자'}
+                              </span>
+                            </td>
+                            <td>{String(f.field_desc ?? '-')}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>

@@ -21,6 +21,7 @@ interface AnalyzerPageProps {
 
 type AnalyzerTab = 'tablekinds' | 'golden' | 'holidays' | 'orphans';
 type GoldenFilter = 'all' | 'diff' | 'perfect';
+type IssueKindFilter = 'all' | 'missing_voice' | 'orphan';
 
 export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) => {
   const { user } = useAuth();
@@ -30,6 +31,9 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
   const [tab, setTab] = useState<AnalyzerTab>('tablekinds');
   const [goldenFilter, setGoldenFilter] = useState<GoldenFilter>('all');
   const [goldenQuery, setGoldenQuery] = useState('');
+  const [holidayQuery, setHolidayQuery] = useState('');
+  const [issueKind, setIssueKind] = useState<IssueKindFilter>('all');
+  const [issueQuery, setIssueQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const canScan = user?.role === 'ADMIN' || user?.role === 'EDITOR';
 
@@ -80,7 +84,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
     try {
       const res = await api.runBatchScan({ force_refresh: forceRefresh, background: true });
       if (res.progress) setProgress(res.progress);
-      toast.push('ok', forceRefresh ? 'DS 강제 갱신 전수 스캔 시작' : '204개 시나리오 전수 스캔 시작');
+      toast.push('ok', forceRefresh ? 'DS 강제 갱신 전수 스캔 시작' : '시나리오 전수 스캔 시작');
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '스캔 시작 실패');
     }
@@ -96,6 +100,36 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
       return true;
     });
   }, [report, goldenFilter, goldenQuery]);
+
+  const filteredHolidayWarnings = useMemo(() => {
+    if (!report) return [];
+    const q = holidayQuery.trim().toLowerCase();
+    if (!q) return report.holiday_warnings;
+    return report.holiday_warnings.filter(
+      (w) =>
+        w.file_name.toLowerCase().includes(q) ||
+        String(w.node_key).includes(q) ||
+        (w.message || '').toLowerCase().includes(q)
+    );
+  }, [report, holidayQuery]);
+
+  const filteredIssues = useMemo(() => {
+    if (!report) return [];
+    const base =
+      issueKind === 'missing_voice'
+        ? report.missing_voices
+        : issueKind === 'orphan'
+        ? report.orphan_nodes
+        : [...report.missing_voices, ...report.orphan_nodes];
+    const q = issueQuery.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (w) =>
+        w.file_name.toLowerCase().includes(q) ||
+        String(w.node_key).includes(q) ||
+        (w.message || '').toLowerCase().includes(q)
+    );
+  }, [report, issueKind, issueQuery]);
 
   const maxNodes = report?.tablekind_stats?.[0]?.node_count || 1;
   const totalNodeSum = useMemo(
@@ -114,7 +148,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
           <span style={{ fontWeight: 800, fontSize: 15 }}>전수 스캔 · 골든 테스트</span>
           {report && (
             <span className="pill pill-chip mono">
-              {report.scanned_ok}/{report.total_scenarios} · #{report.report_id}
+              {report.scanned_ok}/{report.total_scenarios} · 골든 {report.golden_summary.overall_match_rate}%
             </span>
           )}
         </div>
@@ -146,27 +180,66 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
           value={tab}
           onChange={setTab}
           items={[
-            { value: 'tablekinds', label: <><BarChart3 size={13} /> tablekind 통계</> },
-            { value: 'golden', label: <><GitCompare size={13} /> 골든 테스트</> },
-            { value: 'holidays', label: <><AlertTriangle size={13} /> 휴일 누락 ({report?.holiday_warning_count ?? 0})</> },
-            { value: 'orphans', label: <>고아 · 음성 ({(report?.orphan_count ?? 0) + (report?.missing_voice_count ?? 0)})</> },
+            {
+              value: 'tablekinds',
+              label: (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <BarChart3 size={12} /> 노드 통계
+                </span>
+              ),
+            },
+            {
+              value: 'golden',
+              label: (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <GitCompare size={12} /> 골든 테스트
+                </span>
+              ),
+            },
+            {
+              value: 'holidays',
+              label: (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <AlertTriangle size={12} /> 휴일 누락 ({report?.holiday_warning_count ?? 0})
+                </span>
+              ),
+            },
+            {
+              value: 'orphans',
+              label: `음성 · 고아 (${(report?.missing_voice_count ?? 0) + (report?.orphan_count ?? 0)})`,
+            },
           ]}
         />
+
+        {/* Compact Single-Line Summary Pills (Progressive Disclosure) */}
+        {report && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span className="pill pill-ok mono" style={{ fontSize: 10.5 }}>
+              100% 일치 {report.golden_summary.perfect_scenarios}/{report.golden_summary.tested_scenarios}
+            </span>
+            <span className={`pill mono ${report.missing_voice_count > 0 ? 'pill-warn' : 'pill-muted'}`} style={{ fontSize: 10.5 }}>
+              미등록 음성 {report.missing_voice_count}
+            </span>
+            <span className="pill pill-muted mono" style={{ fontSize: 10.5 }}>
+              고아 {report.orphan_count}
+            </span>
+          </div>
+        )}
       </div>
 
-      <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {/* Live Background Scan Progress Banner */}
         {isScanning && progress && (
-          <div className="studio-card" style={{ padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="studio-card" style={{ padding: '11px 15px', display: 'flex', flexDirection: 'column', gap: 7 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontWeight: 700, fontSize: 13 }}>
+              <span style={{ fontWeight: 700, fontSize: 12.5 }}>
                 전수 스캔 진행 중 · <span className="mono">{progress.current_file}</span>
               </span>
               <span className="pill pill-chip mono">
                 {progress.done} / {progress.total} ({scanPct}%)
               </span>
             </div>
-            <div style={{ height: 8, borderRadius: 999, background: 'var(--surface-alt)', overflow: 'hidden' }}>
+            <div style={{ height: 7, borderRadius: 999, background: 'var(--surface-alt)', overflow: 'hidden' }}>
               <div
                 style={{
                   width: `${scanPct}%`,
@@ -191,85 +264,25 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
           </div>
         ) : (
           <>
-            {/* KPI Strip */}
-            <div className="kpi-grid">
-              <div className="studio-card" style={{ padding: '13px 15px' }}>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>스캔 시나리오</div>
-                <div className="mono" style={{ fontSize: 21, fontWeight: 800, marginTop: 4, whiteSpace: 'nowrap' }}>
-                  {report.scanned_ok} / {report.total_scenarios}
-                </div>
-                <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
-                  실패 {report.failed_count}건 · 타입 {report.tablekind_stats.length}종
-                </div>
-              </div>
-
-              <div className="studio-card" style={{ padding: '13px 15px' }}>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>VXML 골든 일치율</div>
-                <div
-                  className="mono"
-                  style={{
-                    fontSize: 21,
-                    fontWeight: 800,
-                    marginTop: 4,
-                    whiteSpace: 'nowrap',
-                    color: report.golden_summary.overall_match_rate >= 85 ? 'var(--ok-fg)' : 'var(--warn-fg)',
-                  }}
-                >
-                  {report.golden_summary.overall_match_rate}%
-                </div>
-                <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
-                  {report.golden_summary.matched_forms}/{report.golden_summary.total_ref_forms} · 100%{' '}
-                  {report.golden_summary.perfect_scenarios}/{report.golden_summary.tested_scenarios}건
-                </div>
-              </div>
-
-              <div className="studio-card" style={{ padding: '13px 15px' }}>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>휴일 분기 누락 (FLOWDAY4)</div>
-                <div
-                  className="mono"
-                  style={{
-                    fontSize: 21,
-                    fontWeight: 800,
-                    marginTop: 4,
-                    whiteSpace: 'nowrap',
-                    color: report.holiday_warning_count > 0 ? 'var(--warn-fg)' : 'var(--ok-fg)',
-                  }}
-                >
-                  {report.holiday_warning_count}건
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>define/holiday 불일치 노드</div>
-              </div>
-
-              <div className="studio-card" style={{ padding: '13px 15px' }}>
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>고아 노드 · 미등록 음성</div>
-                <div className="mono" style={{ fontSize: 21, fontWeight: 800, marginTop: 4, whiteSpace: 'nowrap' }}>
-                  {report.orphan_count} / {report.missing_voice_count}
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>VXML 제외 · 음성 정합성</div>
-              </div>
-            </div>
-
-            {/* Tab 1: tablekind Empirical Distribution */}
+            {/* Tab 1: Node Type Distribution */}
             {tab === 'tablekinds' && (
               <div className="studio-table-wrap">
                 <table className="studio-table">
                   <thead>
                     <tr>
-                      <th style={{ width: 84 }}>kind</th>
+                      <th style={{ width: 76 }}>kind</th>
                       <th style={{ width: 135 }}>코드</th>
-                      <th style={{ width: 140 }}>노드명</th>
-                      <th style={{ width: 120 }}>M2 UI 계층</th>
+                      <th style={{ width: 145 }}>노드명</th>
                       <th style={{ width: 92 }}>시나리오</th>
                       <th style={{ width: 92 }}>노드 수</th>
                       <th style={{ width: 72 }}>비중</th>
-                      <th>실측 분포</th>
+                      <th>분포</th>
                     </tr>
                   </thead>
                   <tbody>
                     {report.tablekind_stats.map((tk) => {
                       const pctBar = Math.max(2, Math.round((tk.node_count / maxNodes) * 100));
                       const share = ((tk.node_count / totalNodeSum) * 100).toFixed(1);
-                      const isTier1 = tk.node_count >= 15 || [0, 1, 2, 4, 5, 6, 8, 9, 10, 11, 13, 15].includes(tk.tablekind);
                       return (
                         <tr key={tk.tablekind}>
                           <td className="mono" style={{ fontWeight: 700 }}>
@@ -277,11 +290,6 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                           </td>
                           <td className="mono">{tk.code}</td>
                           <td style={{ fontWeight: 700 }}>{tk.label}</td>
-                          <td>
-                            <span className={`pill ${isTier1 ? 'pill-chip' : 'pill-muted'}`} style={{ fontSize: 10.5 }}>
-                              {isTier1 ? '1계층 전용 UI' : '2계층 범용'}
-                            </span>
-                          </td>
                           <td className="mono">{tk.scenario_count}</td>
                           <td className="mono" style={{ fontWeight: 700 }}>
                             {tk.node_count.toLocaleString()}
@@ -290,7 +298,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                             {share}%
                           </td>
                           <td>
-                            <div style={{ height: 10, borderRadius: 999, background: 'var(--surface-alt)', overflow: 'hidden' }}>
+                            <div style={{ height: 9, borderRadius: 999, background: 'var(--surface-alt)', overflow: 'hidden' }}>
                               <div style={{ width: `${pctBar}%`, height: '100%', background: 'var(--primary)', borderRadius: 999 }} />
                             </div>
                           </td>
@@ -305,16 +313,13 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
             {/* Tab 2: Golden Test per Scenario */}
             {tab === 'golden' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                   <SegmentedTabs
                     value={goldenFilter}
                     onChange={setGoldenFilter}
                     items={[
                       { value: 'all', label: `전체 (${report.golden_scenarios.length})` },
-                      {
-                        value: 'perfect',
-                        label: `100% 일치 (${report.golden_summary.perfect_scenarios})`,
-                      },
+                      { value: 'perfect', label: `100% 일치 (${report.golden_summary.perfect_scenarios})` },
                       {
                         value: 'diff',
                         label: `차이/오류 (${report.golden_scenarios.length - report.golden_summary.perfect_scenarios})`,
@@ -395,101 +400,140 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
 
             {/* Tab 3: Holiday Omissions */}
             {tab === 'holidays' && (
-              <div className="studio-table-wrap">
-                <table className="studio-table">
-                  <thead>
-                    <tr>
-                      <th>시나리오</th>
-                      <th>노드</th>
-                      <th>코드</th>
-                      <th>내용</th>
-                      <th style={{ width: 90 }}>이동</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.holiday_warnings.length === 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <div style={{ position: 'relative' }}>
+                    <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
+                    <input
+                      type="text"
+                      className="studio-input"
+                      style={{ width: 220, paddingLeft: 28 }}
+                      placeholder="시나리오 · 노드 · 내용 검색"
+                      value={holidayQuery}
+                      onChange={(e) => setHolidayQuery(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="studio-table-wrap">
+                  <table className="studio-table">
+                    <thead>
                       <tr>
-                        <td colSpan={5} style={{ textAlign: 'center', padding: 26, color: 'var(--muted)' }}>
-                          휴일 분기 누락 없음
-                        </td>
+                        <th>시나리오</th>
+                        <th>노드</th>
+                        <th>코드</th>
+                        <th>내용</th>
+                        <th style={{ width: 90 }}>이동</th>
                       </tr>
-                    ) : (
-                      report.holiday_warnings.map((w, i) => (
-                        <tr key={i}>
-                          <td className="mono" style={{ fontWeight: 700 }}>
-                            {w.file_name}
-                          </td>
-                          <td className="mono">#{w.node_key}</td>
-                          <td>
-                            <span className="pill pill-warn mono">{w.code}</span>
-                          </td>
-                          <td>{w.message}</td>
-                          <td>
-                            <button
-                              type="button"
-                              className="studio-btn is-sm is-primary"
-                              onClick={() => onOpenScenario(w.site_code, w.scenario_code, w.node_key)}
-                            >
-                              <ExternalLink size={12} />
-                              이동
-                            </button>
+                    </thead>
+                    <tbody>
+                      {filteredHolidayWarnings.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} style={{ textAlign: 'center', padding: 26, color: 'var(--muted)' }}>
+                            휴일 분기 누락 없음
                           </td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      ) : (
+                        filteredHolidayWarnings.map((w, i) => (
+                          <tr key={i}>
+                            <td className="mono" style={{ fontWeight: 700 }}>
+                              {w.file_name}
+                            </td>
+                            <td className="mono">#{w.node_key}</td>
+                            <td>
+                              <span className="pill pill-warn mono">{w.code}</span>
+                            </td>
+                            <td>{w.message}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="studio-btn is-sm is-primary"
+                                onClick={() => onOpenScenario(w.site_code, w.scenario_code, w.node_key)}
+                              >
+                                <ExternalLink size={12} />
+                                이동
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
-            {/* Tab 4: Orphans & Missing Voices */}
+            {/* Tab 4: Missing Voices & Orphans (Separated Filter) */}
             {tab === 'orphans' && (
-              <div className="studio-table-wrap">
-                <table className="studio-table">
-                  <thead>
-                    <tr>
-                      <th>시나리오</th>
-                      <th>노드</th>
-                      <th>구분</th>
-                      <th>내용</th>
-                      <th style={{ width: 90 }}>이동</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...report.missing_voices, ...report.orphan_nodes].length === 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <SegmentedTabs
+                    value={issueKind}
+                    onChange={setIssueKind}
+                    items={[
+                      { value: 'all', label: `전체 (${report.missing_voices.length + report.orphan_nodes.length})` },
+                      { value: 'missing_voice', label: `미등록 음성 (${report.missing_voices.length})` },
+                      { value: 'orphan', label: `고아 노드 (${report.orphan_nodes.length})` },
+                    ]}
+                  />
+                  <div style={{ position: 'relative' }}>
+                    <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
+                    <input
+                      type="text"
+                      className="studio-input"
+                      style={{ width: 220, paddingLeft: 28 }}
+                      placeholder="시나리오 · 노드 · 내용 검색"
+                      value={issueQuery}
+                      onChange={(e) => setIssueQuery(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="studio-table-wrap">
+                  <table className="studio-table">
+                    <thead>
                       <tr>
-                        <td colSpan={5} style={{ textAlign: 'center', padding: 26, color: 'var(--muted)' }}>
-                          고아 노드 및 누락 음성 없음
-                        </td>
+                        <th>시나리오</th>
+                        <th>노드</th>
+                        <th>구분</th>
+                        <th>내용</th>
+                        <th style={{ width: 90 }}>이동</th>
                       </tr>
-                    ) : (
-                      [...report.missing_voices, ...report.orphan_nodes].map((w, i) => (
-                        <tr key={i}>
-                          <td className="mono" style={{ fontWeight: 700 }}>
-                            {w.file_name}
-                          </td>
-                          <td className="mono">#{w.node_key}</td>
-                          <td>
-                            <span className={`pill mono ${w.code === 'ORPHAN_NODE' ? 'pill-muted' : 'pill-warn'}`}>
-                              {w.code}
-                            </span>
-                          </td>
-                          <td>{w.message}</td>
-                          <td>
-                            <button
-                              type="button"
-                              className="studio-btn is-sm"
-                              onClick={() => onOpenScenario(w.site_code, w.scenario_code, w.node_key)}
-                            >
-                              <ExternalLink size={12} />
-                              이동
-                            </button>
+                    </thead>
+                    <tbody>
+                      {filteredIssues.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} style={{ textAlign: 'center', padding: 26, color: 'var(--muted)' }}>
+                            해당 항목 없음
                           </td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      ) : (
+                        filteredIssues.map((w, i) => (
+                          <tr key={i}>
+                            <td className="mono" style={{ fontWeight: 700 }}>
+                              {w.file_name}
+                            </td>
+                            <td className="mono">#{w.node_key}</td>
+                            <td>
+                              <span className={`pill mono ${w.code === 'ORPHAN_NODE' ? 'pill-muted' : 'pill-warn'}`}>
+                                {w.code === 'ORPHAN_NODE' ? '고아 노드' : '미등록 음성'}
+                              </span>
+                            </td>
+                            <td>{w.message}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="studio-btn is-sm"
+                                onClick={() => onOpenScenario(w.site_code, w.scenario_code, w.node_key)}
+                              >
+                                <ExternalLink size={12} />
+                                이동
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </>

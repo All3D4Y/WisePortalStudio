@@ -12,13 +12,14 @@ from app.db.local_db import init_local_db
 from app.routers import audit, auth, holidays, masters, presets, scenarios, system, tts, users, voices
 from app.services.ds_client import ReadOnlyViolationError
 
-# Paths explicitly allowed to use POST/PATCH/PUT/DELETE in Milestone 1 (local SQLite auth/presets/drafts/tts/voices & read-only DS GET/scan/preview)
+# Paths explicitly allowed to use POST/PATCH/PUT/DELETE in Milestone 1 (local SQLite auth/presets/drafts/tts/voices/holidays & read-only DS GET/scan/preview)
 _M1_ALLOWED_MUTATION_PREFIXES = (
     "/api/auth/",
     "/api/users",
     "/api/presets",
     "/api/tts",
     "/api/voices/local",
+    "/api/holidays/local",
     "/api/scenarios/local",
     "/api/scenarios/fetch-ds",
     "/api/scenarios/scan",

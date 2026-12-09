@@ -1,8 +1,54 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download, RefreshCw, Search, X } from 'lucide-react';
+import { Check, Copy, Download, RefreshCw, Search, X } from 'lucide-react';
 import { api, getAccessToken } from '../api/client';
+import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
 import { AuditLogDto } from '../types/studio';
+
+type StatusFilter = '' | 'OK' | 'ERROR';
+
+const ACTION_LABELS: Record<string, string> = {
+  LOGIN: '로그인',
+  AUTH_LOGIN: '로그인',
+  AUTH_CHANGE_PASSWORD: '비밀번호 변경',
+  PASSWORD_CHANGE: '비밀번호 변경',
+  USER_CREATE: '계정 생성',
+  USER_UPDATE: '계정 수정',
+  SCENARIO_VIEW: '시나리오 조회',
+  SCENARIO_PREVIEW_COMPILE: 'VXML 미리보기',
+  SCENARIO_LOCAL_CREATE: '시나리오 생성',
+  SCENARIO_LOCAL_COPY: '시나리오 복사',
+  SCENARIO_LOCAL_SAVE: '시나리오 저장',
+  SCENARIO_LOCAL_DRAFT_SAVE: '시나리오 저장',
+  SCENARIO_LOCAL_PROPS_UPDATE: '시나리오 속성 수정',
+  SCENARIO_LOCAL_DELETE: '시나리오 삭제',
+  SCENARIO_GROUP_CREATE: '그룹 생성',
+  SCENARIO_LOCAL_GROUP_CREATE: '그룹 생성',
+  SCENARIO_LOCAL_GROUP_UPDATE: '그룹 수정',
+  SCENARIO_LOCAL_GROUP_DELETE: '그룹 삭제',
+  SCENARIO_BATCH_SCAN: '전수 스캔',
+  PRESET_CREATE: '프리셋 생성',
+  PRESET_UPDATE: '프리셋 수정',
+  PRESET_DELETE: '프리셋 삭제',
+  TTS_CONFIG_UPDATE: 'TTS 설정',
+  TTS_SYNTHESIZE: 'TTS 생성',
+  VOICE_FOLDER_CREATE: '음성 폴더 생성',
+  VOICE_FOLDER_DELETE: '음성 폴더 삭제',
+  VOICE_ITEM_UPDATE: '음성 수정',
+  VOICE_ITEM_DELETE: '음성 삭제',
+  VOICE_CREATE_FROM_TTS: 'TTS 즉시 적용',
+  HOLIDAY_LOCAL_EDIT: '휴일 수정',
+  HOLIDAY_LOCAL_DELETE: '휴일 삭제',
+  HOLIDAY_LOCAL_BULK: '휴일 일괄 등록',
+};
+
+function formatPrettyJson(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
 
 export const AuditLogsPage: React.FC = () => {
   const toast = useToast();
@@ -11,13 +57,20 @@ export const AuditLogsPage: React.FC = () => {
   const [total, setTotal] = useState(0);
   const [keyword, setKeyword] = useState('');
   const [action, setAction] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
   const [loading, setLoading] = useState(false);
   const [diffRow, setDiffRow] = useState<AuditLogDto | null>(null);
+  const [copiedDiff, setCopiedDiff] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.auditLogs({ keyword, action, limit: 200 });
+      const res = await api.auditLogs({
+        keyword,
+        action,
+        status: statusFilter || undefined,
+        limit: 200,
+      });
       setItems(res.items);
       setActions(res.actions);
       setTotal(res.total);
@@ -26,7 +79,7 @@ export const AuditLogsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [action, keyword, toast]);
+  }, [action, keyword, statusFilter, toast]);
 
   useEffect(() => {
     load();
@@ -38,6 +91,7 @@ export const AuditLogsPage: React.FC = () => {
       const qs = new URLSearchParams();
       if (keyword) qs.set('keyword', keyword);
       if (action) qs.set('action', action);
+      if (statusFilter) qs.set('status', statusFilter);
       const res = await fetch(`/api/audit/export.csv?${qs.toString()}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
@@ -59,7 +113,7 @@ export const AuditLogsPage: React.FC = () => {
       <header className="studio-subheader">
         <div className="studio-subheader-title">
           <span style={{ fontWeight: 800, fontSize: 15 }}>감사 로그</span>
-          <span className="pill pill-chip mono">{total}건</span>
+          <span className="pill pill-chip mono">{total.toLocaleString()}건</span>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -67,21 +121,33 @@ export const AuditLogsPage: React.FC = () => {
             <Download size={13} />
             CSV
           </button>
-          <button type="button" className="studio-btn is-icon" onClick={load} disabled={loading}>
+          <button type="button" className="studio-btn is-icon" onClick={load} disabled={loading} title="새로고침">
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
       </header>
 
       <div className="studio-toolbar">
-        <select className="studio-select mono" value={action} onChange={(e) => setAction(e.target.value)}>
-          <option value="">전체 액션</option>
-          {actions.map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <SegmentedTabs
+            value={statusFilter}
+            onChange={setStatusFilter}
+            items={[
+              { value: '', label: '전체' },
+              { value: 'OK', label: '성공' },
+              { value: 'ERROR', label: '오류' },
+            ]}
+          />
+          <select className="studio-select" style={{ maxWidth: 210 }} value={action} onChange={(e) => setAction(e.target.value)}>
+            <option value="">전체 액션 ({actions.length})</option>
+            {actions.map((a) => (
+              <option key={a} value={a}>
+                {ACTION_LABELS[a] ? `${ACTION_LABELS[a]} (${a})` : a}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -111,48 +177,62 @@ export const AuditLogsPage: React.FC = () => {
           <table className="studio-table">
             <thead>
               <tr>
-                <th style={{ width: 64 }}>ID</th>
-                <th style={{ width: 170 }}>시각</th>
-                <th style={{ width: 110 }}>작업자</th>
-                <th style={{ width: 165 }}>액션</th>
+                <th style={{ width: 60 }}>ID</th>
+                <th style={{ width: 168 }}>시각</th>
+                <th style={{ width: 112 }}>작업자</th>
+                <th style={{ width: 155 }}>액션</th>
                 <th style={{ width: 130 }}>대상</th>
-                <th style={{ width: 72 }}>상태</th>
+                <th style={{ width: 66 }}>상태</th>
                 <th>요약</th>
-                <th style={{ width: 110 }}>IP</th>
-                <th style={{ width: 72 }}>Diff</th>
+                <th style={{ width: 108 }}>IP</th>
+                <th style={{ width: 68 }}>상세</th>
               </tr>
             </thead>
             <tbody>
-              {items.map((r) => (
-                <tr key={r.id}>
-                  <td className="mono">{r.id}</td>
-                  <td className="mono" style={{ fontSize: 11.5 }}>
-                    {new Date(r.created_at).toLocaleString('ko-KR')}
-                  </td>
-                  <td className="mono">
-                    {r.username}
-                    {r.role && <span style={{ color: 'var(--muted)', marginLeft: 4 }}>({r.role})</span>}
-                  </td>
-                  <td className="mono" style={{ fontWeight: 600 }}>
-                    {r.action}
-                  </td>
-                  <td className="mono">{r.target_id || '-'}</td>
-                  <td>
-                    <span className={`pill mono ${r.status === 'OK' ? 'pill-ok' : 'pill-err'}`}>{r.status}</span>
-                  </td>
-                  <td>{r.summary}</td>
-                  <td className="mono">{r.client_ip || '-'}</td>
-                  <td>
-                    {r.diff_json ? (
-                      <button type="button" className="studio-btn is-sm" onClick={() => setDiffRow(r)}>
-                        보기
-                      </button>
-                    ) : (
-                      '-'
-                    )}
+              {items.length === 0 ? (
+                <tr>
+                  <td colSpan={9} style={{ textAlign: 'center', padding: 28, color: 'var(--muted)' }}>
+                    {loading ? '조회 중...' : '조건에 맞는 감사 로그가 없습니다.'}
                   </td>
                 </tr>
-              ))}
+              ) : (
+                items.map((r) => (
+                  <tr key={r.id}>
+                    <td className="mono">{r.id}</td>
+                    <td className="mono" style={{ fontSize: 11.5 }}>
+                      {new Date(r.created_at).toLocaleString('ko-KR')}
+                    </td>
+                    <td className="mono">
+                      {r.username}
+                      {r.role && <span style={{ color: 'var(--muted)', marginLeft: 4 }}>({r.role})</span>}
+                    </td>
+                    <td title={r.action}>
+                      <span className="pill pill-muted" style={{ fontSize: 11 }}>
+                        {ACTION_LABELS[r.action] || r.action}
+                      </span>
+                    </td>
+                    <td className="mono" style={{ fontSize: 11.5 }}>
+                      {r.target_id || '-'}
+                    </td>
+                    <td>
+                      <span className={`pill mono ${r.status === 'OK' ? 'pill-ok' : 'pill-err'}`}>{r.status}</span>
+                    </td>
+                    <td>{r.summary}</td>
+                    <td className="mono" style={{ fontSize: 11.5 }}>
+                      {r.client_ip || '-'}
+                    </td>
+                    <td>
+                      {r.diff_json ? (
+                        <button type="button" className="studio-btn is-sm" onClick={() => setDiffRow(r)}>
+                          Diff
+                        </button>
+                      ) : (
+                        <span style={{ color: 'var(--muted)' }}>-</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -160,19 +240,35 @@ export const AuditLogsPage: React.FC = () => {
 
       {diffRow && (
         <div className="modal-backdrop" onClick={() => setDiffRow(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-card is-wide" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <span className="mono" style={{ fontWeight: 700 }}>
-                #{diffRow.id} · {diffRow.action}
+                #{diffRow.id} · {ACTION_LABELS[diffRow.action] || diffRow.action}
               </span>
               <button type="button" className="studio-btn is-icon" onClick={() => setDiffRow(null)}>
                 <X size={15} />
               </button>
             </div>
-            <div className="modal-body">
-              <pre className="code-console">{diffRow.diff_json}</pre>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 12, color: 'var(--muted)' }}>{diffRow.summary}</div>
+              <pre className="code-console" style={{ margin: 0, maxHeight: 380, overflowY: 'auto' }}>
+                {formatPrettyJson(diffRow.diff_json || '')}
+              </pre>
             </div>
             <div className="modal-footer">
+              <button
+                type="button"
+                className="studio-btn"
+                onClick={() => {
+                  navigator.clipboard?.writeText(formatPrettyJson(diffRow.diff_json || '')).then(() => {
+                    setCopiedDiff(true);
+                    window.setTimeout(() => setCopiedDiff(false), 1400);
+                  });
+                }}
+              >
+                {copiedDiff ? <Check size={13} /> : <Copy size={13} />}
+                {copiedDiff ? '복사됨' : '복사'}
+              </button>
               <button type="button" className="studio-btn is-primary" onClick={() => setDiffRow(null)}>
                 닫기
               </button>

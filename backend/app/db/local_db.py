@@ -236,6 +236,28 @@ class LocalVoiceOverride(Base):
     updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
 
+class LocalHolidayOverride(Base):
+    """Local overlay for 22-site holiday matrix edits, bulk additions, and soft-deletes.
+
+    Never mutates Oracle MASTER_HOLIDAY while WISE_READ_ONLY=true.
+    """
+
+    __tablename__ = "local_holiday_overrides"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    site_code = Column(Integer, nullable=False, index=True)
+    holiday_date = Column(String(8), nullable=False, index=True)  # YYYYMMDD
+    holiday_type = Column(String(8), nullable=False, default="2")  # 1=공휴일, 2=지정휴일
+    holiday_desc = Column(String(256), nullable=False, default="")
+    is_deleted = Column(Boolean, nullable=False, default=False)
+    updated_by = Column(String(64), nullable=False, default="system")
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("site_code", "holiday_date", name="uq_local_holiday_site_date"),
+    )
+
+
 def _build_engine():
     settings = get_settings()
     settings.data_root.mkdir(parents=True, exist_ok=True)

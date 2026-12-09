@@ -448,6 +448,27 @@ export const api = {
   // Holidays
   holidayMatrix: (year: string) =>
     request<HolidayMatrixResponse>(`/api/holidays/matrix?year=${encodeURIComponent(year)}`),
+  upsertHolidayCell: (payload: {
+    site_code: number;
+    holiday_date: string;
+    holiday_type?: string;
+    holiday_desc?: string;
+    delete?: boolean;
+  }) =>
+    request<{ ok: boolean; site_code: number; holiday_date: string; deleted: boolean }>('/api/holidays/local/cell', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  bulkUpsertHolidays: (payload: {
+    holiday_date: string;
+    holiday_type: string;
+    holiday_desc: string;
+    site_codes: number[];
+  }) =>
+    request<{ ok: boolean; holiday_date: string; applied_count: number }>('/api/holidays/local/bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // Masters
   masterTable: (kind: string, search = '') =>

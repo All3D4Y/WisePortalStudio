@@ -355,6 +355,7 @@ export interface HolidayMatrixResponse {
   available_years?: string[];
   site_count?: number;
   date_count?: number;
+  local_change_count?: number;
   sites: Array<{ site_code: number; site_name: string }>;
   dates: Array<{
     date: string;
@@ -363,7 +364,7 @@ export interface HolidayMatrixResponse {
     present_count: number;
     missing_count: number;
     missing_sites: number[];
-    cells: Record<string, { holiday_type: string; type_label: string; desc: string }>;
+    cells: Record<string, { holiday_type: string; type_label: string; desc: string; is_local?: boolean }>;
   }>;
   message?: string;
 }

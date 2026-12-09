@@ -251,11 +251,13 @@ export const StudioShell: React.FC = () => {
                 refreshStatus();
                 setStatusModalOpen(true);
               }}
+              title="클릭하여 Oracle · DS · TTS 연동 상태 자세히 보기"
               style={{
                 display: 'flex',
-                flexDirection: 'column',
-                gap: 5,
-                padding: '7px 8px',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6,
+                padding: '7px 9px',
                 borderRadius: 9,
                 border: '1px solid var(--border)',
                 background: 'var(--surface)',
@@ -264,25 +266,22 @@ export const StudioShell: React.FC = () => {
                 textAlign: 'left',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
-                <span style={{ color: 'var(--muted)', fontWeight: 600 }}>모드</span>
-                <span className="pill pill-ok mono" style={{ fontSize: 10, padding: '1px 7px' }}>
-                  <ShieldCheck size={10} />
-                  {status.read_only ? 'READ-ONLY' : 'WRITE'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
-                <span style={{ color: 'var(--muted)', fontWeight: 600 }}>Oracle DB</span>
-                <span className={`pill mono ${status.oracle.connected ? 'pill-ok' : 'pill-warn'}`} style={{ fontSize: 10, padding: '1px 7px' }}>
-                  {status.oracle.connected ? `11g ${status.oracle.mode.toUpperCase()}` : '미연결'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
-                <span style={{ color: 'var(--muted)', fontWeight: 600 }}>DS :7800</span>
-                <span className={`pill mono ${status.ds.reachable ? 'pill-ok' : 'pill-err'}`} style={{ fontSize: 10, padding: '1px 7px' }}>
-                  {status.ds.reachable ? `${status.ds.latency_ms}ms · 캐시 ${status.cache.scenarios_xml}` : 'OFFLINE'}
-                </span>
-              </div>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 700 }}>
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: status.oracle.connected && status.ds.reachable ? 'var(--ok-fg)' : 'var(--warn-fg)',
+                    flexShrink: 0,
+                  }}
+                />
+                {status.oracle.connected && status.ds.reachable ? '시스템 정상' : '연동 확인'}
+              </span>
+              <span className="pill pill-ok mono" style={{ fontSize: 9.5, padding: '1px 6px' }}>
+                <ShieldCheck size={9} />
+                {status.read_only ? 'READ-ONLY' : 'WRITE'}
+              </span>
             </button>
           )}
 
@@ -386,7 +385,7 @@ export const StudioShell: React.FC = () => {
                   <tbody>
                     <tr>
                       <td style={{ fontWeight: 700, width: 130 }}>동작 모드</td>
-                      <td className="mono">{status.read_only ? 'WISE_READ_ONLY=true (마일스톤 1)' : 'READ-WRITE'}</td>
+                      <td className="mono">{status.read_only ? 'WISE_READ_ONLY=true (운영 DB·DS 쓰기 차단)' : 'READ-WRITE'}</td>
                     </tr>
                     <tr>
                       <td style={{ fontWeight: 700 }}>Oracle DB</td>
@@ -410,8 +409,12 @@ export const StudioShell: React.FC = () => {
                       </td>
                     </tr>
                     <tr>
-                      <td style={{ fontWeight: 700 }}>TTS 모듈</td>
-                      <td className="mono">{status.tts.provider} (M3 플러그인 인터페이스 분리됨)</td>
+                      <td style={{ fontWeight: 700 }}>TTS 엔진</td>
+                      <td className="mono">
+                        <span className={`pill ${status.tts.ready ? 'pill-ok' : 'pill-warn'}`} style={{ fontSize: 10.5 }}>
+                          {status.tts.ready ? 'Google Cloud TTS 연결됨' : 'API 키 미설정'}
+                        </span>
+                      </td>
                     </tr>
                   </tbody>
                 </table>
