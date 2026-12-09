@@ -389,14 +389,21 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   const resetTreeWidth = useCallback(() => setTreeWidth(DEFAULT_TREE_WIDTH), []);
   const resetInspectorWidth = useCallback(() => setInspectorWidth(DEFAULT_INSPECTOR_WIDTH), []);
 
-  // Close top popover on outside click
+  // Close top popover on outside click or Escape
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
       if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreMenuOpen(false);
     };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && moreMenuOpen) setMoreMenuOpen(false);
+    };
     window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, []);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [moreMenuOpen]);
 
   const loadPresets = useCallback(async () => {
     try {
@@ -1675,21 +1682,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      {/* Calm Single-Row Top Header (Edit/Save/Exit & Undo/Redo live cleanly inside the Editor Canvas!) */}
-      <header
-        className="studio-subheader"
-        style={{
-          minHeight: 46,
-          padding: '6px 10px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 6,
-          flexWrap: 'wrap',
-        }}
-      >
-        {/* Left Zone: Tree toggle + Active File + Dirty pill + 3-Server Selector */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+      {/* Unified 62px Page Title & Control Header (aligned with Portal sub-header layout) */}
+      <header className="studio-subheader" style={{ gap: '8px 10px' }}>
+        {/* Left Zone: Title + Tree toggle + Active File + Dirty pill + 3-Server Selector */}
+        <div className="studio-subheader-title" style={{ gap: 8 }}>
           <button
             type="button"
             className="studio-btn is-sm is-icon"
@@ -1699,6 +1695,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           >
             {treeCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
           </button>
+
+          <span style={{ fontWeight: 800, fontSize: 15.5, letterSpacing: '-0.02em' }}>시나리오 뷰어</span>
 
           {detail && (
             <button

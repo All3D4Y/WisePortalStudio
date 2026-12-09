@@ -119,7 +119,9 @@ export const VoiceDetailModal: React.FC<VoiceDetailModalProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
         if (confirmMode) {
           setConfirmMode(null);
           setConfirmInput('');
@@ -128,8 +130,8 @@ export const VoiceDetailModal: React.FC<VoiceDetailModalProps> = ({
         }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [confirmMode, requestClose]);
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -222,7 +224,7 @@ export const VoiceDetailModal: React.FC<VoiceDetailModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={requestClose}>
+    <div className="modal-backdrop" data-esc-managed="self" onClick={requestClose}>
       <div
         className="modal-card is-wide"
         style={{ position: 'relative', maxWidth: 740 }}

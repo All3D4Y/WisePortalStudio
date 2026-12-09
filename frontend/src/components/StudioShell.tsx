@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
   CalendarDays,
+  ChevronRight,
   Database,
   KeyRound,
   LogOut,
@@ -78,6 +79,8 @@ export const StudioShell: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<NavTabId>('scenarios');
   const [collapsed, setCollapsed] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [pwModalOpen, setPwModalOpen] = useState(false);
@@ -103,6 +106,48 @@ export const StudioShell: React.FC = () => {
   useEffect(() => {
     refreshStatus();
   }, []);
+
+  // Global Escape key handler: closes the topmost open modal (.modal-backdrop) or account popover
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      const backdrops = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop'));
+      if (backdrops.length > 0) {
+        let top = backdrops[backdrops.length - 1];
+        let topZ = Number.parseInt(window.getComputedStyle(top).zIndex || '0', 10) || 0;
+        for (const el of backdrops) {
+          const z = Number.parseInt(window.getComputedStyle(el).zIndex || '0', 10) || 0;
+          if (z >= topZ) {
+            top = el;
+            topZ = z;
+          }
+        }
+        if (top.dataset.escManaged === 'self') return;
+        e.preventDefault();
+        e.stopPropagation();
+        top.click();
+        return;
+      }
+      if (accountMenuOpen) {
+        e.preventDefault();
+        setAccountMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [accountMenuOpen]);
+
+  // Close collapsed sidebar account popover on outside click
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [accountMenuOpen]);
 
   const handlePlayVoice = (filePath: string, scriptText?: string | null, recordCode?: number | null) => {
     setAudioTrack({ filePath, scriptText, recordCode });
@@ -154,77 +199,43 @@ export const StudioShell: React.FC = () => {
     }
   };
 
+  const userInitial = (user?.display_name || user?.username || 'U').trim().charAt(0).toUpperCase();
+  const userRoleLabel =
+    user?.role === 'ADMIN' ? '시스템 관리자' : user?.role === 'EDITOR' ? '시나리오 편집자' : '조회 전용';
+
   return (
     <div className="studio-shell">
-      {/* Left Collapsible Grouped Sidebar */}
+      {/* Left Collapsible Grouped Sidebar (Call Infra Portal layout geometry, Studio colors & icons) */}
       <aside className={`studio-sidebar${collapsed ? ' is-collapsed' : ''}`}>
-        {/* Brand header */}
-        <div
-          style={{
-            height: 62,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: collapsed ? 'center' : 'space-between',
-            padding: collapsed ? '0 8px' : '0 14px',
-            borderBottom: '1px solid var(--border)',
-          }}
-        >
-          {!collapsed && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
-              <div
-                style={{
-                  width: 30,
-                  height: 30,
-                  borderRadius: 9,
-                  background: 'var(--hero-grad)',
-                  color: '#fff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                <Workflow size={16} />
-              </div>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 800, fontSize: 13.5, letterSpacing: '-0.02em' }}>WISE IVR Studio</div>
-                <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                  WISEPORTAL 5.0.8
-                </div>
-              </div>
-            </div>
-          )}
+        {/* Integrated Brand Header */}
+        <div className="studio-sidebar-brand-row">
           <button
             type="button"
-            className="studio-btn is-icon"
-            onClick={() => setCollapsed((v) => !v)}
-            title={collapsed ? '사이드바 펼치기' : '사이드바 접기'}
+            className="studio-brand-btn"
+            onClick={() => setActiveTab('scenarios')}
+            title="WISE IVR Studio · 시나리오 뷰어로 이동"
           >
-            {collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+            <span className="studio-brand-mark">
+              <Workflow size={17} />
+            </span>
+            {!collapsed && (
+              <span className="studio-brand-text">
+                <span className="studio-brand-name">WISE IVR Studio</span>
+                <span className="studio-brand-sub mono">WISEPORTAL 5.0.8</span>
+              </span>
+            )}
           </button>
         </div>
 
-        {/* Navigation Groups */}
-        <nav style={{ flex: 1, overflowY: 'auto', padding: collapsed ? '10px 8px' : '12px 10px' }}>
+        {/* Grouped Navigation */}
+        <nav className="studio-sidebar-nav">
           {NAV_GROUPS.map((group) => {
             const visibleItems = group.items.filter((it) => !it.adminOnly || user?.role === 'ADMIN');
             if (visibleItems.length === 0) return null;
             return (
-              <div key={group.title} style={{ marginBottom: 14 }}>
-                {!collapsed && (
-                  <div
-                    style={{
-                      fontSize: 10.5,
-                      fontWeight: 700,
-                      color: 'var(--muted)',
-                      padding: '0 8px 6px',
-                      letterSpacing: '0.02em',
-                    }}
-                  >
-                    {group.title}
-                  </div>
-                )}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <div key={group.title} className="studio-nav-group">
+                {!collapsed && <div className="studio-nav-group-label">{group.title}</div>}
+                <div className="studio-nav-group-items">
                   {visibleItems.map((it) => {
                     const Icon = it.icon;
                     const active = activeTab === it.id;
@@ -232,27 +243,15 @@ export const StudioShell: React.FC = () => {
                       <button
                         key={it.id}
                         type="button"
+                        className={`studio-nav-item${active ? ' active' : ''}`}
                         onClick={() => setActiveTab(it.id)}
-                        title={collapsed ? it.label : undefined}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: collapsed ? 'center' : 'flex-start',
-                          gap: 9,
-                          height: 36,
-                          padding: collapsed ? '0' : '0 10px',
-                          borderRadius: 9,
-                          border: 'none',
-                          background: active ? 'var(--chip-bg)' : 'transparent',
-                          color: active ? 'var(--chip-fg)' : 'var(--text)',
-                          fontWeight: active ? 700 : 600,
-                          fontSize: 12.5,
-                          cursor: 'pointer',
-                          transition: 'background 140ms ease',
-                        }}
+                        title={it.label}
                       >
-                        <Icon size={16} style={{ flexShrink: 0 }} />
-                        {!collapsed && <span>{it.label}</span>}
+                        <span className="studio-nav-icon-badge">
+                          <Icon size={15} strokeWidth={2.1} />
+                        </span>
+                        {!collapsed && <span className="studio-nav-item-label">{it.label}</span>}
+                        {!collapsed && <ChevronRight size={13} className="studio-nav-chevron" />}
                       </button>
                     );
                   })}
@@ -262,118 +261,185 @@ export const StudioShell: React.FC = () => {
           })}
         </nav>
 
-        {/* System Status Summary + User Footer */}
-        <div
-          style={{
-            borderTop: '1px solid var(--border)',
-            padding: collapsed ? '10px 6px' : '10px 12px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-            background: 'var(--surface-alt)',
-          }}
-        >
-          {!collapsed && status && (
+        {/* Footer: System Status + Account Card + Utility Row */}
+        <div className="studio-sidebar-footer">
+          {status && (
             <button
               type="button"
+              className="studio-status-pill-btn"
               onClick={() => {
                 refreshStatus();
                 setStatusModalOpen(true);
               }}
-              title="클릭하여 Oracle · DS · TTS 연동 상태 자세히 보기"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 6,
-                padding: '7px 9px',
-                borderRadius: 9,
-                border: '1px solid var(--border)',
-                background: 'var(--surface)',
-                color: 'var(--text)',
-                cursor: 'pointer',
-                textAlign: 'left',
-              }}
+              title="클릭하여 Oracle · DS · TTS 연동 상태 및 테스트 모드 설정"
             >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 700 }}>
+              {collapsed ? (
                 <span
                   style={{
-                    width: 7,
-                    height: 7,
+                    width: 9,
+                    height: 9,
                     borderRadius: '50%',
                     background: status.oracle.connected && status.ds.reachable ? 'var(--ok-fg)' : 'var(--warn-fg)',
-                    flexShrink: 0,
                   }}
                 />
-                {status.oracle.connected && status.ds.reachable ? '시스템 정상' : '연동 확인'}
-              </span>
-              <span
-                className={`pill mono ${
-                  status.deploy?.mode === 'PROD_ENABLED'
-                    ? 'pill-ok'
-                    : status.deploy?.mode === 'TEST_ONLY'
-                    ? 'pill-info'
-                    : 'pill-muted'
-                }`}
-                style={{ fontSize: 9.5, padding: '1px 6px' }}
-              >
-                <ShieldCheck size={9} />
-                {status.deploy?.mode === 'PROD_ENABLED'
-                  ? '운영 배포'
-                  : status.deploy?.mode === 'TEST_ONLY'
-                  ? 'TEST 모드'
-                  : 'READ-ONLY'}
-              </span>
+              ) : (
+                <>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 700 }}>
+                    <span
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        background: status.oracle.connected && status.ds.reachable ? 'var(--ok-fg)' : 'var(--warn-fg)',
+                        flexShrink: 0,
+                      }}
+                    />
+                    {status.oracle.connected && status.ds.reachable ? '시스템 정상' : '연동 확인'}
+                  </span>
+                  <span
+                    className={`pill mono ${
+                      status.deploy?.mode === 'PROD_ENABLED'
+                        ? 'pill-ok'
+                        : status.deploy?.mode === 'TEST_ONLY'
+                        ? 'pill-info'
+                        : 'pill-muted'
+                    }`}
+                    style={{ fontSize: 9.5, padding: '1px 6px' }}
+                  >
+                    <ShieldCheck size={9} />
+                    {status.deploy?.mode === 'PROD_ENABLED'
+                      ? '운영 배포'
+                      : status.deploy?.mode === 'TEST_ONLY'
+                      ? 'TEST 모드'
+                      : 'READ-ONLY'}
+                  </span>
+                </>
+              )}
             </button>
           )}
 
-          {!collapsed && user && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                paddingTop: 4,
-              }}
-            >
-              <div style={{ minWidth: 0 }}>
-                <div className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
-                  {user.username}
+          {user && (
+            <div ref={accountMenuRef} className="studio-account-wrap">
+              {collapsed ? (
+                <button
+                  type="button"
+                  className={`studio-user-card${accountMenuOpen ? ' is-open' : ''}`}
+                  onClick={() => setAccountMenuOpen((v) => !v)}
+                  title={`${user.display_name || user.username} · 계정 메뉴`}
+                >
+                  <span className="studio-user-avatar">{userInitial}</span>
+                </button>
+              ) : (
+                <div className="studio-user-card" title={`${user.display_name || user.username} (${user.username})`}>
+                  <span className="studio-user-avatar">{userInitial}</span>
+                  <span className="studio-user-meta">
+                    <span className="studio-user-name">{user.display_name || user.username}</span>
+                    <span className="studio-user-role">{userRoleLabel}</span>
+                  </span>
+                  <div className="studio-user-actions">
+                    <button
+                      type="button"
+                      className="studio-user-icon-btn"
+                      onClick={() => setThemeModalOpen(true)}
+                      title="테마 팔레트"
+                      aria-label="테마 팔레트"
+                    >
+                      <Palette size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="studio-user-icon-btn"
+                      onClick={() => setPwModalOpen(true)}
+                      title="비밀번호 변경"
+                      aria-label="비밀번호 변경"
+                    >
+                      <KeyRound size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="studio-user-icon-btn is-danger"
+                      onClick={logout}
+                      title="로그아웃"
+                      aria-label="로그아웃"
+                    >
+                      <LogOut size={13} />
+                    </button>
+                  </div>
                 </div>
-                <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                  {user.role}
+              )}
+
+              {accountMenuOpen && collapsed && (
+                <div className="studio-account-popover">
+                  <div className="studio-account-popover-head">
+                    <div style={{ fontWeight: 700, fontSize: 12.5, color: 'var(--text)' }}>
+                      {user.display_name || user.username} ({user.username})
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>{userRoleLabel}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="studio-btn is-sm"
+                    style={{ justifyContent: 'flex-start' }}
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setThemeModalOpen(true);
+                    }}
+                  >
+                    <Palette size={13} />
+                    <span>테마 팔레트</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="studio-btn is-sm"
+                    style={{ justifyContent: 'flex-start' }}
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setPwModalOpen(true);
+                    }}
+                  >
+                    <KeyRound size={13} />
+                    <span>비밀번호 변경</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="studio-btn is-sm"
+                    style={{ justifyContent: 'flex-start', color: 'var(--err-fg)' }}
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      logout();
+                    }}
+                  >
+                    <LogOut size={13} />
+                    <span>로그아웃</span>
+                  </button>
                 </div>
-              </div>
-              <div style={{ display: 'flex', gap: 4 }}>
-                <button type="button" className="studio-btn is-icon" onClick={toggleLightDark} title="라이트/다크 전환">
-                  {isDark ? <Sun size={14} /> : <Moon size={14} />}
-                </button>
-                <button type="button" className="studio-btn is-icon" onClick={() => setThemeModalOpen(true)} title="테마 팔레트">
-                  <Palette size={14} />
-                </button>
-                <button type="button" className="studio-btn is-icon" onClick={() => setPwModalOpen(true)} title="비밀번호 변경">
-                  <KeyRound size={14} />
-                </button>
-                <button type="button" className="studio-btn is-icon" onClick={logout} title="로그아웃">
-                  <LogOut size={14} />
-                </button>
-              </div>
+              )}
             </div>
           )}
 
-          {collapsed && (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-              <button type="button" className="studio-btn is-icon" onClick={toggleLightDark} title="라이트/다크 전환">
-                {isDark ? <Sun size={14} /> : <Moon size={14} />}
-              </button>
-              <button type="button" className="studio-btn is-icon" onClick={() => setThemeModalOpen(true)} title="테마">
-                <Palette size={14} />
-              </button>
-              <button type="button" className="studio-btn is-icon" onClick={logout} title="로그아웃">
-                <LogOut size={14} />
-              </button>
-            </div>
-          )}
+          <div className="studio-sidebar-utility-row">
+            <button
+              type="button"
+              className={`studio-btn ${collapsed ? '' : 'is-sm'} studio-util-btn`}
+              onClick={toggleLightDark}
+              title={isDark ? '라이트 테마로 전환' : '다크 테마로 전환'}
+            >
+              {isDark ? <Sun size={collapsed ? 17 : 14} /> : <Moon size={collapsed ? 17 : 14} />}
+              {!collapsed && <span>{isDark ? '라이트' : '다크'}</span>}
+            </button>
+            <button
+              type="button"
+              className={`studio-btn ${collapsed ? '' : 'is-sm'} studio-util-btn`}
+              onClick={() => {
+                setCollapsed((v) => !v);
+                setAccountMenuOpen(false);
+              }}
+              title={collapsed ? '사이드바 펼치기' : '사이드바 접기'}
+            >
+              {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={14} />}
+              {!collapsed && <span>메뉴 접기</span>}
+            </button>
+          </div>
         </div>
       </aside>
 
