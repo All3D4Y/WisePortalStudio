@@ -15,6 +15,10 @@ import {
   ScenarioTreeResponse,
   ServerCompareResponse,
   SystemStatusDto,
+  TtsClipDto,
+  TtsStatusDto,
+  TtsSynthesizeResponse,
+  TtsVoiceItemDto,
   UserDto,
   VoiceCatalogResponse,
 } from '../types/studio';
@@ -44,6 +48,16 @@ export function buildVoiceStreamUrl(filePath: string, forceRefresh = false): str
     ...(forceRefresh ? { force_refresh: 'true' } : {}),
   });
   return `/api/voices/stream?${qs.toString()}`;
+}
+
+export function buildTtsAudioUrl(cacheKey: string, fmt: 'ivr' | 'orig' | 'vce' = 'ivr', download = false): string {
+  const token = getAccessToken() || '';
+  const qs = new URLSearchParams({
+    fmt,
+    token,
+    ...(download ? { download: 'true' } : {}),
+  });
+  return `/api/tts/audio/${encodeURIComponent(cacheKey)}?${qs.toString()}`;
 }
 
 async function tryRefresh(): Promise<boolean> {
@@ -301,6 +315,54 @@ export const api = {
   // Voices
   voices: (search = '') =>
     request<VoiceCatalogResponse>(`/api/voices?search=${encodeURIComponent(search)}`),
+
+  // Google Cloud TTS (Local synthesis, 8kHz .vce preview & comparison clips)
+  ttsStatus: () => request<TtsStatusDto>('/api/tts/status'),
+  updateTtsConfig: (payload: {
+    api_key?: string;
+    clear_key?: boolean;
+    default_voice?: string;
+    default_rate?: number;
+    default_pitch?: number;
+    default_telephony?: boolean;
+  }) =>
+    request<TtsStatusDto>('/api/tts/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  ttsVoices: (forceRefresh = false) =>
+    request<{ ready: boolean; total: number; items: TtsVoiceItemDto[] }>(
+      `/api/tts/voices?force_refresh=${forceRefresh ? 'true' : 'false'}`
+    ),
+  synthesizeTts: (payload: {
+    text: string;
+    voice_name: string;
+    speaking_rate: number;
+    pitch: number;
+    telephony_opt: boolean;
+  }) =>
+    request<TtsSynthesizeResponse>('/api/tts/synthesize', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  ttsClips: () => request<{ total: number; items: TtsClipDto[] }>('/api/tts/clips'),
+  saveTtsClip: (payload: {
+    title: string;
+    script_text: string;
+    voice_name: string;
+    speaking_rate: number;
+    pitch: number;
+    telephony_opt: boolean;
+    cache_key: string;
+    duration_sec: number;
+    vce_bytes_len: number;
+  }) =>
+    request<TtsClipDto>('/api/tts/clips', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteTtsClip: (clipId: number) =>
+    request<{ ok: boolean; id: number }>(`/api/tts/clips/${clipId}`, { method: 'DELETE' }),
 
   // Holidays
   holidayMatrix: (year: string) =>

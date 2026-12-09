@@ -145,6 +145,58 @@ class LocalScenarioGroup(Base):
     )
 
 
+class TtsSetting(Base):
+    """Local Google Cloud TTS configuration (stored strictly in studio.db; never committed to Git)."""
+
+    __tablename__ = "tts_settings"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider = Column(String(32), nullable=False, default="google")
+    api_key = Column(Text, nullable=False, default="")
+    default_voice = Column(String(64), nullable=False, default="ko-KR-Neural2-A")
+    default_rate = Column(String(16), nullable=False, default="1.0")
+    default_pitch = Column(String(16), nullable=False, default="0.0")
+    default_telephony = Column(Boolean, nullable=False, default=True)
+    updated_by = Column(String(64), nullable=False, default="system")
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class TtsUsageLog(Base):
+    """Monthly character usage tracking per voice tier for transparent free-tier monitoring."""
+
+    __tablename__ = "tts_usage_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    month_key = Column(String(7), nullable=False, index=True)  # YYYY-MM
+    provider = Column(String(32), nullable=False, default="google")
+    model_tier = Column(String(32), nullable=False, default="neural2")
+    voice_name = Column(String(64), nullable=False, default="")
+    char_count = Column(Integer, nullable=False, default=0)
+    from_cache = Column(Boolean, nullable=False, default=False)
+    actor = Column(String(64), nullable=False, default="system")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class TtsClip(Base):
+    """Locally saved TTS test clips for A/B voice comparison and .vce export."""
+
+    __tablename__ = "tts_clips"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String(160), nullable=False, default="")
+    script_text = Column(Text, nullable=False)
+    voice_name = Column(String(64), nullable=False)
+    model_tier = Column(String(32), nullable=False, default="neural2")
+    speaking_rate = Column(String(16), nullable=False, default="1.0")
+    pitch = Column(String(16), nullable=False, default="0.0")
+    telephony_opt = Column(Boolean, nullable=False, default=True)
+    cache_key = Column(String(64), nullable=False, index=True)
+    duration_sec = Column(String(16), nullable=False, default="0")
+    vce_bytes_len = Column(Integer, nullable=False, default=0)
+    created_by = Column(String(64), nullable=False, default="system")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 def _build_engine():
     settings = get_settings()
     settings.data_root.mkdir(parents=True, exist_ok=True)

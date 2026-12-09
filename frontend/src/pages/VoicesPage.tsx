@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, ExternalLink, Play, RefreshCw, Search, Volume2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, Mic, Play, RefreshCw, Search, Volume2, X } from 'lucide-react';
 import { api } from '../api/client';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
+import { TtsStudioPanel } from '../components/voices/TtsStudioPanel';
 import { VoiceCatalogItem, VoiceCatalogResponse } from '../types/studio';
 
 interface VoicesPageProps {
@@ -12,10 +13,12 @@ interface VoicesPageProps {
 }
 
 type UsageFilter = 'all' | 'used' | 'unused';
+type VoicesSubTab = 'catalog' | 'tts';
 const PAGE_SIZE = 50;
 
 export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayVoice, onOpenScenarioNode }) => {
   const toast = useToast();
+  const [subTab, setSubTab] = useState<VoicesSubTab>('catalog');
   const [data, setData] = useState<VoiceCatalogResponse | null>(null);
   const [search, setSearch] = useState('');
   const [usageFilter, setUsageFilter] = useState<UsageFilter>('all');
@@ -87,8 +90,8 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
         <div className="studio-subheader-title">
-          <span style={{ fontWeight: 800, fontSize: 15 }}>음성 카탈로그 · 역추적</span>
-          {data && (
+          <span style={{ fontWeight: 800, fontSize: 15 }}>음성 · 역추적</span>
+          {subTab === 'catalog' && data && (
             <span className="pill pill-chip mono">
               {filtered.length.toLocaleString()} / {data.total.toLocaleString()}건
             </span>
@@ -96,24 +99,58 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
         </div>
 
         <SegmentedTabs
-          value={usageFilter}
-          onChange={(v) => {
-            setUsageFilter(v);
-            setPage(1);
-          }}
+          value={subTab}
+          onChange={setSubTab}
           items={[
-            { value: 'all', label: '전체' },
-            { value: 'used', label: '사용 중' },
-            { value: 'unused', label: '미사용' },
+            {
+              value: 'catalog',
+              label: (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Volume2 size={12} /> 음성 카탈로그
+                </span>
+              ),
+            },
+            {
+              value: 'tts',
+              label: (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Mic size={12} /> 구글 TTS 테스트
+                </span>
+              ),
+            },
           ]}
         />
 
-        <button type="button" className="studio-btn is-sm" onClick={() => load(search)} disabled={loading}>
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-          새로고침
-        </button>
+        {subTab === 'catalog' ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <SegmentedTabs
+              value={usageFilter}
+              onChange={(v) => {
+                setUsageFilter(v);
+                setPage(1);
+              }}
+              items={[
+                { value: 'all', label: '전체' },
+                { value: 'used', label: '사용 중' },
+                { value: 'unused', label: '미사용' },
+              ]}
+            />
+            <button type="button" className="studio-btn is-sm" onClick={() => load(search)} disabled={loading}>
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+              새로고침
+            </button>
+          </div>
+        ) : (
+          <span className="pill pill-muted" style={{ fontSize: 11 }}>
+            로컬 8kHz .vce 테스트 (운영 서버 미반영)
+          </span>
+        )}
       </header>
 
+      {subTab === 'tts' ? (
+        <TtsStudioPanel />
+      ) : (
+        <>
       <div className="studio-toolbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {siteOptions.length > 0 && (
@@ -363,6 +400,8 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

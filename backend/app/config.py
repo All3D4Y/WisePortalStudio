@@ -50,8 +50,9 @@ class Settings(BaseSettings):
     ds_timeout_seconds: int = 10
     ds_scan_delay_ms: int = 80
 
-    # Milestone 3 TTS plugin placeholder
-    tts_provider: str = "disabled"
+    # Google Cloud Text-to-Speech (local test & .vce synthesis — zero Oracle/DS writes)
+    tts_provider: str = "google"
+    google_tts_api_key: str = ""
 
     @property
     def cache_root(self) -> Path:

@@ -469,3 +469,81 @@ export type NavTabId =
   | 'analyzer'
   | 'audit'
   | 'users';
+
+export interface TtsTierUsageDto {
+  tier: string;
+  label: string;
+  used_chars: number;
+  free_chars: number;
+  usage_pct: number;
+  requests: number;
+  estimated_usd: number;
+  price_per_1m_usd: number;
+}
+
+export interface TtsMonthlyUsageDto {
+  month: string;
+  total_billed_chars: number;
+  cached_hits: number;
+  estimated_usd: number;
+  tiers: TtsTierUsageDto[];
+}
+
+export interface TtsStatusDto {
+  provider: string;
+  ready: boolean;
+  key_source: 'db' | 'env' | 'none';
+  masked_key: string;
+  max_chars: number;
+  defaults: {
+    default_voice: string;
+    default_rate: number;
+    default_pitch: number;
+    default_telephony: boolean;
+  };
+  usage: TtsMonthlyUsageDto;
+  clip_count: number;
+  verified_voice_count?: number;
+}
+
+export interface TtsVoiceItemDto {
+  name: string;
+  gender: string;
+  tier: string;
+  tier_label?: string;
+  free_chars?: number;
+  supports_pitch: boolean;
+  supports_telephony: boolean;
+  recommended: boolean;
+  hint: string;
+}
+
+export interface TtsSynthesizeResponse {
+  cache_key: string;
+  voice_name: string;
+  model_tier: string;
+  speaking_rate: number;
+  pitch: number;
+  telephony_opt: boolean;
+  char_count: number;
+  from_cache: boolean;
+  duration_sec: number;
+  vce_bytes_len: number;
+  usage: TtsMonthlyUsageDto;
+}
+
+export interface TtsClipDto {
+  id: number;
+  title: string;
+  script_text: string;
+  voice_name: string;
+  model_tier: string;
+  speaking_rate: number;
+  pitch: number;
+  telephony_opt: boolean;
+  cache_key: string;
+  duration_sec: number;
+  vce_bytes_len: number;
+  created_by: string;
+  created_at: string | null;
+}
