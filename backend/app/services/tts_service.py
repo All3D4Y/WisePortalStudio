@@ -35,10 +35,10 @@ TIER_QUOTAS: Dict[str, Dict[str, Any]] = {
 }
 
 RECOMMENDED_IVR_VOICES = {
-    "ko-KR-Standard-A": "기본 여성 · 기본값 (무료 4M)",
-    "ko-KR-Standard-B": "기본 여성 · 무료 4M",
-    "ko-KR-Standard-C": "기본 남성 · 무료 4M",
-    "ko-KR-Standard-D": "기본 남성 · 무료 4M",
+    "ko-KR-Standard-A": "기본 여성 · 기본값",
+    "ko-KR-Standard-B": "기본 여성",
+    "ko-KR-Standard-C": "기본 남성",
+    "ko-KR-Standard-D": "기본 남성",
     "ko-KR-Neural2-A": "차분한 여성 · IVR 추천",
     "ko-KR-Neural2-B": "명료한 여성 · IVR 추천",
     "ko-KR-Neural2-C": "안정적 남성 · IVR 추천",

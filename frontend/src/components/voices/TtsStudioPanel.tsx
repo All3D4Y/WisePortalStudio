@@ -9,12 +9,15 @@ import {
   KeyRound,
   ListMusic,
   Mic,
+  Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Trash2,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { api, buildTtsAudioUrl } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
@@ -78,6 +81,14 @@ function formatPurePct(pct: number): string {
   return `${Number(pct.toFixed(1))}%`;
 }
 
+function formatAudioTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const total = Math.floor(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
 export const TtsStudioPanel: React.FC = () => {
   const toast = useToast();
   const { user } = useAuth();
@@ -117,11 +128,16 @@ export const TtsStudioPanel: React.FC = () => {
   const [clipTitle, setClipTitle] = useState('');
   const [savingClip, setSavingClip] = useState(false);
 
-  // Unified single-play audio element ref (never relies on DOM autoPlay)
+  // Unified single-play audio element ref & custom wide player state
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const pendingAutoPlayUrlRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const clipsDropupRef = useRef<HTMLDivElement>(null);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
 
   const playTrackExplicitly = useCallback((url: string) => {
     const el = previewAudioRef.current;
@@ -133,11 +149,47 @@ export const TtsStudioPanel: React.FC = () => {
     el.pause();
     el.src = url;
     el.currentTime = 0;
+    setCurrentTime(0);
     el.load();
     el.play().catch(() => {
-      /* browser autoplay guard ignored */
+      setIsPlaying(false);
     });
   }, []);
+
+  const handleTogglePlayPause = () => {
+    const el = previewAudioRef.current;
+    if (!el || !activeTrack) return;
+    if (el.paused) {
+      if (el.ended || (duration > 0 && el.currentTime >= duration - 0.05)) {
+        el.currentTime = 0;
+        setCurrentTime(0);
+      }
+      el.play().catch(() => setIsPlaying(false));
+    } else {
+      el.pause();
+    }
+  };
+
+  const handleRestartTrack = () => {
+    const el = previewAudioRef.current;
+    if (!el || !activeTrack) return;
+    el.currentTime = 0;
+    setCurrentTime(0);
+    el.play().catch(() => setIsPlaying(false));
+  };
+
+  const handleSeekTrack = (nextTime: number) => {
+    const el = previewAudioRef.current;
+    setCurrentTime(nextTime);
+    if (el) el.currentTime = nextTime;
+  };
+
+  const handleToggleMute = () => {
+    const el = previewAudioRef.current;
+    const next = !isMuted;
+    setIsMuted(next);
+    if (el) el.muted = next;
+  };
 
   useEffect(() => {
     const pendingUrl = pendingAutoPlayUrlRef.current;
@@ -374,6 +426,9 @@ export const TtsStudioPanel: React.FC = () => {
           previewAudioRef.current.pause();
           previewAudioRef.current.src = '';
         }
+        setIsPlaying(false);
+        setCurrentTime(0);
+        setDuration(0);
         setActiveTrack(null);
       }
       toast.push('ok', '비교 클립 삭제 완료');
@@ -971,27 +1026,44 @@ export const TtsStudioPanel: React.FC = () => {
         </div>
       </div>
 
-      {/* Dedicated Tall Bottom Media Player Dock + Centered Track Slider + Right Drop-Up Clips Menu */}
+      {/* Dedicated Tall Bottom Media Player Dock + Big Centered Custom Track Slider + Right Drop-Up Clips Menu */}
       <div
         style={{
           flexShrink: 0,
           background: 'var(--header-bg)',
           borderTop: '1px solid var(--border)',
-          padding: '14px 22px',
-          minHeight: 84,
+          padding: '12px 22px 14px',
+          minHeight: 96,
           display: 'grid',
-          gridTemplateColumns: 'minmax(175px, 240px) minmax(0, 1fr) auto',
+          gridTemplateColumns: 'minmax(160px, 225px) minmax(260px, 1fr) auto',
           alignItems: 'center',
-          gap: 18,
+          gap: 20,
           boxShadow: '0 -4px 18px rgba(15, 23, 42, 0.06)',
         }}
       >
+        {/* Hidden unified audio engine (single-play controlled, never relies on DOM autoPlay) */}
+        <audio
+          ref={previewAudioRef}
+          preload="auto"
+          muted={isMuted}
+          onLoadedMetadata={(e) => {
+            const d = e.currentTarget.duration;
+            if (Number.isFinite(d) && d > 0) setDuration(d);
+            else if (activeTrack?.durationSec) setDuration(activeTrack.durationSec);
+          }}
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+          onPlay={() => setIsPlaying(true)}
+          onPause={() => setIsPlaying(false)}
+          onEnded={() => setIsPlaying(false)}
+          style={{ display: 'none' }}
+        />
+
         {/* Left: Active Track Meta + A/B Format Toggle */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <div
             style={{
-              width: 36,
-              height: 36,
+              width: 38,
+              height: 38,
               borderRadius: 10,
               background: activeTrack ? 'var(--chip-bg)' : 'var(--surface-alt)',
               color: activeTrack ? 'var(--chip-fg)' : 'var(--muted)',
@@ -1001,16 +1073,16 @@ export const TtsStudioPanel: React.FC = () => {
               flexShrink: 0,
             }}
           >
-            <Volume2 size={17} />
+            <Volume2 size={18} />
           </div>
           {activeTrack ? (
-            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
               <div
                 className="mono"
                 title={activeTrack.title}
                 style={{
                   fontWeight: 700,
-                  fontSize: 12,
+                  fontSize: 12.5,
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
@@ -1020,12 +1092,12 @@ export const TtsStudioPanel: React.FC = () => {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                 <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                  {activeTrack.durationSec}초 · {(activeTrack.vceBytesLen / 1024).toFixed(1)}KB
+                  {(activeTrack.vceBytesLen / 1024).toFixed(1)}KB
                 </span>
                 <button
                   type="button"
                   className={`pill mono ${previewFmt === 'ivr' ? 'pill-chip' : 'pill-muted'}`}
-                  style={{ fontSize: 9.5, padding: '1px 6px', cursor: 'pointer', border: 'none' }}
+                  style={{ fontSize: 10, padding: '1px 7px', cursor: 'pointer', border: 'none' }}
                   onClick={() => {
                     setPreviewFmt('ivr');
                     playTrackExplicitly(buildTtsAudioUrl(activeTrack.cacheKey, 'ivr'));
@@ -1036,7 +1108,7 @@ export const TtsStudioPanel: React.FC = () => {
                 <button
                   type="button"
                   className={`pill mono ${previewFmt === 'orig' ? 'pill-chip' : 'pill-muted'}`}
-                  style={{ fontSize: 9.5, padding: '1px 6px', cursor: 'pointer', border: 'none' }}
+                  style={{ fontSize: 10, padding: '1px 7px', cursor: 'pointer', border: 'none' }}
                   onClick={() => {
                     setPreviewFmt('orig');
                     playTrackExplicitly(buildTtsAudioUrl(activeTrack.cacheKey, 'orig'));
@@ -1048,40 +1120,82 @@ export const TtsStudioPanel: React.FC = () => {
             </div>
           ) : (
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)' }}>재생 대기 중</div>
+              <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--muted)' }}>재생 대기 중</div>
               <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>8kHz .vce 미리듣기</div>
             </div>
           )}
         </div>
 
-        {/* Center: Wide, Prominent Track Slider */}
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', width: '100%' }}>
-          {activeTrack ? (
-            <audio
-              ref={previewAudioRef}
-              controls
-              preload="auto"
-              style={{ width: '100%', maxWidth: 560, height: 44 }}
-            />
-          ) : (
-            <div
-              style={{
-                width: '100%',
-                maxWidth: 520,
-                height: 44,
-                borderRadius: 999,
-                border: '1px dashed var(--border)',
-                background: 'var(--surface-alt)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: 12,
-                color: 'var(--muted)',
-              }}
+        {/* Center: Prominent Tactile Controls + Wide Centered Track Slider */}
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 7,
+            width: '100%',
+            maxWidth: 640,
+            margin: '0 auto',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              className="studio-btn is-sm is-icon"
+              style={{ width: 30, height: 30, borderRadius: '50%' }}
+              disabled={!activeTrack}
+              onClick={handleRestartTrack}
+              title="처음부터 다시 재생"
             >
-              멘트를 생성하거나 우측 <strong style={{ margin: '0 4px', color: 'var(--text)' }}>비교 클립</strong>을 선택해 재생하세요
-            </div>
-          )}
+              <RotateCcw size={13} />
+            </button>
+            <button
+              type="button"
+              className={`studio-btn is-icon ${activeTrack ? 'is-primary' : ''}`}
+              style={{ width: 38, height: 38, borderRadius: '50%' }}
+              disabled={!activeTrack}
+              onClick={handleTogglePlayPause}
+              title={isPlaying ? '일시정지' : '재생'}
+              aria-label={isPlaying ? '일시정지' : '재생'}
+            >
+              {isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" style={{ marginLeft: 1 }} />}
+            </button>
+            <button
+              type="button"
+              className="studio-btn is-sm is-icon"
+              style={{ width: 30, height: 30, borderRadius: '50%' }}
+              disabled={!activeTrack}
+              onClick={handleToggleMute}
+              title={isMuted ? '음소거 해제' : '음소거'}
+            >
+              {isMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%' }}>
+            <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>
+              {formatAudioTime(currentTime)}
+            </span>
+            <input
+              type="range"
+              aria-label="오디오 트랙 슬라이더"
+              min={0}
+              max={duration > 0 ? duration : activeTrack?.durationSec || 1}
+              step={0.05}
+              disabled={!activeTrack}
+              value={Math.min(currentTime, duration > 0 ? duration : activeTrack?.durationSec || 1)}
+              onChange={(e) => handleSeekTrack(parseFloat(e.target.value))}
+              style={{
+                flex: 1,
+                height: 6,
+                accentColor: 'var(--primary)',
+                cursor: activeTrack ? 'pointer' : 'not-allowed',
+              }}
+            />
+            <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32 }}>
+              {formatAudioTime(duration > 0 ? duration : activeTrack?.durationSec || 0)}
+            </span>
+          </div>
         </div>
 
         {/* Right: Upward Drop-Up Comparison Clips Dropdown */}
