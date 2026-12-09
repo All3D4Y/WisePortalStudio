@@ -153,7 +153,7 @@ class TtsSetting(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     provider = Column(String(32), nullable=False, default="google")
     api_key = Column(Text, nullable=False, default="")
-    default_voice = Column(String(64), nullable=False, default="ko-KR-Neural2-A")
+    default_voice = Column(String(64), nullable=False, default="ko-KR-Standard-A")
     default_rate = Column(String(16), nullable=False, default="1.0")
     default_pitch = Column(String(16), nullable=False, default="0.0")
     default_telephony = Column(Boolean, nullable=False, default=True)

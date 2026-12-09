@@ -34,20 +34,24 @@ TIER_QUOTAS: Dict[str, Dict[str, Any]] = {
 }
 
 RECOMMENDED_IVR_VOICES = {
+    "ko-KR-Standard-A": "기본 여성 · 기본값 (무료 4M)",
+    "ko-KR-Standard-B": "기본 여성 · 무료 4M",
+    "ko-KR-Standard-C": "기본 남성 · 무료 4M",
+    "ko-KR-Standard-D": "기본 남성 · 무료 4M",
     "ko-KR-Neural2-A": "차분한 여성 · IVR 추천",
     "ko-KR-Neural2-B": "명료한 여성 · IVR 추천",
     "ko-KR-Neural2-C": "안정적 남성 · IVR 추천",
-    "ko-KR-Wavenet-A": "부드러운 여성 · 가성비 추천",
-    "ko-KR-Wavenet-B": "또렷한 여성 · 가성비 추천",
+    "ko-KR-Wavenet-A": "부드러운 여성 · 가성비",
+    "ko-KR-Wavenet-B": "또렷한 여성 · 가성비",
     "ko-KR-Wavenet-C": "중저음 남성",
     "ko-KR-Wavenet-D": "밝은 남성",
-    "ko-KR-Standard-A": "기본 여성 · 월 400만자 무료",
-    "ko-KR-Standard-B": "기본 여성 · 월 400만자 무료",
-    "ko-KR-Standard-C": "기본 남성 · 월 400만자 무료",
-    "ko-KR-Standard-D": "기본 남성 · 월 400만자 무료",
 }
 
 CURATED_FALLBACK_VOICES: List[Dict[str, Any]] = [
+    {"name": "ko-KR-Standard-A", "gender": "FEMALE", "tier": "standard", "supports_pitch": True, "supports_telephony": True, "recommended": True, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Standard-A"]},
+    {"name": "ko-KR-Standard-B", "gender": "FEMALE", "tier": "standard", "supports_pitch": True, "supports_telephony": True, "recommended": False, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Standard-B"]},
+    {"name": "ko-KR-Standard-C", "gender": "MALE", "tier": "standard", "supports_pitch": True, "supports_telephony": True, "recommended": False, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Standard-C"]},
+    {"name": "ko-KR-Standard-D", "gender": "MALE", "tier": "standard", "supports_pitch": True, "supports_telephony": True, "recommended": False, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Standard-D"]},
     {"name": "ko-KR-Neural2-A", "gender": "FEMALE", "tier": "neural2", "supports_pitch": True, "supports_telephony": True, "recommended": True, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Neural2-A"]},
     {"name": "ko-KR-Neural2-B", "gender": "FEMALE", "tier": "neural2", "supports_pitch": True, "supports_telephony": True, "recommended": True, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Neural2-B"]},
     {"name": "ko-KR-Neural2-C", "gender": "MALE", "tier": "neural2", "supports_pitch": True, "supports_telephony": True, "recommended": True, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Neural2-C"]},
@@ -55,10 +59,6 @@ CURATED_FALLBACK_VOICES: List[Dict[str, Any]] = [
     {"name": "ko-KR-Wavenet-B", "gender": "FEMALE", "tier": "wavenet", "supports_pitch": True, "supports_telephony": True, "recommended": False, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Wavenet-B"]},
     {"name": "ko-KR-Wavenet-C", "gender": "MALE", "tier": "wavenet", "supports_pitch": True, "supports_telephony": True, "recommended": False, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Wavenet-C"]},
     {"name": "ko-KR-Wavenet-D", "gender": "MALE", "tier": "wavenet", "supports_pitch": True, "supports_telephony": True, "recommended": False, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Wavenet-D"]},
-    {"name": "ko-KR-Standard-A", "gender": "FEMALE", "tier": "standard", "supports_pitch": True, "supports_telephony": True, "recommended": False, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Standard-A"]},
-    {"name": "ko-KR-Standard-B", "gender": "FEMALE", "tier": "standard", "supports_pitch": True, "supports_telephony": True, "recommended": False, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Standard-B"]},
-    {"name": "ko-KR-Standard-C", "gender": "MALE", "tier": "standard", "supports_pitch": True, "supports_telephony": True, "recommended": False, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Standard-C"]},
-    {"name": "ko-KR-Standard-D", "gender": "MALE", "tier": "standard", "supports_pitch": True, "supports_telephony": True, "recommended": False, "hint": RECOMMENDED_IVR_VOICES["ko-KR-Standard-D"]},
 ]
 
 _SAFE_CACHE_KEY_RE = re.compile(r"^[a-f0-9]{16,64}$")
@@ -117,13 +117,13 @@ class GoogleTtsService:
         row = db.query(TtsSetting).order_by(TtsSetting.id.asc()).first()
         if not row:
             return {
-                "default_voice": "ko-KR-Neural2-A",
+                "default_voice": "ko-KR-Standard-A",
                 "default_rate": 1.0,
                 "default_pitch": 0.0,
                 "default_telephony": True,
             }
         return {
-            "default_voice": row.default_voice or "ko-KR-Neural2-A",
+            "default_voice": row.default_voice or "ko-KR-Standard-A",
             "default_rate": float(row.default_rate or 1.0),
             "default_pitch": float(row.default_pitch or 0.0),
             "default_telephony": bool(row.default_telephony),
@@ -252,7 +252,7 @@ class GoogleTtsService:
             raise ValueError(self._parse_google_error(resp))
 
         raw_voices = resp.json().get("voices") or []
-        tier_rank = {"neural2": 0, "wavenet": 1, "chirp3_hd": 2, "standard": 3}
+        tier_rank = {"standard": 0, "neural2": 1, "wavenet": 2, "chirp3_hd": 3}
         out: List[Dict[str, Any]] = []
         for v in raw_voices:
             name = str(v.get("name") or "").strip()
@@ -277,7 +277,7 @@ class GoogleTtsService:
                     "free_chars": TIER_QUOTAS[tier]["free_chars"],
                     "supports_pitch": not is_chirp,
                     "supports_telephony": not is_chirp,
-                    "recommended": name in ("ko-KR-Neural2-A", "ko-KR-Neural2-B", "ko-KR-Neural2-C", "ko-KR-Wavenet-A"),
+                    "recommended": name in ("ko-KR-Standard-A", "ko-KR-Neural2-A", "ko-KR-Neural2-B", "ko-KR-Neural2-C", "ko-KR-Wavenet-A"),
                     "hint": hint,
                 }
             )
@@ -310,7 +310,7 @@ class GoogleTtsService:
             row = TtsSetting(
                 provider="google",
                 api_key="" if clear_key else (api_key or "").strip(),
-                default_voice=default_voice or "ko-KR-Neural2-A",
+                default_voice=default_voice or "ko-KR-Standard-A",
                 default_rate=str(default_rate if default_rate is not None else 1.0),
                 default_pitch=str(default_pitch if default_pitch is not None else 0.0),
                 default_telephony=True if default_telephony is None else bool(default_telephony),
