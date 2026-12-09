@@ -174,7 +174,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   const [tree, setTree] = useState<ScenarioTreeResponse | null>(null);
   const [search, setSearch] = useState('');
   const [treeCollapsed, setTreeCollapsed] = useState(false);
-  const [expandedSites, setExpandedSites] = useState<Record<number, boolean>>({ 1: true });
+  const [expandedSites, setExpandedSites] = useState<Record<number, boolean>>({});
   const [loadingTree, setLoadingTree] = useState(false);
 
   const [serverCode, setServerCode] = useState<number>(0);
@@ -349,14 +349,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       try {
         const res = await api.scenarioTree(q);
         setTree(res);
-        if (res.sites.length > 0) {
+        if (q.trim() && res.sites.length > 0) {
           setExpandedSites((prev) => {
             const next = { ...prev };
-            if (q.trim()) {
-              res.sites.forEach((s) => (next[s.site_code] = true));
-            } else if (Object.keys(next).length <= 1) {
-              res.sites.slice(0, 2).forEach((s) => (next[s.site_code] = true));
-            }
+            res.sites.forEach((s) => (next[s.site_code] = true));
             return next;
           });
         }
@@ -412,16 +408,13 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   );
 
   useEffect(() => {
-    loadTree('').then((res) => {
-      if (requestedTarget) return;
-      const firstSce = res?.sites?.[0]?.groups?.[0]?.scenarios?.[0];
-      if (firstSce) openScenario(firstSce.site_code, firstSce.scenario_code);
-    });
+    loadTree('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (!requestedTarget) return;
+    setExpandedSites((prev) => ({ ...prev, [requestedTarget.siteCode]: true }));
     openScenario(requestedTarget.siteCode, requestedTarget.scenarioCode, false, requestedTarget.nodeKey || null);
     setViewMode('canvas');
     onConsumeTarget?.();
@@ -2322,8 +2315,20 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           )}
 
           {!detail || !graph ? (
-            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}>
-              시나리오 미선택
+            <div
+              style={{
+                flex: 1,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                color: 'var(--muted)',
+              }}
+            >
+              <Network size={28} style={{ opacity: 0.35 }} />
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text)' }}>선택된 시나리오가 없습니다</div>
+              <div style={{ fontSize: 12 }}>좌측 목록에서 그룹을 펼쳐 시나리오를 선택하거나 새 시나리오를 생성하세요.</div>
             </div>
           ) : viewMode === 'canvas' ? (
             <ScenarioCanvas
