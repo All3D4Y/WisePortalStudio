@@ -312,10 +312,22 @@ export interface VoiceUsageItem {
   is_orphan: boolean;
 }
 
+export interface VoiceFolderItem {
+  id: number | null;
+  record_dir: string;
+  site_code?: number | null;
+  site_name: string;
+  class_name: string;
+  description: string;
+  is_local_folder: boolean;
+  file_count: number;
+}
+
 export interface VoiceCatalogItem {
   site_code?: number | null;
   site_name?: string;
   record_file_code: number | null;
+  original_file_path?: string;
   file_path: string;
   record_dir: string;
   file_name: string;
@@ -324,11 +336,16 @@ export interface VoiceCatalogItem {
   usage_count: number;
   usages: VoiceUsageItem[];
   source: string;
+  is_locally_modified?: boolean;
+  has_local_audio?: boolean;
+  updated_by?: string | null;
+  updated_at?: string | null;
 }
 
 export interface VoiceCatalogResponse {
   source_mode: string;
   total: number;
+  folders?: VoiceFolderItem[];
   items: VoiceCatalogItem[];
 }
 

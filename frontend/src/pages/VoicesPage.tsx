@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, ExternalLink, Mic, Play, RefreshCw, Search, Volume2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FolderPlus, Mic, Pencil, Play, RefreshCw, Search, Volume2 } from 'lucide-react';
 import { api } from '../api/client';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
 import { TtsStudioPanel } from '../components/voices/TtsStudioPanel';
-import { VoiceCatalogItem, VoiceCatalogResponse } from '../types/studio';
+import { VoiceDetailModal } from '../components/voices/VoiceDetailModal';
+import { VoiceFolderModal } from '../components/voices/VoiceFolderModal';
+import { useAuth } from '../context/AuthContext';
+import { VoiceCatalogItem, VoiceCatalogResponse, VoiceFolderItem } from '../types/studio';
 
 interface VoicesPageProps {
   activeAudioPath?: string | null;
@@ -18,6 +21,8 @@ const PAGE_SIZE = 50;
 
 export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayVoice, onOpenScenarioNode }) => {
   const toast = useToast();
+  const { user } = useAuth();
+  const canEdit = user?.role === 'ADMIN' || user?.role === 'EDITOR';
   const [subTab, setSubTab] = useState<VoicesSubTab>('catalog');
   const [data, setData] = useState<VoiceCatalogResponse | null>(null);
   const [search, setSearch] = useState('');
@@ -27,6 +32,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [selectedVoice, setSelectedVoice] = useState<VoiceCatalogItem | null>(null);
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
 
   const load = useCallback(
     async (q = '') => {
@@ -58,15 +64,38 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
     return Array.from(map.entries()).sort((a, b) => Number(a[0]) - Number(b[0]));
   }, [data]);
 
+  const allFolders: VoiceFolderItem[] = useMemo(() => {
+    if (!data) return [];
+    if (data.folders && data.folders.length > 0) return data.folders;
+    const map = new Map<string, VoiceFolderItem>();
+    for (const it of data.items) {
+      if (!it.record_dir) continue;
+      const k = it.record_dir.toLowerCase();
+      if (!map.has(k)) {
+        map.set(k, {
+          id: null,
+          record_dir: it.record_dir,
+          site_code: it.site_code,
+          site_name: it.site_name || '',
+          class_name: it.class_name || it.record_dir,
+          description: '',
+          is_local_folder: false,
+          file_count: 0,
+        });
+      }
+      map.get(k)!.file_count += 1;
+    }
+    return Array.from(map.values()).sort((a, b) => a.record_dir.localeCompare(b.record_dir));
+  }, [data]);
+
   const dirOptions = useMemo(() => {
     if (!data) return [];
-    const set = new Set<string>();
-    for (const it of data.items) {
-      if (siteFilter && String(it.site_code ?? '') !== siteFilter) continue;
-      if (it.record_dir) set.add(it.record_dir);
-    }
-    return Array.from(set).sort();
-  }, [data, siteFilter]);
+    return allFolders.filter((f) => {
+      if (!siteFilter) return true;
+      if (f.site_code == null) return f.is_local_folder;
+      return String(f.site_code) === siteFilter;
+    });
+  }, [data, allFolders, siteFilter]);
 
   const filtered = useMemo(() => {
     if (!data) return [];
@@ -172,23 +201,33 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
               ))}
             </select>
           )}
-          {dirOptions.length > 0 && (
-            <select
-              className="studio-select mono"
-              style={{ maxWidth: 195 }}
-              value={dirFilter}
-              onChange={(e) => {
-                setDirFilter(e.target.value);
-                setPage(1);
-              }}
+          <select
+            className="studio-select mono"
+            style={{ maxWidth: 215 }}
+            value={dirFilter}
+            onChange={(e) => {
+              setDirFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">전체 폴더 ({dirOptions.length})</option>
+            {dirOptions.map((d) => (
+              <option key={d.record_dir} value={d.record_dir}>
+                {d.record_dir}
+                {d.is_local_folder ? ` (${d.file_count}건 · 새 폴더)` : ''}
+              </option>
+            ))}
+          </select>
+          {canEdit && (
+            <button
+              type="button"
+              className="studio-btn is-sm"
+              onClick={() => setFolderModalOpen(true)}
+              title="새 음성 폴더 생성 또는 로컬 폴더 관리"
             >
-              <option value="">전체 폴더 ({dirOptions.length})</option>
-              {dirOptions.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
+              <FolderPlus size={13} />
+              새 폴더
+            </button>
           )}
         </div>
 
@@ -227,12 +266,13 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
                 <th style={{ width: 250 }}>음성 파일 (.vce)</th>
                 <th>멘트 원고 (RECORD_FILE_DESC)</th>
                 <th style={{ width: 106 }}>역추적</th>
+                <th style={{ width: 68 }}>관리</th>
               </tr>
             </thead>
             <tbody>
               {pageItems.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', padding: 28, color: 'var(--muted)' }}>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: 28, color: 'var(--muted)' }}>
                     {loading ? '조회 중...' : '표시할 음성 파일 없음'}
                   </td>
                 </tr>
@@ -242,9 +282,13 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
                   return (
                     <tr
                       key={`${item.site_code ?? 'x'}-${item.record_file_code ?? idx}-${item.file_path}`}
-                      style={isPlaying ? { background: 'var(--chip-bg)' } : undefined}
+                      style={{
+                        ...(isPlaying ? { background: 'var(--chip-bg)' } : {}),
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => setSelectedVoice(item)}
                     >
-                      <td>
+                      <td onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           className={`studio-btn is-sm ${isPlaying ? 'is-primary' : ''}`}
@@ -258,8 +302,20 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
                       </td>
                       <td className="mono">{item.record_file_code != null ? `@${item.record_file_code}` : '-'}</td>
                       <td>
-                        <div className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
-                          {item.file_name}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                          <span className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
+                            {item.file_name}
+                          </span>
+                          {item.is_locally_modified && (
+                            <span className="pill pill-info" style={{ fontSize: 9.5, padding: '0 5px' }}>
+                              수정됨
+                            </span>
+                          )}
+                          {item.has_local_audio && (
+                            <span className="pill pill-ok" style={{ fontSize: 9.5, padding: '0 5px' }}>
+                              음원교체
+                            </span>
+                          )}
                         </div>
                         <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
                           {item.record_dir}
@@ -272,11 +328,23 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
                         <button
                           type="button"
                           className={`pill mono ${item.usage_count > 0 ? 'pill-chip' : 'pill-muted'}`}
-                          style={{ cursor: item.usage_count > 0 ? 'pointer' : 'default' }}
-                          disabled={item.usage_count === 0}
-                          onClick={() => setSelectedVoice(item)}
+                          style={{ cursor: 'pointer' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedVoice(item);
+                          }}
                         >
                           {item.usage_count}건
+                        </button>
+                      </td>
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="studio-btn is-sm is-icon"
+                          title="세부정보 조회 · 수정 · 삭제"
+                          onClick={() => setSelectedVoice(item)}
+                        >
+                          <Pencil size={12} />
                         </button>
                       </td>
                     </tr>
@@ -320,86 +388,33 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
         )}
       </div>
 
-      {/* Reverse Usage Modal */}
+      {/* Voice Detail + Edit + Delete Modal */}
       {selectedVoice && (
-        <div className="modal-backdrop" onClick={() => setSelectedVoice(null)}>
-          <div className="modal-card is-wide" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
-                <Volume2 size={16} style={{ color: 'var(--primary)' }} />
-                사용 시나리오 역추적 · <span className="mono">{selectedVoice.file_path}</span> ({selectedVoice.usage_count}건)
-              </div>
-              <button type="button" className="studio-btn is-icon" onClick={() => setSelectedVoice(null)}>
-                <X size={15} />
-              </button>
-            </div>
-            <div className="modal-body">
-              {selectedVoice.script_text && (
-                <div className="studio-card" style={{ padding: '10px 12px', marginBottom: 12, background: 'var(--surface-alt)', lineHeight: 1.5 }}>
-                  {selectedVoice.script_text}
-                </div>
-              )}
-              <div className="studio-table-wrap">
-                <table className="studio-table">
-                  <thead>
-                    <tr>
-                      <th>시나리오</th>
-                      <th>노드</th>
-                      <th>필드</th>
-                      <th>메모</th>
-                      <th style={{ width: 92 }}>이동</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selectedVoice.usages.map((u, idx) => (
-                      <tr key={idx}>
-                        <td className="mono" style={{ fontWeight: 700 }}>
-                          {u.file_name}
-                        </td>
-                        <td className="mono">
-                          [{u.node_key}] {u.node_label}
-                          {u.is_orphan && (
-                            <span className="pill pill-muted" style={{ marginLeft: 5, fontSize: 10 }}>
-                              고아
-                            </span>
-                          )}
-                        </td>
-                        <td className="mono">{u.source_field}</td>
-                        <td>{u.node_memo || '-'}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className="studio-btn is-sm is-primary"
-                            onClick={() => {
-                              setSelectedVoice(null);
-                              onOpenScenarioNode(u.site_code, u.scenario_code, u.node_key);
-                            }}
-                          >
-                            <ExternalLink size={12} />
-                            열기
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="studio-btn"
-                onClick={() => onPlayVoice(selectedVoice.file_path, selectedVoice.script_text, selectedVoice.record_file_code)}
-              >
-                <Play size={13} fill="currentColor" />
-                음성 재생
-              </button>
-              <button type="button" className="studio-btn is-primary" onClick={() => setSelectedVoice(null)}>
-                닫기
-              </button>
-            </div>
-          </div>
-        </div>
+        <VoiceDetailModal
+          voice={selectedVoice}
+          folders={allFolders}
+          onClose={() => setSelectedVoice(null)}
+          onSavedOrDeleted={() => load(search)}
+          onPlayVoice={onPlayVoice}
+          onOpenScenarioNode={onOpenScenarioNode}
+        />
+      )}
+
+      {/* Create / Manage Local Voice Folders Modal */}
+      {folderModalOpen && (
+        <VoiceFolderModal
+          siteOptions={siteOptions}
+          defaultSiteCode={siteFilter}
+          folders={allFolders}
+          onClose={() => setFolderModalOpen(false)}
+          onChanged={async (createdDir) => {
+            await load(search);
+            if (createdDir) {
+              setDirFilter(createdDir);
+              setPage(1);
+            }
+          }}
+        />
       )}
         </>
       )}

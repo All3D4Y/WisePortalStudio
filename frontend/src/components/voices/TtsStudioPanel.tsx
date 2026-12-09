@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkPlus,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Code2,
   Download,
   KeyRound,
   Mic,
   Play,
   RefreshCw,
-  ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Volume2,
@@ -60,11 +60,19 @@ export const TtsStudioPanel: React.FC = () => {
   const [clips, setClips] = useState<TtsClipDto[]>([]);
   const [loadingInit, setLoadingInit] = useState(true);
 
-  // API Key config form (ADMIN)
+  // Progressive Disclosure toggles — everything secondary starts tucked away cleanly!
+  const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
   const [keyEditorOpen, setKeyEditorOpen] = useState(false);
+  const [samplesOpen, setSamplesOpen] = useState(false);
+  const [ssmlToolsOpen, setSsmlToolsOpen] = useState(false);
+  const [audioOptionsOpen, setAudioOptionsOpen] = useState(false);
+  const [saveClipFormOpen, setSaveClipFormOpen] = useState(false);
+  const [clipsOpen, setClipsOpen] = useState(false);
+
+  // API key form (ADMIN)
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [savingKey, setSavingKey] = useState(false);
-  const [usageOpen, setUsageOpen] = useState(false);
+  const [loadingVoices, setLoadingVoices] = useState(false);
 
   // Synthesis controls
   const [scriptText, setScriptText] = useState(SAMPLE_PROMPTS[0].text);
@@ -73,15 +81,14 @@ export const TtsStudioPanel: React.FC = () => {
   const [pitch, setPitch] = useState(0.0);
   const [telephonyOpt, setTelephonyOpt] = useState(true);
   const [synthesizing, setSynthesizing] = useState(false);
-  const [loadingVoices, setLoadingVoices] = useState(false);
 
-  // Active preview & A/B format toggle ('ivr' = real 8kHz G.711 A-law .vce | 'orig' = 8kHz PCM WAV)
+  // Active preview & A/B toggle ('ivr' = real 8kHz G.711 A-law .vce | 'orig' = 8kHz PCM WAV)
   const [result, setResult] = useState<TtsSynthesizeResponse | null>(null);
   const [previewFmt, setPreviewFmt] = useState<'ivr' | 'orig'>('ivr');
   const [clipTitle, setClipTitle] = useState('');
   const [savingClip, setSavingClip] = useState(false);
 
-  // Quick clip player & controlled preview audio element (never relies on DOM autoPlay)
+  // Controlled single-play audio refs (never relies on DOM autoPlay)
   const [playingClipId, setPlayingClipId] = useState<number | null>(null);
   const clipAudioRef = useRef<HTMLAudioElement | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -89,7 +96,6 @@ export const TtsStudioPanel: React.FC = () => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const playPreviewExplicitly = useCallback((url: string) => {
-    // Pause any playing saved comparison clip so audio never overlaps
     if (clipAudioRef.current) {
       clipAudioRef.current.pause();
       setPlayingClipId(null);
@@ -127,7 +133,10 @@ export const TtsStudioPanel: React.FC = () => {
       if (Number.isFinite(st.defaults?.default_rate)) setSpeakingRate(st.defaults.default_rate);
       if (Number.isFinite(st.defaults?.default_pitch)) setPitch(st.defaults.default_pitch);
       if (typeof st.defaults?.default_telephony === 'boolean') setTelephonyOpt(st.defaults.default_telephony);
-      if (!st.ready) setKeyEditorOpen(true);
+      if (!st.ready) {
+        setSettingsDrawerOpen(true);
+        setKeyEditorOpen(true);
+      }
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : 'TTS 상태 조회 실패');
     } finally {
@@ -174,6 +183,7 @@ export const TtsStudioPanel: React.FC = () => {
       setStatus(nextStatus);
       setApiKeyInput('');
       setKeyEditorOpen(false);
+      setSettingsDrawerOpen(false);
       const vc = await api.ttsVoices(true);
       setVoices(vc.items || []);
       toast.push(
@@ -194,6 +204,7 @@ export const TtsStudioPanel: React.FC = () => {
       const nextStatus = await api.updateTtsConfig({ clear_key: true });
       setStatus(nextStatus);
       setKeyEditorOpen(true);
+      setSettingsDrawerOpen(true);
       toast.push('ok', '저장된 API 키를 삭제했습니다.');
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : 'API 키 삭제 실패');
@@ -233,6 +244,7 @@ export const TtsStudioPanel: React.FC = () => {
       const url = buildTtsAudioUrl(res.cache_key, 'ivr');
       setResult(res);
       setPreviewFmt('ivr');
+      setSaveClipFormOpen(false);
       playPreviewExplicitly(url);
       setStatus((prev) => (prev ? { ...prev, usage: res.usage } : prev));
       toast.push(
@@ -269,7 +281,9 @@ export const TtsStudioPanel: React.FC = () => {
     setSavingClip(true);
     try {
       const saved = await api.saveTtsClip({
-        title: clipTitle.trim() || `${result.voice_name.replace('ko-KR-', '')} · ${scriptText.trim().replace(/<[^>]+>/g, '').slice(0, 22)}`,
+        title:
+          clipTitle.trim() ||
+          `${result.voice_name.replace('ko-KR-', '')} · ${scriptText.trim().replace(/<[^>]+>/g, '').slice(0, 22)}`,
         script_text: scriptText.trim(),
         voice_name: result.voice_name,
         speaking_rate: result.speaking_rate,
@@ -281,6 +295,8 @@ export const TtsStudioPanel: React.FC = () => {
       });
       setClips((prev) => [saved, ...prev]);
       setClipTitle('');
+      setSaveClipFormOpen(false);
+      setClipsOpen(true);
       toast.push('ok', `비교 클립 "${saved.title}" 저장 완료`);
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '클립 저장 실패');
@@ -333,205 +349,269 @@ export const TtsStudioPanel: React.FC = () => {
   }
 
   const usage = status?.usage;
+  const isSsmlText = scriptText.trimStart().toLowerCase().startsWith('<speak');
+  const pitchUnsupported = selectedVoiceMeta?.supports_pitch === false;
+  const telUnsupported = selectedVoiceMeta?.supports_telephony === false;
+
+  const audioOptionSummary = [
+    `속도 ${speakingRate.toFixed(2)}x`,
+    pitchUnsupported ? '피치 미지원' : `피치 ${pitch > 0 ? `+${pitch.toFixed(1)}` : pitch.toFixed(1)}`,
+    telUnsupported ? '전화망 EQ 미지원' : telephonyOpt ? '전화망 EQ 켜짐' : '전화망 EQ 꺼짐',
+  ].join(' · ');
 
   return (
-    <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* 1. Compact Connection & Monthly Free-Tier Status Bar */}
+    <div className="studio-scroll">
       <div
-        className="studio-card"
         style={{
-          padding: '10px 14px',
+          maxWidth: 880,
+          margin: '0 auto',
           display: 'flex',
           flexDirection: 'column',
-          gap: 10,
+          gap: 12,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {status?.ready ? (
-              <span className="pill pill-ok" style={{ fontWeight: 700 }}>
-                <CheckCircle2 size={12} />
-                Google Cloud TTS 연결됨
+        {/* 1. Slim Single-Line Status Strip (Progressive Disclosure for Quota & Key Config) */}
+        <div
+          className="studio-card"
+          style={{
+            padding: '9px 14px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  color: status?.ready ? 'var(--ok-fg)' : 'var(--warn-fg)',
+                }}
+              >
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: status?.ready ? 'var(--ok-fg)' : 'var(--warn-fg)',
+                  }}
+                />
+                {status?.ready ? 'Google TTS 연결됨' : 'API 키 미설정'}
               </span>
-            ) : (
-              <span className="pill pill-warn" style={{ fontWeight: 700 }}>
-                <KeyRound size={12} />
-                API 키 미설정
-              </span>
-            )}
-            {status?.masked_key && (
-              <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                키: {status.masked_key} ({status.key_source === 'env' ? '.env' : '로컬 DB'})
-              </span>
-            )}
-            {usage && (
-              <span className="pill pill-chip mono" style={{ fontSize: 11 }}>
-                {usage.month} · 과금대상 {usage.total_billed_chars.toLocaleString()}자 · 캐시 절감 {usage.cached_hits}회 · 예상 ${usage.estimated_usd.toFixed(2)}
-              </span>
-            )}
-          </div>
+              {usage && (
+                <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  이번 달 {usage.total_billed_chars.toLocaleString()}자 · 예상 ${usage.estimated_usd.toFixed(2)}
+                  {usage.cached_hits > 0 ? ` · 캐시 ${usage.cached_hits}회` : ''}
+                </span>
+              )}
+            </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <button
               type="button"
               className="studio-btn is-sm"
-              onClick={() => setUsageOpen((v) => !v)}
+              style={{ height: 26, fontSize: 11.5 }}
+              onClick={() => setSettingsDrawerOpen((v) => !v)}
             >
-              <ShieldCheck size={12} style={{ color: 'var(--ok-fg)' }} />
-              무료 한도
-              {usageOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              <KeyRound size={12} />
+              설정 · 무료 한도
+              {settingsDrawerOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
             </button>
-            {isAdmin && (
-              <button
-                type="button"
-                className="studio-btn is-sm"
-                onClick={() => setKeyEditorOpen((v) => !v)}
-              >
-                <KeyRound size={12} />
-                {status?.ready ? 'API 키 변경' : 'API 키 등록'}
-              </button>
-            )}
           </div>
-        </div>
 
-        {/* Progressive-Disclosure API Key Input (shown automatically if unconfigured, or on click) */}
-        {keyEditorOpen && isAdmin && (
-          <form
-            onSubmit={handleSaveKey}
-            style={{
-              padding: '10px 12px',
-              borderRadius: 10,
-              background: 'var(--surface-alt)',
-              border: '1px solid var(--border)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-            }}
-          >
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <input
-                type="password"
-                autoComplete="off"
-                className="studio-input mono"
-                style={{ flex: '1 1 280px', height: 32, fontSize: 12.5 }}
-                placeholder="Google Cloud TTS API 키 붙여넣기 (AIzaSy...)"
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-              />
-              <button type="submit" className="studio-btn is-sm is-primary" disabled={savingKey || !apiKeyInput.trim()}>
-                {savingKey ? '연결 확인 중...' : '연결 테스트 · 저장'}
-              </button>
-              {status?.ready && status.key_source === 'db' && (
-                <button
-                  type="button"
-                  className="studio-btn is-sm"
-                  style={{ color: 'var(--err-fg)' }}
-                  disabled={savingKey}
-                  onClick={handleClearKey}
-                >
-                  키 삭제
-                </button>
-              )}
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.45 }}>
-              · 저장 시 Google 무료 엔드포인트(<code className="mono">/v1/voices</code>, 과금 0원)로 연결을 먼저 확인합니다. 키는 <code className="mono">wise-240</code> 서버 로컬 DB에만 보관되며 운영 Oracle/DS·Git에 저장되지 않습니다.
-            </div>
-          </form>
-        )}
-
-        {/* Progressive-Disclosure Monthly Quota Breakdown */}
-        {usageOpen && usage && (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))',
-              gap: 8,
-              paddingTop: 2,
-            }}
-          >
-            {usage.tiers.map((t) => (
-              <div
-                key={t.tier}
-                style={{
-                  padding: '8px 10px',
-                  borderRadius: 9,
-                  background: 'var(--surface-alt)',
-                  border: '1px solid var(--border)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 11.5, fontWeight: 700 }}>{t.label}</span>
-                  <span className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                    초과 시 ${t.price_per_1m_usd}/100만자
-                  </span>
+          {/* Disclosed Drawer: API Key Config + 4-Tier Monthly Quota */}
+          {settingsDrawerOpen && (
+            <div
+              style={{
+                borderTop: '1px solid var(--border)',
+                paddingTop: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              {/* Connection controls */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  {status?.ready ? (
+                    <>
+                      등록된 키: <span className="mono" style={{ color: 'var(--text)', fontWeight: 600 }}>{status.masked_key}</span> (
+                      {status.key_source === 'db' ? '로컬 DB' : '.env'})
+                    </>
+                  ) : (
+                    'Google Cloud Text-to-Speech API 키를 등록하면 바로 테스트할 수 있습니다.'
+                  )}
                 </div>
-                <div className="mono" style={{ fontSize: 11.5, fontWeight: 700 }}>
-                  {t.used_chars.toLocaleString()} / {(t.free_chars / 10000).toLocaleString()}만자
-                </div>
-                <div style={{ height: 5, borderRadius: 999, background: 'var(--border)', overflow: 'hidden' }}>
-                  <div
-                    style={{
-                      width: `${Math.min(100, t.usage_pct)}%`,
-                      height: '100%',
-                      background: t.usage_pct > 85 ? 'var(--warn-fg)' : 'var(--ok-fg)',
-                    }}
-                  />
-                </div>
-                <div className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
-                  무료 한도 사용률 {t.usage_pct}% · 예상 ${t.estimated_usd.toFixed(2)}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {status?.ready && (
+                    <button
+                      type="button"
+                      className="studio-btn is-sm"
+                      disabled={loadingVoices}
+                      onClick={handleRefreshVoices}
+                    >
+                      <RefreshCw size={11} className={loadingVoices ? 'animate-spin' : ''} />
+                      목소리 목록 갱신
+                    </button>
+                  )}
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      className="studio-btn is-sm"
+                      onClick={() => setKeyEditorOpen((v) => !v)}
+                    >
+                      {status?.ready ? 'API 키 변경' : 'API 키 입력'}
+                    </button>
+                  )}
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
 
-      {/* 2. Two-Column Synthesis Studio + 8kHz .vce A/B Preview & Comparison Clips */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
-          gap: 12,
-          alignItems: 'start',
-        }}
-      >
-        {/* Left: Prompt Editor & Voice Parameters */}
-        <div className="studio-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {isAdmin && (keyEditorOpen || !status?.ready) && (
+                <form
+                  onSubmit={handleSaveKey}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 9,
+                    background: 'var(--surface-alt)',
+                    border: '1px solid var(--border)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      className="studio-input mono"
+                      style={{ flex: '1 1 260px', height: 32, fontSize: 12.5 }}
+                      placeholder="Google Cloud TTS API 키 붙여넣기 (AIzaSy...)"
+                      value={apiKeyInput}
+                      onChange={(e) => setApiKeyInput(e.target.value)}
+                    />
+                    <button type="submit" className="studio-btn is-sm is-primary" disabled={savingKey || !apiKeyInput.trim()}>
+                      {savingKey ? '연결 확인 중...' : '연결 테스트 · 저장'}
+                    </button>
+                    {status?.ready && status.key_source === 'db' && (
+                      <button
+                        type="button"
+                        className="studio-btn is-sm"
+                        style={{ color: 'var(--err-fg)' }}
+                        disabled={savingKey}
+                        onClick={handleClearKey}
+                      >
+                        키 삭제
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.45 }}>
+                    · 저장 전 무료 엔드포인트(<code className="mono">/v1/voices</code>, 0원)로 확인하며, 키는 <code className="mono">wise-240</code> 로컬 DB에만 보관됩니다.
+                  </div>
+                </form>
+              )}
+
+              {/* Monthly free-tier breakdown */}
+              {usage && (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
+                    gap: 8,
+                  }}
+                >
+                  {usage.tiers.map((t) => (
+                    <div
+                      key={t.tier}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: 'var(--surface-alt)',
+                        border: '1px solid var(--border)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontSize: 11.5, fontWeight: 700 }}>{t.label}</span>
+                        <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>
+                          초과 ${t.price_per_1m_usd}/1M
+                        </span>
+                      </div>
+                      <div className="mono" style={{ fontSize: 11.5, fontWeight: 700 }}>
+                        {t.used_chars.toLocaleString()} / {(t.free_chars / 10000).toLocaleString()}만자
+                      </div>
+                      <div style={{ height: 4, borderRadius: 999, background: 'var(--border)', overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            width: `${Math.min(100, t.usage_pct)}%`,
+                            height: '100%',
+                            background: t.usage_pct > 85 ? 'var(--warn-fg)' : 'var(--ok-fg)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 2. Calm Focal Synthesis Card (Text -> Voice -> Generate, Secondary Options Collapsed) */}
+        <div className="studio-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {/* Prompt header + compact sample disclosure */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 13.5 }}>
               <Mic size={15} style={{ color: 'var(--primary)' }} />
               IVR 멘트 합성
             </div>
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="studio-btn is-sm"
+              style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+              onClick={() => setSamplesOpen((v) => !v)}
+            >
+              예시 멘트
+              {samplesOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+            </button>
+          </div>
+
+          {samplesOpen && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {SAMPLE_PROMPTS.map((sp) => (
                 <button
                   key={sp.label}
                   type="button"
                   className="studio-btn is-sm"
-                  style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
-                  onClick={() => setScriptText(sp.text)}
+                  style={{ height: 25, fontSize: 11 }}
+                  onClick={() => {
+                    setScriptText(sp.text);
+                    setSamplesOpen(false);
+                  }}
                 >
                   {sp.label}
                 </button>
               ))}
             </div>
-          </div>
+          )}
 
+          {/* Clean Script Textarea */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <textarea
               ref={textareaRef}
               className="studio-input"
-              rows={5}
+              rows={4}
               style={{
                 width: '100%',
                 height: 'auto',
-                padding: '9px 11px',
-                lineHeight: 1.55,
+                padding: '10px 12px',
+                lineHeight: 1.6,
                 resize: 'vertical',
-                fontSize: 13,
+                fontSize: 13.5,
               }}
               value={scriptText}
               onChange={(e) => setScriptText(e.target.value)}
@@ -541,37 +621,53 @@ export const TtsStudioPanel: React.FC = () => {
                   handleSynthesize();
                 }
               }}
-              placeholder="안내 멘트를 입력하세요. <speak>로 시작하면 SSML(<break>, <say-as>)도 그대로 적용됩니다."
+              placeholder="안내 멘트를 입력하세요. (Ctrl+Enter로 바로 생성)"
             />
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="studio-btn is-sm"
-                  style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
-                  onClick={() => handleInsertSsmlSnippet('<break time="300ms"/>')}
+                  style={{ height: 23, padding: '0 7px', fontSize: 10.5 }}
+                  onClick={() => setSsmlToolsOpen((v) => !v)}
                 >
-                  + 0.3초 쉼
+                  <Code2 size={11} />
+                  SSML 도구
+                  {ssmlToolsOpen ? <ChevronUp size={10} /> : <ChevronDown size={10} />}
                 </button>
-                <button
-                  type="button"
-                  className="studio-btn is-sm"
-                  style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
-                  onClick={() => handleInsertSsmlSnippet('<break time="500ms"/>')}
-                >
-                  + 0.5초 쉼
-                </button>
-                <button
-                  type="button"
-                  className="studio-btn is-sm"
-                  style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
-                  onClick={() => handleInsertSsmlSnippet('<say-as interpret-as="digits">1588</say-as>')}
-                >
-                  + 번호 또박또박
-                </button>
+                {ssmlToolsOpen && (
+                  <>
+                    <button
+                      type="button"
+                      className="studio-btn is-sm"
+                      style={{ height: 23, padding: '0 7px', fontSize: 10.5 }}
+                      onClick={() => handleInsertSsmlSnippet('<break time="300ms"/>')}
+                    >
+                      + 0.3초 쉼
+                    </button>
+                    <button
+                      type="button"
+                      className="studio-btn is-sm"
+                      style={{ height: 23, padding: '0 7px', fontSize: 10.5 }}
+                      onClick={() => handleInsertSsmlSnippet('<break time="500ms"/>')}
+                    >
+                      + 0.5초 쉼
+                    </button>
+                    <button
+                      type="button"
+                      className="studio-btn is-sm"
+                      style={{ height: 23, padding: '0 7px', fontSize: 10.5 }}
+                      onClick={() => handleInsertSsmlSnippet('<say-as interpret-as="digits">1588</say-as>')}
+                    >
+                      + 번호 또박또박
+                    </button>
+                  </>
+                )}
               </div>
+
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                {scriptText.trimStart().startsWith('<speak') && (
+                {isSsmlText && (
                   <span className="pill pill-info" style={{ fontSize: 10, padding: '1px 6px' }}>
                     SSML
                   </span>
@@ -589,28 +685,11 @@ export const TtsStudioPanel: React.FC = () => {
             </div>
           </div>
 
-          {/* Voice Picker */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
-                한국어 목소리 ({voices.length}종)
-              </label>
-              {status?.ready && (
-                <button
-                  type="button"
-                  className="studio-btn is-sm"
-                  style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
-                  disabled={loadingVoices}
-                  onClick={handleRefreshVoices}
-                >
-                  <RefreshCw size={11} className={loadingVoices ? 'animate-spin' : ''} />
-                  목록 갱신
-                </button>
-              )}
-            </div>
+          {/* Primary Voice + Generate Action Row */}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <select
               className="studio-select mono"
-              style={{ width: '100%' }}
+              style={{ flex: '1 1 320px', height: 38, fontSize: 12.5 }}
               value={voiceName}
               onChange={(e) => setVoiceName(e.target.value)}
             >
@@ -625,210 +704,282 @@ export const TtsStudioPanel: React.FC = () => {
                 </optgroup>
               ))}
             </select>
+
+            <button
+              type="button"
+              className="studio-btn is-primary"
+              style={{ height: 38, padding: '0 18px', fontSize: 13, fontWeight: 700, flexShrink: 0 }}
+              disabled={!status?.ready || synthesizing || !scriptText.trim()}
+              onClick={handleSynthesize}
+            >
+              <Sparkles size={14} />
+              {synthesizing ? '생성 중...' : '음성 생성 · 미리듣기'}
+            </button>
           </div>
 
-          {/* Sliders: Speaking Rate & Pitch + Telephony EQ */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 4 }}>
-                <span style={{ fontWeight: 700, color: 'var(--muted)' }}>말하기 속도</span>
-                <span className="mono" style={{ fontWeight: 700 }}>{speakingRate.toFixed(2)}x</span>
-              </div>
-              <input
-                type="range"
-                min={0.7}
-                max={1.35}
-                step={0.05}
-                value={speakingRate}
-                onChange={(e) => setSpeakingRate(Number(e.target.value))}
-                style={{ width: '100%', accentColor: 'var(--primary)' }}
-              />
-            </div>
-
-            <div style={{ opacity: selectedVoiceMeta?.supports_pitch === false ? 0.45 : 1 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 4 }}>
-                <span style={{ fontWeight: 700, color: 'var(--muted)' }}>음높이 (Pitch)</span>
-                <span className="mono" style={{ fontWeight: 700 }}>
-                  {selectedVoiceMeta?.supports_pitch === false ? '미지원' : `${pitch > 0 ? '+' : ''}${pitch.toFixed(1)}`}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={-6}
-                max={6}
-                step={0.5}
-                disabled={selectedVoiceMeta?.supports_pitch === false}
-                value={selectedVoiceMeta?.supports_pitch === false ? 0 : pitch}
-                onChange={(e) => setPitch(Number(e.target.value))}
-                style={{ width: '100%', accentColor: 'var(--primary)' }}
-              />
-            </div>
-          </div>
-
-          <label
+          {/* Collapsed Secondary Audio Tuning Row */}
+          <div
             style={{
+              borderTop: '1px solid var(--border)',
+              paddingTop: 9,
               display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 12,
-              cursor: selectedVoiceMeta?.supports_telephony === false ? 'not-allowed' : 'pointer',
-              opacity: selectedVoiceMeta?.supports_telephony === false ? 0.5 : 1,
+              flexDirection: 'column',
+              gap: 10,
             }}
           >
-            <input
-              type="checkbox"
-              disabled={selectedVoiceMeta?.supports_telephony === false}
-              checked={selectedVoiceMeta?.supports_telephony === false ? false : telephonyOpt}
-              onChange={(e) => setTelephonyOpt(e.target.checked)}
-            />
-            <span>
-              <strong>전화망 최적화 (Telephony EQ)</strong> — 8kHz 콜센터 전화 회선에서 또렷하게 들리도록 보정
-            </span>
-          </label>
+            <button
+              type="button"
+              onClick={() => setAudioOptionsOpen((v) => !v)}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                width: '100%',
+                background: 'none',
+                border: 'none',
+                padding: 0,
+                cursor: 'pointer',
+                color: 'var(--muted)',
+                fontSize: 11.5,
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <SlidersHorizontal size={12} />
+                <strong style={{ color: 'var(--text)', fontWeight: 600 }}>세부 음향 옵션</strong>
+                <span className="mono">· {audioOptionSummary}</span>
+              </span>
+              {audioOptionsOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
 
-          <button
-            type="button"
-            className="studio-btn is-primary"
-            style={{ height: 38, fontSize: 13, fontWeight: 700 }}
-            disabled={!status?.ready || synthesizing || !scriptText.trim()}
-            onClick={handleSynthesize}
-          >
-            <Sparkles size={14} />
-            {synthesizing ? '음성 합성 및 8kHz .vce 변환 중...' : '음성 생성 · 8kHz .vce 미리듣기 (Ctrl+Enter)'}
-          </button>
+            {audioOptionsOpen && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 9,
+                  background: 'var(--surface-alt)',
+                  border: '1px solid var(--border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                      <span style={{ color: 'var(--muted)', fontWeight: 600 }}>말하기 속도</span>
+                      <span className="mono" style={{ fontWeight: 700 }}>{speakingRate.toFixed(2)}x</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.6}
+                      max={1.4}
+                      step={0.05}
+                      value={speakingRate}
+                      onChange={(e) => setSpeakingRate(parseFloat(e.target.value))}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, opacity: pitchUnsupported ? 0.45 : 1 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
+                      <span style={{ color: 'var(--muted)', fontWeight: 600 }}>
+                        음높이 (Pitch){pitchUnsupported ? ' · 미지원' : ''}
+                      </span>
+                      <span className="mono" style={{ fontWeight: 700 }}>
+                        {pitch > 0 ? `+${pitch.toFixed(1)}` : pitch.toFixed(1)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-6}
+                      max={6}
+                      step={0.5}
+                      disabled={pitchUnsupported}
+                      value={pitchUnsupported ? 0 : pitch}
+                      onChange={(e) => setPitch(parseFloat(e.target.value))}
+                    />
+                  </div>
+                </div>
+
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    fontSize: 12,
+                    cursor: telUnsupported ? 'not-allowed' : 'pointer',
+                    opacity: telUnsupported ? 0.5 : 1,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={telUnsupported}
+                    checked={telUnsupported ? false : telephonyOpt}
+                    onChange={(e) => setTelephonyOpt(e.target.checked)}
+                  />
+                  <span>
+                    <strong>전화망 최적화 (Telephony EQ)</strong> — 8kHz 콜센터 전화 회선에서 또렷하게 들리도록 보정
+                  </span>
+                </label>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Right: Active A/B Preview Player + Saved Comparison Clips */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {/* 3. Result Player Card (Revealed ONLY after a synthesis is produced!) */}
+        {result && (
           <div className="studio-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 13.5 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <Volume2 size={15} style={{ color: 'var(--primary)' }} />
-                생성 결과 · A/B 음질 비교
+                <span className="mono" style={{ fontWeight: 700, fontSize: 12.5 }}>
+                  {result.voice_name}
+                </span>
+                <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  {result.duration_sec}초 · .vce {(result.vce_bytes_len / 1024).toFixed(1)} KB
+                </span>
+                <span className={`pill mono ${result.from_cache ? 'pill-ok' : 'pill-muted'}`} style={{ fontSize: 10.5 }}>
+                  {result.from_cache ? '캐시 적중 (0자)' : `신규 ${result.char_count}자`}
+                </span>
               </div>
-              {result && (
-                <div style={{ display: 'flex', gap: 4 }}>
+
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button
+                  type="button"
+                  className={`studio-btn is-sm ${previewFmt === 'ivr' ? 'is-primary' : ''}`}
+                  style={{ height: 24, padding: '0 9px', fontSize: 11 }}
+                  onClick={() => {
+                    setPreviewFmt('ivr');
+                    playPreviewExplicitly(buildTtsAudioUrl(result.cache_key, 'ivr'));
+                  }}
+                >
+                  전화 음질 (.vce)
+                </button>
+                <button
+                  type="button"
+                  className={`studio-btn is-sm ${previewFmt === 'orig' ? 'is-primary' : ''}`}
+                  style={{ height: 24, padding: '0 9px', fontSize: 11 }}
+                  onClick={() => {
+                    setPreviewFmt('orig');
+                    playPreviewExplicitly(buildTtsAudioUrl(result.cache_key, 'orig'));
+                  }}
+                >
+                  원본 PCM
+                </button>
+              </div>
+            </div>
+
+            <audio
+              ref={previewAudioRef}
+              controls
+              preload="auto"
+              style={{ width: '100%', height: 38 }}
+            />
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <a
+                  href={buildTtsAudioUrl(result.cache_key, 'vce', true)}
+                  className="studio-btn is-sm is-primary"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <Download size={12} />
+                  .vce 다운로드
+                </a>
+                <a
+                  href={buildTtsAudioUrl(result.cache_key, 'ivr', true)}
+                  className="studio-btn is-sm"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <Download size={12} />
+                  .wav
+                </a>
+              </div>
+
+              {!saveClipFormOpen ? (
+                <button
+                  type="button"
+                  className="studio-btn is-sm"
+                  onClick={() => setSaveClipFormOpen(true)}
+                >
+                  <BookmarkPlus size={12} />
+                  비교 클립 저장
+                </button>
+              ) : (
+                <div style={{ display: 'flex', gap: 5, alignItems: 'center', flex: '1 1 220px', maxWidth: 320 }}>
+                  <input
+                    type="text"
+                    autoFocus
+                    className="studio-input"
+                    style={{ flex: 1, minWidth: 0, height: 28, fontSize: 11.5 }}
+                    placeholder="클립 이름 (비우면 자동 생성)"
+                    value={clipTitle}
+                    onChange={(e) => setClipTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !savingClip) handleSaveClip();
+                      if (e.key === 'Escape') setSaveClipFormOpen(false);
+                    }}
+                  />
                   <button
                     type="button"
-                    className={`studio-btn is-sm ${previewFmt === 'ivr' ? 'is-primary' : ''}`}
-                    style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                    onClick={() => {
-                      setPreviewFmt('ivr');
-                      playPreviewExplicitly(buildTtsAudioUrl(result.cache_key, 'ivr'));
-                    }}
+                    className="studio-btn is-sm is-primary"
+                    disabled={savingClip}
+                    onClick={handleSaveClip}
                   >
-                    전화 음질 (.vce)
+                    저장
                   </button>
                   <button
                     type="button"
-                    className={`studio-btn is-sm ${previewFmt === 'orig' ? 'is-primary' : ''}`}
-                    style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                    onClick={() => {
-                      setPreviewFmt('orig');
-                      playPreviewExplicitly(buildTtsAudioUrl(result.cache_key, 'orig'));
-                    }}
+                    className="studio-btn is-sm"
+                    onClick={() => setSaveClipFormOpen(false)}
                   >
-                    원본 PCM
+                    취소
                   </button>
                 </div>
               )}
             </div>
-
-            {!result ? (
-              <div
-                style={{
-                  padding: '24px 14px',
-                  borderRadius: 10,
-                  border: '1px dashed var(--border)',
-                  textAlign: 'center',
-                  color: 'var(--muted)',
-                  fontSize: 12,
-                  lineHeight: 1.5,
-                }}
-              >
-                좌측에서 멘트와 목소리를 선택한 뒤 <strong>음성 생성</strong>을 누르면
-                <br />
-                실제 WISE IVR 규격(<strong>8kHz G.711 A-law .vce</strong>)으로 변환된 음질을 바로 들을 수 있습니다.
-              </div>
-            ) : (
-              <>
-                <audio
-                  ref={previewAudioRef}
-                  controls
-                  preload="auto"
-                  style={{ width: '100%', height: 38 }}
-                />
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  <span className="pill pill-chip mono">{result.voice_name}</span>
-                  <span className="pill pill-muted mono">{result.duration_sec}초</span>
-                  <span className="pill pill-muted mono">.vce {(result.vce_bytes_len / 1024).toFixed(1)} KB</span>
-                  <span className={`pill mono ${result.from_cache ? 'pill-ok' : 'pill-muted'}`}>
-                    {result.from_cache ? '캐시 적중 (0자)' : `신규 ${result.char_count}자`}
-                  </span>
-                </div>
-
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <a
-                    href={buildTtsAudioUrl(result.cache_key, 'vce', true)}
-                    className="studio-btn is-sm is-primary"
-                    style={{ textDecoration: 'none' }}
-                  >
-                    <Download size={12} />
-                    .vce 다운로드
-                  </a>
-                  <a
-                    href={buildTtsAudioUrl(result.cache_key, 'ivr', true)}
-                    className="studio-btn is-sm"
-                    style={{ textDecoration: 'none' }}
-                  >
-                    <Download size={12} />
-                    .wav 다운로드
-                  </a>
-                  <div style={{ display: 'flex', gap: 5, flex: '1 1 170px', marginLeft: 'auto' }}>
-                    <input
-                      type="text"
-                      className="studio-input"
-                      style={{ flex: 1, minWidth: 0, height: 28, fontSize: 11.5 }}
-                      placeholder="클립 이름 (선택)"
-                      value={clipTitle}
-                      onChange={(e) => setClipTitle(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="studio-btn is-sm"
-                      disabled={savingClip}
-                      onClick={handleSaveClip}
-                    >
-                      <BookmarkPlus size={12} />
-                      저장
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
           </div>
+        )}
 
-          {/* Saved Comparison Clips */}
-          <div className="studio-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontWeight: 800, fontSize: 13 }}>저장된 테스트 클립 ({clips.length})</span>
-              <span style={{ fontSize: 11, color: 'var(--muted)' }}>목소리별 8kHz .vce 비교 청취</span>
-            </div>
+        {/* 4. Collapsible Saved Comparison Clips Drawer */}
+        <div className="studio-card" style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <button
+            type="button"
+            onClick={() => setClipsOpen((v) => !v)}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              width: '100%',
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              color: 'var(--text)',
+            }}
+          >
+            <span style={{ fontWeight: 700, fontSize: 12.5 }}>
+              저장된 비교 클립 ({clips.length})
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--muted)' }}>
+              목소리별 8kHz .vce 비교 청취
+              {clipsOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </span>
+          </button>
 
-            {clips.length === 0 ? (
-              <div style={{ padding: '14px 8px', textAlign: 'center', fontSize: 11.5, color: 'var(--muted)' }}>
-                마음에 드는 합성 결과를 저장해 두면 여러 목소리를 한 자리에서 비교 청취할 수 있습니다.
+          {clipsOpen && (
+            clips.length === 0 ? (
+              <div style={{ padding: '10px 4px', textAlign: 'center', fontSize: 11.5, color: 'var(--muted)' }}>
+                마음에 드는 합성 결과에서 <strong>비교 클립 저장</strong>을 눌러 두면 여기서 바로 비교 청취할 수 있습니다.
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 280, overflowY: 'auto' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
                 {clips.map((c) => {
                   const isPlaying = playingClipId === c.id;
                   return (
                     <div
                       key={c.id}
                       style={{
-                        padding: '8px 10px',
+                        padding: '7px 10px',
                         borderRadius: 9,
                         background: isPlaying ? 'var(--chip-bg)' : 'var(--surface-alt)',
                         border: `1px solid ${isPlaying ? 'var(--primary)' : 'var(--border)'}`,
@@ -885,8 +1036,8 @@ export const TtsStudioPanel: React.FC = () => {
                   );
                 })}
               </div>
-            )}
-          </div>
+            )
+          )}
         </div>
       </div>
     </div>

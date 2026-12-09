@@ -21,6 +21,7 @@ import {
   TtsVoiceItemDto,
   UserDto,
   VoiceCatalogResponse,
+  VoiceFolderItem,
 } from '../types/studio';
 
 const ACCESS_KEY = `wise_ivr_access:${window.location.origin}`;
@@ -315,6 +316,62 @@ export const api = {
   // Voices
   voices: (search = '') =>
     request<VoiceCatalogResponse>(`/api/voices?search=${encodeURIComponent(search)}`),
+  createVoiceFolder: (payload: {
+    record_dir: string;
+    site_code?: number | null;
+    site_name?: string;
+    class_name?: string;
+    description?: string;
+  }) =>
+    request<VoiceFolderItem>('/api/voices/local/folders', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteVoiceFolder: (folderId: number, confirmText: string) =>
+    request<{ ok: boolean; id: number; record_dir: string }>(
+      `/api/voices/local/folders/${folderId}?confirm_text=${encodeURIComponent(confirmText)}`,
+      { method: 'DELETE' }
+    ),
+  updateVoiceItem: (payload: {
+    original_file_path: string;
+    site_code?: number | null;
+    site_name?: string;
+    record_file_code?: number | null;
+    record_dir: string;
+    file_name: string;
+    script_text: string;
+    audio_base64?: string | null;
+    audio_filename?: string | null;
+    confirm_text: string;
+  }) =>
+    request<{
+      ok: boolean;
+      original_file_path: string;
+      record_dir: string;
+      file_name: string;
+      file_path: string;
+      script_text: string;
+      is_locally_modified: boolean;
+      has_local_audio: boolean;
+      replaced_audio_bytes?: number | null;
+      replaced_duration_sec?: number | null;
+    }>('/api/voices/local/item', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteVoiceItem: (payload: {
+    original_file_path: string;
+    site_code?: number | null;
+    site_name?: string;
+    record_file_code?: number | null;
+    record_dir?: string;
+    file_name?: string;
+    confirm_text: string;
+  }) =>
+    request<{ ok: boolean; original_file_path: string }>('/api/voices/local/item/delete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // Google Cloud TTS (Local synthesis, 8kHz .vce preview & comparison clips)
   ttsStatus: () => request<TtsStatusDto>('/api/tts/status'),

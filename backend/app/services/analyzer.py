@@ -17,7 +17,15 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.db.local_db import LocalScenarioGroup, LocalScenarioRecord, ScanReport, utcnow
+from app.db.local_db import (
+    LocalScenarioGroup,
+    LocalScenarioRecord,
+    LocalVoiceFolder,
+    LocalVoiceOverride,
+    ScanReport,
+    SessionLocal,
+    utcnow,
+)
 from app.db.oracle_repo import OracleReadOnlyRepository, oracle_repo
 from app.services.ds_client import DsClient
 from app.services.vxml_compiler import compare_vxml_golden, compile_scenario_to_vxml
@@ -1049,8 +1057,8 @@ class ScenarioStudioService:
             "sites": sites_list,
         }
 
-    def build_voice_catalog_and_usage(self, search: str = "") -> Dict[str, Any]:
-        """Build searchable voice catalog + reverse lookup from cached scenarios."""
+    def build_voice_catalog_and_usage(self, search: str = "", db: Optional[Session] = None) -> Dict[str, Any]:
+        """Build searchable voice catalog + reverse lookup + local folder/edit/delete overlays."""
         q = search.strip().lower()
         usage_map: Dict[str, List[Dict[str, Any]]] = {}
         discovered_from_xml: Dict[str, Dict[str, Any]] = {}
@@ -1090,7 +1098,23 @@ class ScenarioStudioService:
                             "source": "xml-scan",
                         }
 
-        items: List[Dict[str, Any]] = []
+        # Load local folders & voice overrides from studio.db
+        own_session = db is None
+        sess = SessionLocal() if own_session else db
+        try:
+            local_folders = sess.query(LocalVoiceFolder).order_by(LocalVoiceFolder.record_dir.asc()).all()
+            local_overrides = sess.query(LocalVoiceOverride).all()
+        finally:
+            if own_session:
+                sess.close()
+
+        override_by_orig: Dict[str, LocalVoiceOverride] = {
+            (ov.original_file_path or "").strip().replace("\\", "/").lstrip("/").lower(): ov
+            for ov in local_overrides
+        }
+        consumed_override_keys: Set[str] = set()
+
+        raw_items: List[Dict[str, Any]] = []
         source_mode = "ds-cache"
 
         if self.oracle.is_configured:
@@ -1105,11 +1129,12 @@ class ScenarioStudioService:
                         key = full_path.replace("\\", "/").lower()
                         script = (r.get("record_file_desc") or "").strip()
                         usages = usage_map.get(key, [])
-                        items.append(
+                        raw_items.append(
                             {
                                 "site_code": r.get("site_code"),
                                 "site_name": r.get("site_name") or (f"Site {r.get('site_code')}" if r.get("site_code") is not None else ""),
                                 "record_file_code": r.get("record_file_code"),
+                                "original_file_path": full_path,
                                 "file_path": full_path,
                                 "record_dir": rdir,
                                 "file_name": fname,
@@ -1118,18 +1143,123 @@ class ScenarioStudioService:
                                 "usage_count": len(usages),
                                 "usages": usages,
                                 "source": "oracle",
+                                "is_locally_modified": False,
+                                "has_local_audio": False,
                             }
                         )
             except Exception:
                 pass
 
-        if not items:
+        if not raw_items:
             for key in sorted(discovered_from_xml.keys()):
                 rec = dict(discovered_from_xml[key])
                 usages = usage_map.get(key, [])
+                rec["original_file_path"] = rec["file_path"]
                 rec["usage_count"] = len(usages)
                 rec["usages"] = usages
-                items.append(rec)
+                rec["is_locally_modified"] = False
+                rec["has_local_audio"] = False
+                raw_items.append(rec)
+
+        # Apply local edits / audio replacements / soft-deletes
+        items: List[Dict[str, Any]] = []
+        for it in raw_items:
+            orig_key = (it.get("original_file_path") or it.get("file_path") or "").replace("\\", "/").lstrip("/").lower()
+            ov = override_by_orig.get(orig_key)
+            if ov is not None:
+                consumed_override_keys.add(orig_key)
+                if ov.is_deleted:
+                    continue
+                new_dir = (ov.record_dir or "").strip().strip("/\\")
+                new_fname = (ov.file_name or it["file_name"]).strip().lstrip("/\\")
+                new_path = f"{new_dir}/{new_fname}" if new_dir and new_fname else new_fname
+                new_key = new_path.replace("\\", "/").lower()
+                # Preserve usages from either original path or renamed path
+                merged_usages = list(it.get("usages") or [])
+                if new_key != orig_key and new_key in usage_map:
+                    merged_usages.extend(usage_map[new_key])
+                it = {
+                    **it,
+                    "record_dir": new_dir,
+                    "file_name": new_fname,
+                    "file_path": new_path,
+                    "script_text": ov.script_text if ov.script_text is not None else it["script_text"],
+                    "usage_count": len(merged_usages),
+                    "usages": merged_usages,
+                    "is_locally_modified": True,
+                    "has_local_audio": bool(ov.local_vce_filename),
+                    "updated_by": ov.updated_by,
+                    "updated_at": ov.updated_at.isoformat() if ov.updated_at else None,
+                }
+            items.append(it)
+
+        # Include purely local voice files created directly in Studio
+        for orig_key, ov in override_by_orig.items():
+            if orig_key in consumed_override_keys or ov.is_deleted or not ov.is_local_only:
+                continue
+            rdir = (ov.record_dir or "").strip().strip("/\\")
+            fname = (ov.file_name or "").strip().lstrip("/\\")
+            fpath = f"{rdir}/{fname}" if rdir and fname else fname
+            usages = usage_map.get(fpath.replace("\\", "/").lower(), [])
+            items.append(
+                {
+                    "site_code": ov.site_code,
+                    "site_name": ov.site_name or (f"Site {ov.site_code}" if ov.site_code is not None else "로컬"),
+                    "record_file_code": ov.record_file_code,
+                    "original_file_path": fpath,
+                    "file_path": fpath,
+                    "record_dir": rdir,
+                    "file_name": fname,
+                    "class_name": rdir,
+                    "script_text": ov.script_text or "",
+                    "usage_count": len(usages),
+                    "usages": usages,
+                    "source": "local",
+                    "is_locally_modified": True,
+                    "has_local_audio": bool(ov.local_vce_filename),
+                    "updated_by": ov.updated_by,
+                    "updated_at": ov.updated_at.isoformat() if ov.updated_at else None,
+                }
+            )
+
+        # Build unified folder catalog (all existing record_dirs + newly created local folders, even if empty!)
+        folder_map: Dict[str, Dict[str, Any]] = {}
+        for it in items:
+            d = (it.get("record_dir") or "").strip().strip("/\\")
+            if not d:
+                continue
+            dk = d.lower()
+            if dk not in folder_map:
+                folder_map[dk] = {
+                    "id": None,
+                    "record_dir": d,
+                    "site_code": it.get("site_code"),
+                    "site_name": it.get("site_name") or "",
+                    "class_name": it.get("class_name") or d,
+                    "description": "",
+                    "is_local_folder": False,
+                    "file_count": 0,
+                }
+            folder_map[dk]["file_count"] += 1
+
+        for lf in local_folders:
+            d = (lf.record_dir or "").strip().strip("/\\")
+            if not d:
+                continue
+            dk = d.lower()
+            existing_cnt = folder_map[dk]["file_count"] if dk in folder_map else 0
+            folder_map[dk] = {
+                "id": lf.id,
+                "record_dir": d,
+                "site_code": lf.site_code,
+                "site_name": lf.site_name or (f"Site {lf.site_code}" if lf.site_code is not None else ""),
+                "class_name": lf.class_name or d,
+                "description": lf.description or "",
+                "is_local_folder": True,
+                "file_count": existing_cnt,
+            }
+
+        folders = sorted(folder_map.values(), key=lambda x: x["record_dir"].lower())
 
         if q:
             items = [
@@ -1140,11 +1270,13 @@ class ScenarioStudioService:
                 or q in (it.get("script_text") or "").lower()
                 or q in str(it.get("record_file_code") or "").lower()
                 or q in (it.get("class_name") or "").lower()
+                or q in (it.get("record_dir") or "").lower()
             ]
 
         return {
             "source_mode": source_mode,
             "total": len(items),
+            "folders": folders,
             "items": items,
         }
 

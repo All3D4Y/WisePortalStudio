@@ -197,6 +197,45 @@ class TtsClip(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
+class LocalVoiceFolder(Base):
+    """Locally created voice catalog folders (stored only in studio.db while WISE_READ_ONLY=true)."""
+
+    __tablename__ = "local_voice_folders"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    site_code = Column(Integer, nullable=True, index=True)
+    site_name = Column(String(128), nullable=False, default="")
+    record_dir = Column(String(256), nullable=False, unique=True, index=True)
+    class_name = Column(String(128), nullable=False, default="")
+    description = Column(String(512), nullable=False, default="")
+    created_by = Column(String(64), nullable=False, default="system")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class LocalVoiceOverride(Base):
+    """Local overlay for voice catalog edits, audio file replacements, and soft-deletes.
+
+    Never mutates Oracle DB or Deployment Server while WISE_READ_ONLY=true.
+    """
+
+    __tablename__ = "local_voice_overrides"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    original_file_path = Column(String(320), nullable=False, unique=True, index=True)  # lowercase normalized key
+    site_code = Column(Integer, nullable=True)
+    site_name = Column(String(128), nullable=False, default="")
+    record_file_code = Column(Integer, nullable=True)
+    record_dir = Column(String(256), nullable=False, default="")
+    file_name = Column(String(256), nullable=False, default="")
+    file_path = Column(String(320), nullable=False, index=True)
+    script_text = Column(Text, nullable=False, default="")
+    local_vce_filename = Column(String(256), nullable=True)  # Stored under data/local_voices/
+    is_local_only = Column(Boolean, nullable=False, default=False)
+    is_deleted = Column(Boolean, nullable=False, default=False)
+    updated_by = Column(String(64), nullable=False, default="system")
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
 def _build_engine():
     settings = get_settings()
     settings.data_root.mkdir(parents=True, exist_ok=True)
