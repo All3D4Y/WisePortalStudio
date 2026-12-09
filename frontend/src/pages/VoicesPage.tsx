@@ -127,7 +127,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
         <div className="studio-subheader-title">
-          <span style={{ fontWeight: 800, fontSize: 15.5, letterSpacing: '-0.02em' }}>멘트 변경</span>
+          <span style={{ fontWeight: 800, fontSize: 15.5, letterSpacing: '-0.02em' }}>멘트</span>
           {subTab === 'catalog' && data && (
             <span className="pill pill-chip mono">
               {filtered.length.toLocaleString()} / {data.total.toLocaleString()}건

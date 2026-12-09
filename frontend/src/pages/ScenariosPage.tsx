@@ -1696,7 +1696,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             {treeCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
           </button>
 
-          <span style={{ fontWeight: 800, fontSize: 15.5, letterSpacing: '-0.02em' }}>시나리오 뷰어</span>
+          <span style={{ fontWeight: 800, fontSize: 15.5, letterSpacing: '-0.02em' }}>시나리오</span>
 
           {detail && (
             <button

@@ -51,8 +51,8 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: '시나리오 · 음성',
     items: [
-      { id: 'scenarios', label: '시나리오 뷰어', icon: Workflow },
-      { id: 'voices', label: '멘트 변경', icon: Volume2 },
+      { id: 'scenarios', label: '시나리오', icon: Workflow },
+      { id: 'voices', label: '멘트', icon: Volume2 },
       { id: 'analyzer', label: '스캔 · 골든 테스트', icon: BarChart3 },
     ],
   },
@@ -213,7 +213,7 @@ export const StudioShell: React.FC = () => {
             type="button"
             className="studio-brand-btn"
             onClick={() => setActiveTab('scenarios')}
-            title="WISE IVR Studio · 시나리오 뷰어로 이동"
+            title="WISE IVR Studio · 시나리오로 이동"
           >
             <span className="studio-brand-mark">
               <Workflow size={17} />

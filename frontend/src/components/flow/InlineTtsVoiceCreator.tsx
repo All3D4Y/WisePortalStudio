@@ -269,7 +269,7 @@ export const InlineTtsVoiceCreator: React.FC<InlineTtsVoiceCreatorProps> = ({
             lineHeight: 1.45,
           }}
         >
-          Google TTS API 키가 미설정 상태입니다. 좌측 <strong>멘트 변경 → TTS</strong>에서 먼저 키를 등록하세요.
+          Google TTS API 키가 미설정 상태입니다. 좌측 <strong>멘트 → TTS</strong>에서 먼저 키를 등록하세요.
         </div>
       )}
 

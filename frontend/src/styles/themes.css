@@ -983,6 +983,43 @@ body,
   border-bottom: 1px solid var(--border);
 }
 
+/* ==================== Login Stage (aligned with Call Infra Portal layout) ==================== */
+.studio-login-stage {
+  min-height: 100vh;
+  width: 100vw;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  position: relative;
+  background:
+    radial-gradient(circle at 18% 18%, color-mix(in srgb, var(--primary) 13%, transparent), transparent 44%),
+    radial-gradient(circle at 82% 82%, color-mix(in srgb, var(--oxe) 11%, transparent), transparent 42%),
+    var(--app-bg);
+}
+
+.studio-login-card {
+  width: 100%;
+  max-width: 430px;
+  padding: 30px 28px;
+  border-radius: 22px;
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--primary) 3.5%, var(--surface)) 0%,
+    var(--surface) 58%,
+    color-mix(in srgb, var(--oxe) 2.5%, var(--surface)) 100%
+  );
+  border: 1.5px solid color-mix(in srgb, var(--primary) 20%, var(--border));
+  box-shadow: var(--shadow-modal);
+}
+
+.studio-brand-mark.is-lg {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+}
+
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));

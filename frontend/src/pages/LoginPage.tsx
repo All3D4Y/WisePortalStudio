@@ -1,139 +1,148 @@
 import React, { useState } from 'react';
-import { Lock, Moon, ShieldCheck, Sun, Workflow } from 'lucide-react';
+import { Lock, Moon, Sun, User, Workflow } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+
+const LAST_USER_KEY = 'wise_ivr_last_username';
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
   const { isDark, toggleLightDark } = useTheme();
-  const [username, setUsername] = useState('admin');
+  const [username, setUsername] = useState(() => localStorage.getItem(LAST_USER_KEY) || '');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const uname = username.trim();
+    if (!uname || !password) return;
     setError(null);
     setSubmitting(true);
     try {
-      await login(username.trim(), password);
+      await login(uname, password);
+      localStorage.setItem(LAST_USER_KEY, uname);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '로그인에 실패했습니다.');
+      setError(err instanceof Error ? err.message : '아이디 또는 비밀번호가 올바르지 않습니다.');
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div
-      style={{
-        height: '100vh',
-        width: '100vw',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'var(--app-bg)',
-        padding: 20,
-        position: 'relative',
-      }}
-    >
+    <div className="studio-login-stage">
       <button
         type="button"
-        className="studio-btn is-icon"
+        className="studio-btn is-sm"
         onClick={toggleLightDark}
-        style={{ position: 'absolute', top: 18, right: 18 }}
-        title={isDark ? '라이트 모드' : '다크 모드'}
+        style={{ position: 'absolute', top: 20, right: 20 }}
       >
-        {isDark ? <Sun size={15} /> : <Moon size={15} />}
+        {isDark ? <Sun size={14} /> : <Moon size={14} />}
+        <span>{isDark ? 'Light 모드' : 'Dark 모드'}</span>
       </button>
 
-      <div className="studio-card" style={{ width: '100%', maxWidth: 400, overflow: 'hidden' }}>
-        <div
-          style={{
-            padding: '22px 24px 18px',
-            background: 'var(--hero-grad)',
-            color: 'var(--primary-fg)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-              <div
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 10,
-                  background: 'rgba(255,255,255,0.18)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Workflow size={18} />
-              </div>
-              <div>
-                <div style={{ fontWeight: 800, fontSize: 16, letterSpacing: '-0.02em' }}>WISE IVR Studio</div>
-                <div style={{ fontSize: 11.5, opacity: 0.86 }}>WISEPORTAL 5.0.8.0</div>
-              </div>
+      <div className="studio-login-card">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 22 }}>
+          <div className="studio-brand-mark is-lg">
+            <Workflow size={20} />
+          </div>
+          <div>
+            <div style={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--text)' }}>
+              WISE IVR Studio
             </div>
-            <span
-              className="mono"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                padding: '3px 8px',
-                borderRadius: 999,
-                background: 'rgba(255,255,255,0.18)',
-                fontSize: 10.5,
-                fontWeight: 700,
-              }}
-            >
-              <ShieldCheck size={12} />
-              READ-ONLY M1
-            </span>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+              LBUcess · WISEPORTAL 5.0.8
+            </div>
           </div>
         </div>
 
-        <form onSubmit={onSubmit} style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {error && (
-            <div className="pill pill-err" style={{ borderRadius: 9, padding: '8px 11px', whiteSpace: 'normal' }}>
+            <div
+              className="pill pill-err"
+              style={{
+                borderRadius: 10,
+                padding: '9px 12px',
+                fontSize: 12,
+                whiteSpace: 'normal',
+                justifyContent: 'flex-start',
+              }}
+            >
               {error}
             </div>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-            <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)' }}>아이디</label>
-            <input
-              type="text"
-              className="studio-input mono"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              autoFocus
-              required
-            />
+          <div>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 5 }}>
+              아이디
+            </label>
+            <div style={{ position: 'relative' }}>
+              <User
+                size={14}
+                style={{
+                  position: 'absolute',
+                  left: 11,
+                  top: 12,
+                  color: 'var(--muted)',
+                  pointerEvents: 'none',
+                }}
+              />
+              <input
+                type="text"
+                className="studio-input mono"
+                style={{ width: '100%', paddingLeft: 34, height: 38, fontSize: 13.5, borderRadius: 10 }}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="아이디 입력"
+                autoComplete="username"
+                autoFocus={!username}
+                required
+              />
+            </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-            <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)' }}>비밀번호</label>
-            <input
-              type="password"
-              className="studio-input"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
+          <div style={{ marginBottom: 2 }}>
+            <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 5 }}>
+              비밀번호
+            </label>
+            <div style={{ position: 'relative' }}>
+              <Lock
+                size={14}
+                style={{
+                  position: 'absolute',
+                  left: 11,
+                  top: 12,
+                  color: 'var(--muted)',
+                  pointerEvents: 'none',
+                }}
+              />
+              <input
+                type="password"
+                className="studio-input"
+                style={{ width: '100%', paddingLeft: 34, height: 38, fontSize: 13.5, borderRadius: 10 }}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="비밀번호 입력"
+                autoComplete="current-password"
+                autoFocus={Boolean(username)}
+                required
+              />
+            </div>
           </div>
 
           <button
             type="submit"
             className="studio-btn is-primary"
-            style={{ height: 38, marginTop: 4 }}
+            style={{ width: '100%', height: 38, fontSize: 13.5, borderRadius: 10 }}
             disabled={submitting || !username.trim() || !password}
           >
-            <Lock size={14} />
-            {submitting ? '로그인 중...' : '로그인'}
+            {submitting ? '인증 확인 중...' : '스튜디오 로그인'}
           </button>
         </form>
+      </div>
+
+      <div style={{ marginTop: 14, fontSize: 11.5, color: 'var(--muted)' }}>
+        LBUcess · WISE IVR Studio
       </div>
     </div>
   );
