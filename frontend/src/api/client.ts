@@ -20,6 +20,7 @@ import {
   TtsSynthesizeResponse,
   TtsVoiceItemDto,
   UserDto,
+  VoiceCatalogItem,
   VoiceCatalogResponse,
   VoiceFolderItem,
 } from '../types/studio';
@@ -369,6 +370,29 @@ export const api = {
     confirm_text: string;
   }) =>
     request<{ ok: boolean; original_file_path: string }>('/api/voices/local/item/delete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createVoiceFromTts: (payload: {
+    text: string;
+    voice_name?: string;
+    speaking_rate?: number;
+    pitch?: number;
+    telephony_opt?: boolean;
+    cache_key?: string | null;
+    record_dir: string;
+    file_name?: string;
+    script_desc?: string;
+    site_code?: number | null;
+    site_name?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      item: VoiceCatalogItem;
+      duration_sec: number;
+      vce_bytes_len: number;
+      from_cache: boolean;
+    }>('/api/voices/local/create-from-tts', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

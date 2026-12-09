@@ -176,6 +176,28 @@ class ScenarioStudioService:
                     "class_name": r.get("record_class_name") or "",
                     "script_text": desc,
                 }
+        # Overlay locally created / edited voice catalog items so scenario parsing & preview
+        # hydrate newly generated TTS scripts and never report false MISSING_VOICE_REF warnings.
+        try:
+            with SessionLocal() as sess:
+                local_ovs = sess.query(LocalVoiceOverride).filter(LocalVoiceOverride.is_deleted.is_(False)).all()
+            for ov in local_ovs:
+                fpath = (ov.file_path or "").strip().replace("\\", "/").lstrip("/")
+                if not fpath:
+                    continue
+                if ov.record_file_code is not None:
+                    by_code[int(ov.record_file_code)] = ov.script_text or ""
+                by_path[fpath.lower()] = {
+                    "site_code": ov.site_code,
+                    "record_file_code": ov.record_file_code,
+                    "file_path": fpath,
+                    "file_name": ov.file_name,
+                    "record_dir": ov.record_dir,
+                    "class_name": ov.record_dir,
+                    "script_text": ov.script_text or "",
+                }
+        except Exception:
+            pass
         return by_code, by_path
 
     def _make_resolvers(self, site_code: int):

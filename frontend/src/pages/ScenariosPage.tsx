@@ -103,6 +103,7 @@ import {
   ScenarioTreeSite,
   ServerCompareResponse,
   VoiceCatalogItem,
+  VoiceFolderItem,
 } from '../types/studio';
 
 interface ScenariosPageProps {
@@ -306,6 +307,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
   // Lazy master data cache for smart pickers
   const [voicesCatalog, setVoicesCatalog] = useState<VoiceCatalogItem[]>([]);
+  const [voiceFolders, setVoiceFolders] = useState<VoiceFolderItem[]>([]);
   const [rawUuis, setRawUuis] = useState<Array<Record<string, unknown>>>([]);
   const [rawPackets, setRawPackets] = useState<Array<Record<string, unknown>>>([]);
   const [rawVars, setRawVars] = useState<Array<Record<string, unknown>>>([]);
@@ -404,7 +406,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   // Silent background load of presets + master pickers once
   useEffect(() => {
     loadPresets();
-    api.voices('').then((r) => setVoicesCatalog(r.items || [])).catch(() => {});
+    api.voices('').then((r) => {
+      setVoicesCatalog(r.items || []);
+      setVoiceFolders(r.folders || []);
+    }).catch(() => {});
     api.masterTable('uui').then((r) => setRawUuis(r.items || [])).catch(() => {});
     api.masterTable('packets').then((r) => setRawPackets(r.items || [])).catch(() => {});
     api.masterTable('variables').then((r) => setRawVars(r.items || [])).catch(() => {});
@@ -1457,8 +1462,48 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         });
       });
     });
-    return { voices: voicesCatalog, variables, uuis, packets, serviceCodes, scenarioFiles };
-  }, [detail?.site_code, voicesCatalog, rawUuis, rawPackets, rawVars, rawSvcCodes, tree]);
+    return {
+      voices: voicesCatalog,
+      voiceFolders,
+      siteName: detail?.site_name || '',
+      onVoiceCreated: (createdItem) => {
+        setVoicesCatalog((prev) => [
+          createdItem,
+          ...prev.filter((v) => v.file_path.toLowerCase() !== createdItem.file_path.toLowerCase()),
+        ]);
+        if (createdItem.record_dir) {
+          setVoiceFolders((prev) => {
+            const exists = prev.some((f) => f.record_dir.toLowerCase() === createdItem.record_dir.toLowerCase());
+            if (exists) {
+              return prev.map((f) =>
+                f.record_dir.toLowerCase() === createdItem.record_dir.toLowerCase()
+                  ? { ...f, file_count: f.file_count + 1 }
+                  : f
+              );
+            }
+            return [
+              ...prev,
+              {
+                id: null,
+                record_dir: createdItem.record_dir,
+                site_code: createdItem.site_code ?? null,
+                site_name: createdItem.site_name || '',
+                class_name: createdItem.record_dir,
+                description: '',
+                is_local_folder: true,
+                file_count: 1,
+              },
+            ].sort((a, b) => a.record_dir.localeCompare(b.record_dir));
+          });
+        }
+      },
+      variables,
+      uuis,
+      packets,
+      serviceCodes,
+      scenarioFiles,
+    };
+  }, [detail?.site_code, detail?.site_name, voicesCatalog, voiceFolders, rawUuis, rawPackets, rawVars, rawSvcCodes, tree]);
 
   const siteDnisList = useMemo(() => {
     const sc = detail?.site_code ?? 0;

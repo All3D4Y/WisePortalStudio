@@ -20,12 +20,17 @@ import {
   ScenarioNodeDto,
   ValidationWarningDto,
   VoiceCatalogItem,
+  VoiceFolderItem,
   VoiceRefDto,
 } from '../../types/studio';
+import { InlineTtsVoiceCreator } from './InlineTtsVoiceCreator';
 import { VoicePickerModal } from './VoicePickerModal';
 
 export interface EditorMasterPickers {
   voices: VoiceCatalogItem[];
+  voiceFolders?: VoiceFolderItem[];
+  siteName?: string;
+  onVoiceCreated?: (item: VoiceCatalogItem) => void;
   variables: string[];
   uuis: Array<{ code: string; name: string }>;
   packets: Array<{ code: string; name: string }>;
@@ -108,6 +113,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 }) => {
   const [memoDraft, setMemoDraft] = useState(node.memo || '');
   const [voicePickerField, setVoicePickerField] = useState<string | null>(null);
+  const [ttsCreatorField, setTtsCreatorField] = useState<string | null>(null);
   const [rawOverrideDraft, setRawOverrideDraft] = useState(node.raw_xml_override || node.raw_xml || '');
 
   // Local text drafts for fields where we want 1 clean Undo step on blur
@@ -123,6 +129,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   const [userVxmlDraft, setUserVxmlDraft] = useState(node.user_vxml || '');
   const [svcCodeDraft, setSvcCodeDraft] = useState(node.common.itemservicecode || '');
   const [svcNameDraft, setSvcNameDraft] = useState(node.common.itemservicename || '');
+
+  useEffect(() => {
+    setTtsCreatorField(null);
+  }, [node.key]);
 
   useEffect(() => {
     setMemoDraft(node.memo || '');
@@ -170,34 +180,81 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
   const renderVoiceList = (field: string, title: string, items: VoiceRefDto[]) => (
     <section>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 6 }}>
         <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
           {title} ({items.length})
         </span>
         {!readOnly && (
-          <button
-            type="button"
-            className="studio-btn is-sm is-primary"
-            onClick={() => setVoicePickerField(field)}
-          >
-            <Plus size={12} />
-            추가
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button
+              type="button"
+              className={`studio-btn is-sm ${ttsCreatorField === field ? 'is-primary' : ''}`}
+              style={{ height: 24, padding: '0 7px', fontSize: 11 }}
+              title="멘트를 타이핑해 8kHz .vce 생성 · 저장 · 노드 적용까지 한 번에 실행"
+              onClick={() => setTtsCreatorField((cur) => (cur === field ? null : field))}
+            >
+              <Sparkles size={11} />
+              TTS 생성
+            </button>
+            <button
+              type="button"
+              className="studio-btn is-sm is-primary"
+              style={{ height: 24, padding: '0 7px', fontSize: 11 }}
+              onClick={() => setVoicePickerField(field)}
+            >
+              <Plus size={12} />
+              추가
+            </button>
+          </div>
         )}
       </div>
-      {items.length === 0 ? (
-        <div
-          style={{
-            padding: '10px 12px',
-            borderRadius: 9,
-            border: '1px dashed var(--border)',
-            color: 'var(--muted)',
-            fontSize: 12,
-            textAlign: 'center',
+
+      {/* Inline 1-Shot TTS Creator (Synthesize -> Save to Voice Catalog -> Attach to Node) */}
+      {!readOnly && ttsCreatorField === field && (
+        <InlineTtsVoiceCreator
+          siteCode={siteCode}
+          siteName={masters.siteName}
+          sourceField={field}
+          voicesCatalog={masters.voices}
+          voiceFolders={masters.voiceFolders}
+          onClose={() => setTtsCreatorField(null)}
+          onApplied={(newVoiceRef, createdItem) => {
+            masters.onVoiceCreated?.(createdItem);
+            updateVoicesForField(field, [...items, newVoiceRef], `[${node.key}] TTS 음성 생성·적용`);
           }}
-        >
-          설정된 음성 없음
-        </div>
+        />
+      )}
+
+      {items.length === 0 ? (
+        ttsCreatorField !== field ? (
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 9,
+              border: '1px dashed var(--border)',
+              color: 'var(--muted)',
+              fontSize: 12,
+              textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <span>설정된 음성 없음</span>
+            {!readOnly && (
+              <button
+                type="button"
+                className="studio-btn is-sm"
+                style={{ height: 25, fontSize: 11 }}
+                onClick={() => setTtsCreatorField(field)}
+              >
+                <Sparkles size={11} />
+                멘트 입력해서 TTS 바로 생성 · 적용
+              </button>
+            )}
+          </div>
+        ) : null
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {items.map((v, idx) => (

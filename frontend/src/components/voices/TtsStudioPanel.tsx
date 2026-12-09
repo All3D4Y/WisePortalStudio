@@ -451,9 +451,10 @@ export const TtsStudioPanel: React.FC = () => {
   const telUnsupported = selectedVoiceMeta?.supports_telephony === false;
 
   const audioOptionSummary = [
-    `속도 ${speakingRate.toFixed(2)}x`,
+    voiceName,
+    `${speakingRate.toFixed(2)}x`,
     pitchUnsupported ? '피치 미지원' : `피치 ${pitch > 0 ? `+${pitch.toFixed(1)}` : pitch.toFixed(1)}`,
-    telUnsupported ? '전화망 EQ 미지원' : telephonyOpt ? '전화망 EQ 켜짐' : '전화망 EQ 꺼짐',
+    telUnsupported ? 'EQ 미지원' : telephonyOpt ? '전화망 EQ' : 'EQ 꺼짐',
   ].join(' · ');
 
   return (
@@ -792,39 +793,19 @@ export const TtsStudioPanel: React.FC = () => {
               </div>
             </div>
 
-            {/* Primary Voice + Generate Row */}
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <select
-                className="studio-select mono"
-                style={{ flex: '1 1 320px', height: 38, fontSize: 12.5 }}
-                value={voiceName}
-                onChange={(e) => setVoiceName(e.target.value)}
-              >
-                {groupedVoices.map((grp) => (
-                  <optgroup key={grp.tier} label={grp.label}>
-                    {grp.items.map((v) => (
-                      <option key={v.name} value={v.name}>
-                        {v.recommended ? '★ ' : ''}
-                        {v.name} — {v.hint}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
+            {/* Primary Generate Button */}
+            <button
+              type="button"
+              className="studio-btn is-primary"
+              style={{ width: '100%', height: 40, fontSize: 13.5, fontWeight: 700 }}
+              disabled={!status?.ready || synthesizing || !scriptText.trim()}
+              onClick={handleSynthesize}
+            >
+              <Sparkles size={14} />
+              {synthesizing ? '생성 중...' : '음성 생성 · 미리듣기 (Ctrl+Enter)'}
+            </button>
 
-              <button
-                type="button"
-                className="studio-btn is-primary"
-                style={{ height: 38, padding: '0 18px', fontSize: 13, fontWeight: 700, flexShrink: 0 }}
-                disabled={!status?.ready || synthesizing || !scriptText.trim()}
-                onClick={handleSynthesize}
-              >
-                <Sparkles size={14} />
-                {synthesizing ? '생성 중...' : '음성 생성 · 미리듣기'}
-              </button>
-            </div>
-
-            {/* Collapsed Secondary Audio Options */}
+            {/* Merged Collapsible Voice & Audio Options */}
             <div
               style={{
                 borderTop: '1px solid var(--border)',
@@ -848,28 +829,54 @@ export const TtsStudioPanel: React.FC = () => {
                   cursor: 'pointer',
                   color: 'var(--muted)',
                   fontSize: 11.5,
+                  gap: 8,
                 }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <SlidersHorizontal size={12} />
-                  <strong style={{ color: 'var(--text)', fontWeight: 600 }}>세부 음향 옵션</strong>
-                  <span className="mono">· {audioOptionSummary}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <SlidersHorizontal size={12} style={{ flexShrink: 0 }} />
+                  <strong style={{ color: 'var(--text)', fontWeight: 600, flexShrink: 0 }}>목소리 · 세부 음향 옵션</strong>
+                  <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    · {audioOptionSummary}
+                  </span>
                 </span>
-                {audioOptionsOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                {audioOptionsOpen ? <ChevronUp size={13} style={{ flexShrink: 0 }} /> : <ChevronDown size={13} style={{ flexShrink: 0 }} />}
               </button>
 
               {audioOptionsOpen && (
                 <div
                   style={{
-                    padding: '10px 12px',
+                    padding: '11px 12px',
                     borderRadius: 9,
                     background: 'var(--surface-alt)',
                     border: '1px solid var(--border)',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: 10,
+                    gap: 11,
                   }}
                 >
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <label style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--muted)' }}>
+                      한국어 목소리 ({voices.length}종)
+                    </label>
+                    <select
+                      className="studio-select mono"
+                      style={{ width: '100%', height: 34, fontSize: 12 }}
+                      value={voiceName}
+                      onChange={(e) => setVoiceName(e.target.value)}
+                    >
+                      {groupedVoices.map((grp) => (
+                        <optgroup key={grp.tier} label={grp.label}>
+                          {grp.items.map((v) => (
+                            <option key={v.name} value={v.name}>
+                              {v.recommended ? '★ ' : ''}
+                              {v.name} — {v.hint}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </div>
+
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
