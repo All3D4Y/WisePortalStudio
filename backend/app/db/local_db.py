@@ -258,6 +258,35 @@ class LocalHolidayOverride(Base):
     )
 
 
+class DeployHistory(Base):
+    """Stage 3 deployment, automatic snapshot backup, and rollback audit trail."""
+
+    __tablename__ = "deploy_history"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
+    actor = Column(String(64), nullable=False, index=True)
+    role = Column(String(16), nullable=False, default="")
+    deploy_type = Column(String(24), nullable=False, index=True)  # SCENARIO | ROLLBACK | VOICE | HOLIDAY
+    target_id = Column(String(128), nullable=False, index=True)  # e.g. "19-4" or "voices" or "holidays:2026"
+    target_name = Column(String(256), nullable=False, default="")
+    server_codes_json = Column(Text, nullable=False, default="[]")
+    backup_name = Column(String(128), nullable=False, default="")  # e.g. "19-4_20261209154500.xmlback"
+    backup_xml = Column(Text, nullable=True)  # Local safety copy of pre-deploy server XML for instant rollback
+    deployed_xml_sha256 = Column(String(64), nullable=False, default="")
+    deployed_vxml_sha256 = Column(String(64), nullable=False, default="")
+    oracle_synced = Column(Boolean, nullable=False, default=False)
+    readback_verified = Column(Boolean, nullable=False, default=False)
+    status = Column(String(16), nullable=False, default="OK")  # OK | PARTIAL | FAILED
+    memo = Column(String(512), nullable=False, default="")
+    detail_json = Column(Text, nullable=False, default="{}")
+    client_ip = Column(String(64), nullable=True)
+
+    __table_args__ = (
+        Index("ix_deploy_history_type_created", "deploy_type", "created_at"),
+    )
+
+
 def _build_engine():
     settings = get_settings()
     settings.data_root.mkdir(parents=True, exist_ok=True)

@@ -8,9 +8,11 @@ import {
   Search,
   Sparkles,
   Trash2,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { HolidaySyncModal } from '../components/deploy/HolidaySyncModal';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
@@ -58,6 +60,7 @@ export const HolidaysPage: React.FC = () => {
 
   const [cellModal, setCellModal] = useState<CellEditTarget | null>(null);
   const [bulkModal, setBulkModal] = useState<BulkTarget | null>(null);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(
@@ -250,6 +253,18 @@ export const HolidaysPage: React.FC = () => {
               </option>
             ))}
           </select>
+          {canEdit && data?.oracle_connected && (data.local_change_count ?? 0) > 0 && (
+            <button
+              type="button"
+              className="studio-btn is-sm"
+              style={{ borderColor: 'var(--primary)', color: 'var(--primary)' }}
+              onClick={() => setSyncModalOpen(true)}
+              title="로컬 변경사항을 Oracle MASTER_HOLIDAY에 일괄 반영"
+            >
+              <UploadCloud size={13} />
+              Oracle 반영 ({data.local_change_count})
+            </button>
+          )}
           {canEdit && data?.oracle_connected && (
             <button type="button" className="studio-btn is-sm is-primary" onClick={openBulkCreate}>
               <Plus size={13} />
@@ -759,6 +774,13 @@ export const HolidaysPage: React.FC = () => {
         </div>
         );
       })()}
+
+      <HolidaySyncModal
+        open={syncModalOpen}
+        year={year}
+        onClose={() => setSyncModalOpen(false)}
+        onSynced={() => load(year)}
+      />
     </div>
   );
 };

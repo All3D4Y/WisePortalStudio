@@ -278,9 +278,22 @@ export const StudioShell: React.FC = () => {
                 />
                 {status.oracle.connected && status.ds.reachable ? '시스템 정상' : '연동 확인'}
               </span>
-              <span className="pill pill-ok mono" style={{ fontSize: 9.5, padding: '1px 6px' }}>
+              <span
+                className={`pill mono ${
+                  status.deploy?.mode === 'PROD_ENABLED'
+                    ? 'pill-err'
+                    : status.deploy?.mode === 'TEST_ONLY'
+                    ? 'pill-info'
+                    : 'pill-ok'
+                }`}
+                style={{ fontSize: 9.5, padding: '1px 6px' }}
+              >
                 <ShieldCheck size={9} />
-                {status.read_only ? 'READ-ONLY' : 'WRITE'}
+                {status.deploy?.mode === 'PROD_ENABLED'
+                  ? 'PROD 배포'
+                  : status.deploy?.mode === 'TEST_ONLY'
+                  ? 'TEST 배포'
+                  : 'READ-ONLY'}
               </span>
             </button>
           )}
@@ -385,7 +398,15 @@ export const StudioShell: React.FC = () => {
                   <tbody>
                     <tr>
                       <td style={{ fontWeight: 700, width: 130 }}>동작 모드</td>
-                      <td className="mono">{status.read_only ? 'WISE_READ_ONLY=true (운영 DB·DS 쓰기 차단)' : 'READ-WRITE'}</td>
+                      <td className="mono">
+                        {status.read_only
+                          ? 'WISE_READ_ONLY=true (운영 DB·DS 쓰기 차단)'
+                          : status.deploy?.mode === 'TEST_ONLY'
+                          ? `TEST_ONLY (IVR#TEST 배포 허용 · Oracle 쓰기 ${status.deploy.oracle_writes_active ? '허용' : '차단'})`
+                          : status.deploy?.mode === 'PROD_ENABLED'
+                          ? `PROD_ENABLED (허용 서버: ${status.deploy.allowed_servers.join(', ')} · Oracle 쓰기 ${status.deploy.oracle_writes_active ? '허용' : '차단'})`
+                          : 'READ-ONLY'}
+                      </td>
                     </tr>
                     <tr>
                       <td style={{ fontWeight: 700 }}>Oracle DB</td>

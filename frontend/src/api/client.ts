@@ -1,7 +1,10 @@
 import {
   AuditLogDto,
   BackupSnapshotItem,
+  DeployConfigDto,
+  DeployHistoryDto,
   HolidayMatrixResponse,
+  HolidayPreflightResponse,
   MasterTableResponse,
   NodeTemplateDto,
   PreviewCompileResponse,
@@ -11,6 +14,7 @@ import {
   ScenarioEdgeDto,
   ScenarioGroupMeta,
   ScenarioNodeDto,
+  ScenarioPreflightResponse,
   ScenarioPresetDto,
   ScenarioTreeResponse,
   ServerCompareResponse,
@@ -23,6 +27,7 @@ import {
   VoiceCatalogItem,
   VoiceCatalogResponse,
   VoiceFolderItem,
+  VoicePreflightResponse,
 } from '../types/studio';
 
 const ACCESS_KEY = `wise_ivr_access:${window.location.origin}`;
@@ -502,6 +507,97 @@ export const api = {
   ) =>
     request<UserDto>(`/api/users/${userId}`, {
       method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  // Stage 3 Deployment, Backup & Rollback
+  deployConfig: () => request<DeployConfigDto>('/api/deploy/config'),
+  deployHistory: (params?: { target_id?: string; deploy_type?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.target_id) qs.set('target_id', params.target_id);
+    if (params?.deploy_type) qs.set('deploy_type', params.deploy_type);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return request<{ total: number; items: DeployHistoryDto[] }>(`/api/deploy/history?${qs.toString()}`);
+  },
+  preflightScenarioDeploy: (payload: { site_code: number; scenario_code: number; server_codes: number[] }) =>
+    request<ScenarioPreflightResponse>('/api/deploy/scenario/preflight', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  executeScenarioDeploy: (payload: {
+    site_code: number;
+    scenario_code: number;
+    server_codes: number[];
+    memo: string;
+    confirm_text: string;
+    include_linked_voices: boolean;
+  }) =>
+    request<{
+      deploy_id: number;
+      status: string;
+      target_id: string;
+      scenario_name: string;
+      server_codes: number[];
+      backup_name: string;
+      readback_verified: boolean;
+      oracle_synced: boolean;
+      oracle_error: string | null;
+      detail: Record<string, unknown>;
+    }>('/api/deploy/scenario/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  rollbackScenarioDeploy: (payload: {
+    site_code: number;
+    scenario_code: number;
+    server_codes: number[];
+    deploy_history_id?: number;
+    backup_name?: string;
+    memo: string;
+    confirm_text: string;
+  }) =>
+    request<{
+      deploy_id: number;
+      status: string;
+      restored_from: string;
+      pre_rollback_backup_name: string;
+      server_codes: number[];
+      readback_verified: boolean;
+      oracle_synced: boolean;
+      oracle_error: string | null;
+    }>('/api/deploy/scenario/rollback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  preflightVoiceSync: (server_codes: number[]) =>
+    request<VoicePreflightResponse>('/api/deploy/voices/preflight', {
+      method: 'POST',
+      body: JSON.stringify({ server_codes }),
+    }),
+  executeVoiceSync: (payload: { server_codes: number[]; memo: string; confirm_text: string }) =>
+    request<{
+      deploy_id: number;
+      status: string;
+      uploaded_vce_count: number;
+      oracle_synced: boolean;
+      oracle_error: string | null;
+      cleared_local: boolean;
+    }>('/api/deploy/voices/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  preflightHolidaySync: (year?: string) =>
+    request<HolidayPreflightResponse>('/api/deploy/holidays/preflight', {
+      method: 'POST',
+      body: JSON.stringify({ year: year || null }),
+    }),
+  executeHolidaySync: (payload: { year?: string; memo: string; confirm_text: string }) =>
+    request<{
+      deploy_id: number;
+      status: string;
+      oracle_result: { inserted: number; updated: number; deleted: number };
+    }>('/api/deploy/holidays/execute', {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
 };

@@ -40,6 +40,10 @@ const ACTION_LABELS: Record<string, string> = {
   HOLIDAY_LOCAL_EDIT: '휴일 수정',
   HOLIDAY_LOCAL_DELETE: '휴일 삭제',
   HOLIDAY_LOCAL_BULK: '휴일 일괄 등록',
+  SCENARIO_DEPLOY: '시나리오 서버 배포',
+  SCENARIO_ROLLBACK: '시나리오 백업 복원',
+  VOICE_SERVER_SYNC: '음성 서버 반영',
+  HOLIDAY_SERVER_SYNC: '휴일 Oracle 반영',
 };
 
 function formatPrettyJson(raw: string): string {

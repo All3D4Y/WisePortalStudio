@@ -12,8 +12,12 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # CRITICAL SAFETY GUARD: Milestone 1 defaults strictly to Read-Only
+    # CRITICAL SAFETY GUARD: Emergency global kill-switch (defaults strictly to Read-Only)
     wise_read_only: bool = True
+    # Stage 3 granular deployment switches (ONLY active when wise_read_only=False)
+    wise_deploy_enabled: bool = False
+    wise_deploy_allowed_servers: str = "2"  # Comma-separated IVR server codes; default "2" (IVR#TEST ONLY)
+    wise_oracle_write_enabled: bool = False
 
     # Server & storage
     app_env: str = "production"
@@ -65,6 +69,39 @@ class Settings(BaseSettings):
         p = Path(self.studio_data_dir)
         p.mkdir(parents=True, exist_ok=True)
         return p
+
+    @property
+    def allowed_deploy_server_codes(self) -> set[int]:
+        if self.wise_read_only or not self.wise_deploy_enabled:
+            return set()
+        out: set[int] = set()
+        for tok in (self.wise_deploy_allowed_servers or "").split(","):
+            tok = tok.strip()
+            if tok.isdigit():
+                out.add(int(tok))
+        return out
+
+    @property
+    def ds_deploy_active(self) -> bool:
+        return (not self.wise_read_only) and self.wise_deploy_enabled and bool(self.allowed_deploy_server_codes)
+
+    @property
+    def oracle_writes_active(self) -> bool:
+        return (not self.wise_read_only) and self.wise_oracle_write_enabled
+
+    @property
+    def deploy_mode(self) -> str:
+        """Return clear operational mode: READ_ONLY | TEST_ONLY | PROD_ENABLED | ORACLE_ONLY."""
+        if self.wise_read_only:
+            return "READ_ONLY"
+        allowed = self.allowed_deploy_server_codes
+        if allowed:
+            if any(sc in (0, 1) for sc in allowed):
+                return "PROD_ENABLED"
+            return "TEST_ONLY"
+        if self.oracle_writes_active:
+            return "ORACLE_ONLY"
+        return "READ_ONLY"
 
 
 @lru_cache

@@ -25,9 +25,11 @@ import {
   Search,
   Server,
   Sparkles,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { ScenarioDeployModal } from '../components/deploy/ScenarioDeployModal';
 import { EdgeInspector } from '../components/flow/EdgeInspector';
 import { FlowDiagnosticsPopover } from '../components/flow/FlowDiagnosticsPopover';
 import { FlowSimulatorPanel } from '../components/flow/FlowSimulatorPanel';
@@ -186,6 +188,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   const toast = useToast();
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
+  const canEdit = user?.role === 'ADMIN' || user?.role === 'EDITOR';
 
   // Tree & active scenario state
   const [tree, setTree] = useState<ScenarioTreeResponse | null>(null);
@@ -232,6 +235,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [warningsModalOpen, setWarningsModalOpen] = useState(false);
+  const [deployModalOpen, setDeployModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
   // Call Flow Dry-Run Simulator (#5 — Progressive Disclosure: closed by default)
@@ -1676,12 +1680,12 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         className="studio-subheader"
         style={{
           minHeight: 46,
-          padding: '6px 12px',
+          padding: '6px 10px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 8,
-          flexWrap: 'nowrap',
+          gap: 6,
+          flexWrap: 'wrap',
         }}
       >
         {/* Left Zone: Tree toggle + Active File + Dirty pill + 3-Server Selector */}
@@ -1825,6 +1829,24 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             )}
             {compilingPreview ? '검증 중' : '검증'}
           </button>
+
+          {canEdit && detail && (
+            <button
+              type="button"
+              className="studio-btn is-sm is-primary"
+              onClick={() => {
+                if (isEditMode && editor.isDirty) {
+                  toast.push('warn', '편집 중인 변경사항을 먼저 저장한 뒤 서버 배포를 진행하세요.');
+                  return;
+                }
+                setDeployModalOpen(true);
+              }}
+              title="IVR#TEST / IVR#1 / IVR#2 서버 배포 · 자동 백업 · 롤백"
+            >
+              <UploadCloud size={13} />
+              서버 배포
+            </button>
+          )}
 
           {flowDiagnostics && (
             <FlowDiagnosticsPopover
@@ -3205,6 +3227,20 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {detail && (
+        <ScenarioDeployModal
+          open={deployModalOpen}
+          siteCode={detail.site_code}
+          scenarioCode={detail.scenario_code}
+          scenarioName={detail.scenario_name || detail.file_name}
+          onClose={() => setDeployModalOpen(false)}
+          onDeployed={() => {
+            loadTree(search);
+            openScenario(detail.site_code, detail.scenario_code, false, null, serverCode, false);
+          }}
+        />
       )}
     </div>
   );

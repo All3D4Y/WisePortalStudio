@@ -9,10 +9,11 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.db.local_db import init_local_db
-from app.routers import audit, auth, holidays, masters, presets, scenarios, system, tts, users, voices
+from app.routers import audit, auth, deploy, holidays, masters, presets, scenarios, system, tts, users, voices
 from app.services.ds_client import ReadOnlyViolationError
 
-# Paths explicitly allowed to use POST/PATCH/PUT/DELETE in Milestone 1 (local SQLite auth/presets/drafts/tts/voices/holidays & read-only DS GET/scan/preview)
+# Paths explicitly allowed to use POST/PATCH/PUT/DELETE in Read-Only mode
+# (local SQLite auth/presets/drafts/tts/voices/holidays & read-only DS GET/scan/preview/preflight)
 _M1_ALLOWED_MUTATION_PREFIXES = (
     "/api/auth/",
     "/api/users",
@@ -24,6 +25,9 @@ _M1_ALLOWED_MUTATION_PREFIXES = (
     "/api/scenarios/fetch-ds",
     "/api/scenarios/scan",
     "/api/scenarios/preview-compile",
+    "/api/deploy/scenario/preflight",
+    "/api/deploy/voices/preflight",
+    "/api/deploy/holidays/preflight",
 )
 
 
@@ -84,3 +88,4 @@ app.include_router(tts.router)
 app.include_router(holidays.router)
 app.include_router(masters.router)
 app.include_router(audit.router)
+app.include_router(deploy.router)

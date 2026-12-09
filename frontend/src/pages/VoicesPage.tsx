@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, FolderPlus, Mic, Pencil, Play, RefreshCw, Search, Volume2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FolderPlus, Mic, Pencil, Play, RefreshCw, Search, UploadCloud, Volume2 } from 'lucide-react';
 import { api } from '../api/client';
+import { VoiceSyncModal } from '../components/deploy/VoiceSyncModal';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useToast } from '../components/Toast';
 import { TtsStudioPanel } from '../components/voices/TtsStudioPanel';
@@ -33,6 +34,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
   const [loading, setLoading] = useState(false);
   const [selectedVoice, setSelectedVoice] = useState<VoiceCatalogItem | null>(null);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
 
   const load = useCallback(
     async (q = '') => {
@@ -110,6 +112,12 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
+  const pendingLocalVoiceCount = useMemo(() => {
+    if (!data) return 0;
+    const itemChanges = data.items.filter((i) => i.is_locally_modified || i.has_local_audio).length;
+    const folderChanges = (data.folders || []).filter((f) => f.is_local_folder).length;
+    return itemChanges + folderChanges;
+  }, [data]);
   const pageItems = useMemo(
     () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
     [filtered, safePage]
@@ -164,6 +172,17 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
                 { value: 'unused', label: '미사용' },
               ]}
             />
+            {canEdit && pendingLocalVoiceCount > 0 && (
+              <button
+                type="button"
+                className="studio-btn is-sm is-primary"
+                onClick={() => setSyncModalOpen(true)}
+                title="로컬에서 생성·수정한 음성(.vce)과 폴더를 IVR 서버에 반영"
+              >
+                <UploadCloud size={13} />
+                서버 반영 ({pendingLocalVoiceCount})
+              </button>
+            )}
             <button type="button" className="studio-btn is-sm" onClick={() => load(search)} disabled={loading}>
               <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
               새로고침
@@ -416,6 +435,12 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
           }}
         />
       )}
+
+      <VoiceSyncModal
+        open={syncModalOpen}
+        onClose={() => setSyncModalOpen(false)}
+        onSynced={() => load(search)}
+      />
         </>
       )}
     </div>

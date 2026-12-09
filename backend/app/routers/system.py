@@ -21,8 +21,12 @@ def health():
     return {
         "status": "ok",
         "service": "wise-ivr-studio",
-        "milestone": 1,
+        "milestone": 3,
         "read_only": settings.wise_read_only,
+        "deploy_mode": settings.deploy_mode,
+        "ds_deploy_active": settings.ds_deploy_active,
+        "oracle_writes_active": settings.oracle_writes_active,
+        "allowed_deploy_servers": sorted(settings.allowed_deploy_server_codes),
     }
 
 
@@ -35,12 +39,19 @@ def system_status(_user: User = Depends(get_current_user), db: Session = Depends
     cached_vxmls = len(list(studio_service.scenario_cache_dir.glob("*.vxml")))
     cached_voices = len(list((settings.cache_root / "voices").rglob("*.vce"))) if (settings.cache_root / "voices").exists() else 0
     tts_key, _ = tts_service.resolve_api_key(db)
+    allowed_srvs = sorted(settings.allowed_deploy_server_codes)
 
     return {
         "service": "WISE IVR Studio",
-        "version": "1.0.0-m1",
-        "milestone": 1,
+        "version": "1.3.0",
+        "milestone": 3,
         "read_only": settings.wise_read_only,
+        "deploy": {
+            "mode": settings.deploy_mode,
+            "ds_deploy_active": settings.ds_deploy_active,
+            "oracle_writes_active": settings.oracle_writes_active,
+            "allowed_servers": allowed_srvs,
+        },
         "oracle": oracle_repo.status(),
         "ds": {
             "host": f"{settings.ds_host}:{settings.ds_port}",
@@ -49,7 +60,7 @@ def system_status(_user: User = Depends(get_current_user), db: Session = Depends
             "message": ds_msg,
             "download_path": settings.ds_download_path,
             "backup_path": settings.ds_backup_path,
-            "mode": "GET_ONLY",
+            "mode": "GET+DEPLOY" if settings.ds_deploy_active else "GET_ONLY",
         },
         "cache": {
             "scenarios_xml": cached_xmls,

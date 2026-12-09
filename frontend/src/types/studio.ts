@@ -15,6 +15,12 @@ export interface SystemStatusDto {
   version: string;
   milestone: number;
   read_only: boolean;
+  deploy?: {
+    mode: 'READ_ONLY' | 'TEST_ONLY' | 'PROD_ENABLED' | 'ORACLE_ONLY' | string;
+    ds_deploy_active: boolean;
+    oracle_writes_active: boolean;
+    allowed_servers: number[];
+  };
   oracle: {
     host: string;
     service_name: string;
@@ -566,4 +572,137 @@ export interface TtsClipDto {
   created_at: string | null;
   expires_at?: string | null;
   days_remaining?: number;
+}
+
+export interface DeployServerInfo {
+  device_code: number;
+  device_desc: string;
+  device_ip: string;
+  role: string;
+  is_test: boolean;
+  is_prod: boolean;
+  env_allowed: boolean;
+  user_allowed: boolean;
+  can_deploy: boolean;
+}
+
+export interface DeployConfigDto {
+  deploy_mode: 'READ_ONLY' | 'TEST_ONLY' | 'PROD_ENABLED' | 'ORACLE_ONLY' | string;
+  wise_read_only: boolean;
+  ds_deploy_active: boolean;
+  oracle_writes_active: boolean;
+  allowed_server_codes: number[];
+  user_role: UserRole;
+  servers: DeployServerInfo[];
+}
+
+export interface ScenarioPreflightServer extends DeployServerInfo {
+  live_exists: boolean;
+  live_xml_sha256: string;
+  live_xml_bytes: number;
+  differs_from_live: boolean;
+  probe_error: string | null;
+}
+
+export interface ScenarioPreflightResponse {
+  site_code: number;
+  scenario_code: number;
+  target_id: string;
+  scenario_name: string;
+  source_kind: string;
+  deploy_mode: string;
+  oracle_writes_active: boolean;
+  can_execute: boolean;
+  block_reasons: string[];
+  required_confirm_text: string;
+  has_prod_target: boolean;
+  xml_bytes_len: number;
+  vxml_bytes_len: number;
+  xml_sha256: string;
+  vxml_sha256: string;
+  node_count: number;
+  edge_count: number;
+  warnings: Array<{ code?: string; message?: string; node_key?: string }>;
+  compile_warnings: string[];
+  linked_local_voices: Array<{
+    id: number;
+    site_code: number;
+    record_dir: string;
+    file_name: string;
+    file_path: string;
+    script_text: string;
+    size_bytes: number;
+  }>;
+  backup_name_preview: string;
+  servers: ScenarioPreflightServer[];
+}
+
+export interface DeployHistoryDto {
+  id: number;
+  created_at: string | null;
+  actor: string;
+  role: string;
+  deploy_type: 'SCENARIO' | 'ROLLBACK' | 'VOICE' | 'HOLIDAY' | string;
+  target_id: string;
+  target_name: string;
+  server_codes: number[];
+  backup_name: string;
+  has_backup_snapshot: boolean;
+  deployed_xml_sha256: string;
+  deployed_vxml_sha256: string;
+  oracle_synced: boolean;
+  readback_verified: boolean;
+  status: string;
+  memo: string;
+  detail: Record<string, unknown>;
+  client_ip: string | null;
+}
+
+export interface VoicePreflightResponse {
+  deploy_mode: string;
+  oracle_writes_active: boolean;
+  can_execute: boolean;
+  block_reasons: string[];
+  required_confirm_text: string;
+  has_prod_target: boolean;
+  folder_count: number;
+  item_count: number;
+  binary_upload_count: number;
+  folders: Array<{ id: number; site_code: number | null; site_name: string; record_dir: string; class_name: string }>;
+  items: Array<{
+    id: number;
+    original_file_path: string;
+    site_code: number | null;
+    site_name: string;
+    record_dir: string;
+    file_name: string;
+    file_path: string;
+    script_text: string;
+    has_audio_binary: boolean;
+    audio_bytes: number;
+    is_local_only: boolean;
+    is_deleted: boolean;
+  }>;
+  servers: DeployServerInfo[];
+}
+
+export interface HolidayPreflightResponse {
+  year: string;
+  deploy_mode: string;
+  oracle_writes_active: boolean;
+  can_execute: boolean;
+  block_reasons: string[];
+  required_confirm_text: string;
+  counts: { INSERT: number; UPDATE: number; DELETE: number };
+  total_changes: number;
+  changes: Array<{
+    op: 'INSERT' | 'UPDATE' | 'DELETE';
+    site_code: number;
+    site_name: string;
+    holiday_date: string;
+    holiday_type: string;
+    holiday_desc: string;
+    is_deleted: boolean;
+    before: { holiday_type: string; holiday_desc: string } | null;
+  }>;
 }

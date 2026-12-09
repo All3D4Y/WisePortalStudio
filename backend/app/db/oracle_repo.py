@@ -482,5 +482,462 @@ class OracleReadOnlyRepository:
             {"lim": limit},
         )
 
+    # ------------------------------------------------------------------
+    # Stage 3 Strictly Guarded & Audited Oracle Write Operations
+    # (Blocked by ReadOnlyViolationError unless WISE_READ_ONLY=false AND
+    #  WISE_ORACLE_WRITE_ENABLED=true)
+    # ------------------------------------------------------------------
+
+    def _connect_rw(self) -> oracledb.Connection:
+        if self.settings.wise_read_only:
+            raise ReadOnlyViolationError(
+                "WISE_READ_ONLY=true: 읽기 전용 안전 잠금 상태에서는 Oracle DB 쓰기가 차단됩니다."
+            )
+        if not self.settings.wise_oracle_write_enabled:
+            raise ReadOnlyViolationError(
+                "WISE_ORACLE_WRITE_ENABLED=false: Oracle DB 메타데이터 쓰기 스위치가 비활성화되어 있습니다."
+            )
+        if not self.is_configured:
+            raise RuntimeError("ORACLE_PASSWORD is not configured in backend/.env")
+        self._ensure_client_mode()
+        dsn = oracledb.makedsn(
+            self.settings.oracle_host,
+            self.settings.oracle_port,
+            service_name=self.settings.oracle_service_name,
+        )
+        conn = oracledb.connect(
+            user=self.settings.oracle_user,
+            password=self.settings.oracle_password,
+            dsn=dsn,
+        )
+        conn.autocommit = False
+        return conn
+
+    def _insert_db_history(
+        self,
+        cur: oracledb.Cursor,
+        site_code: int,
+        user_id: str,
+        exec_kind: str,
+        table_name: str,
+        desc_text: str,
+    ) -> None:
+        """Append canonical audit row to `DATA_DB_HISTORY` inside the caller's transaction.
+
+        `exec_kind`: '0'=INSERT, '1'=UPDATE, '2'=DELETE.
+        """
+        cur.execute(
+            "SELECT NVL(MAX(HISTORY_CODE), 0) + 1 FROM DATA_DB_HISTORY WHERE SITE_CODE = :sc",
+            {"sc": int(site_code)},
+        )
+        next_code = int(cur.fetchone()[0])
+        cur.execute(
+            """
+            INSERT INTO DATA_DB_HISTORY(
+                SITE_CODE, HISTORY_CODE, HISTORY_APP_CODE,
+                HISTORY_USERID, HISTORY_DATETIME,
+                HISTORY_DBEXEKIND, HISTORY_TABLENAME, HISTORY_DESC
+            ) VALUES (
+                :site_code, :history_code, 0,
+                :user_id, SYSTIMESTAMP,
+                :exec_kind, :table_name, :history_desc
+            )
+            """,
+            {
+                "site_code": int(site_code),
+                "history_code": next_code,
+                "user_id": (user_id or "studio")[:50],
+                "exec_kind": str(exec_kind)[:10],
+                "table_name": table_name[:100],
+                "history_desc": (desc_text or "")[:3900],
+            },
+        )
+
+    @staticmethod
+    def merge_device_code_string(existing: Optional[str], deployed_codes: List[int]) -> str:
+        """Merge WISEPORTAL `MASTER_SCENARIO.DEVICE_CODE` tokens (e.g. 'L|0|1' + [2] -> 'L|0|1|2')."""
+        tokens: List[str] = []
+        seen: set[str] = set()
+        for tok in (existing or "").split("|"):
+            t = tok.strip()
+            if t and t not in seen:
+                seen.add(t)
+                tokens.append(t)
+        if "L" not in seen:
+            tokens.insert(0, "L")
+            seen.add("L")
+        for sc in sorted({int(c) for c in deployed_codes}):
+            s = str(sc)
+            if s not in seen:
+                seen.add(s)
+                tokens.append(s)
+        return "|".join(tokens)
+
+    def record_scenario_deployment(
+        self,
+        site_code: int,
+        scenario_code: int,
+        group_code: int,
+        group_name: str,
+        scenario_name: str,
+        deployed_device_codes: List[int],
+        actor: str,
+        backup_name: Optional[str] = None,
+        backup_desc: str = "",
+        client_ip: str = "",
+    ) -> Dict[str, Any]:
+        """Atomically update `MASTER_SCENARIO` (+ `MASTER_SCENARIO_GROUP` / `MASTER_SCENARIO_BACKUP` / `DATA_DB_HISTORY`)."""
+        conn = self._connect_rw()
+        try:
+            with conn.cursor() as cur:
+                # 1. Ensure scenario group exists if non-zero
+                if group_code > 0:
+                    cur.execute(
+                        "SELECT COUNT(*) FROM MASTER_SCENARIO_GROUP "
+                        "WHERE SITE_CODE = :sc AND SCENARIO_GROUP_CODE = :gc AND NVL(DEL_YN, 0) = 0",
+                        {"sc": int(site_code), "gc": int(group_code)},
+                    )
+                    if int(cur.fetchone()[0]) == 0:
+                        gname = (group_name or f"그룹 {group_code}")[:100]
+                        cur.execute(
+                            "INSERT INTO MASTER_SCENARIO_GROUP(SCENARIO_GROUP_CODE, SITE_CODE, SCENARIO_GROUP_NAME, DEL_YN) "
+                            "VALUES (:gc, :sc, :gname, 0)",
+                            {"gc": int(group_code), "sc": int(site_code), "gname": gname},
+                        )
+                        self._insert_db_history(
+                            cur, site_code, actor, "0", "MASTER_SCENARIO_GROUP",
+                            f"[Studio] INSERT GROUP {site_code}/{group_code}: {gname}",
+                        )
+
+                # 2. Upsert MASTER_SCENARIO
+                cur.execute(
+                    "SELECT DEVICE_CODE FROM MASTER_SCENARIO "
+                    "WHERE SITE_CODE = :sc AND SCENARIO_CODE = :sce AND NVL(DEL_YN, 0) = 0",
+                    {"sc": int(site_code), "sce": int(scenario_code)},
+                )
+                row = cur.fetchone()
+                xml_fname = f"{site_code}-{scenario_code}.xml"
+                vxml_fname = f"{site_code}-{scenario_code}.vxml"
+                sname = (scenario_name or xml_fname)[:200]
+
+                if row:
+                    merged_dev = self.merge_device_code_string(row[0], deployed_device_codes)
+                    cur.execute(
+                        "UPDATE MASTER_SCENARIO SET SCENARIO_GROUP_CODE = :gc, SCENARIO_NAME = :sname, "
+                        "DEVICE_CODE = :dev WHERE SITE_CODE = :sc AND SCENARIO_CODE = :sce AND NVL(DEL_YN, 0) = 0",
+                        {
+                            "gc": int(group_code),
+                            "sname": sname,
+                            "dev": merged_dev[:200],
+                            "sc": int(site_code),
+                            "sce": int(scenario_code),
+                        },
+                    )
+                    self._insert_db_history(
+                        cur, site_code, actor, "1", "MASTER_SCENARIO",
+                        f"[Studio] UPDATE MASTER_SCENARIO {site_code}-{scenario_code} ({sname}) DEVICE_CODE={merged_dev}",
+                    )
+                    scenario_op = "UPDATE"
+                else:
+                    merged_dev = self.merge_device_code_string(None, deployed_device_codes)
+                    cur.execute(
+                        "INSERT INTO MASTER_SCENARIO("
+                        "SITE_CODE, SCENARIO_GROUP_CODE, SCENARIO_CODE, SCENARIO_NAME, "
+                        "SCENARIO_XML_FILE, SCENARIO_VXML_FILE, DEL_YN, DEVICE_CODE"
+                        ") VALUES (:sc, :gc, :sce, :sname, :xf, :vf, 0, :dev)",
+                        {
+                            "sc": int(site_code),
+                            "gc": int(group_code),
+                            "sce": int(scenario_code),
+                            "sname": sname,
+                            "xf": xml_fname[:50],
+                            "vf": vxml_fname[:50],
+                            "dev": merged_dev[:200],
+                        },
+                    )
+                    self._insert_db_history(
+                        cur, site_code, actor, "0", "MASTER_SCENARIO",
+                        f"[Studio] INSERT MASTER_SCENARIO {site_code}-{scenario_code} ({sname}) DEVICE_CODE={merged_dev}",
+                    )
+                    scenario_op = "INSERT"
+
+                # 3. Record MASTER_SCENARIO_BACKUP snapshot if backup was uploaded
+                backup_code: Optional[int] = None
+                if backup_name:
+                    cur.execute(
+                        "SELECT NVL(MAX(BACKUP_CODE), 0) + 1 FROM MASTER_SCENARIO_BACKUP WHERE SITE_CODE = :sc",
+                        {"sc": int(site_code)},
+                    )
+                    backup_code = int(cur.fetchone()[0])
+                    cur.execute(
+                        "INSERT INTO MASTER_SCENARIO_BACKUP("
+                        "BACKUP_CODE, SCENARIO_CODE, BACKUP_NAME, BACKUP_DATETIME, "
+                        "UPDATE_USER, BACKUP_DESC, CLIENT_IP, SITE_CODE, DEL_YN"
+                        ") VALUES (:bcode, :sce, :bname, SYSDATE, :uuser, :bdesc, :cip, :sc, 0)",
+                        {
+                            "bcode": backup_code,
+                            "sce": int(scenario_code),
+                            "bname": backup_name[:50],
+                            "uuser": (actor or "studio")[:10],
+                            "bdesc": (backup_desc or "WISE IVR Studio 자동 백업")[:300],
+                            "cip": (client_ip or "")[:23],
+                            "sc": int(site_code),
+                        },
+                    )
+                    self._insert_db_history(
+                        cur, site_code, actor, "0", "MASTER_SCENARIO_BACKUP",
+                        f"[Studio] INSERT BACKUP {backup_name} (code={backup_code}): {backup_desc[:200]}",
+                    )
+
+            conn.commit()
+            self.clear_cache()
+            return {
+                "scenario_op": scenario_op,
+                "device_code": merged_dev,
+                "backup_code": backup_code,
+            }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def sync_voice_metadata(
+        self,
+        folders: List[Dict[str, Any]],
+        items: List[Dict[str, Any]],
+        actor: str,
+    ) -> Dict[str, Any]:
+        """Atomically upsert/delete `MASTER_RECORD_CLASS` and `MASTER_RECORD_FILE` + `DATA_DB_HISTORY`."""
+        conn = self._connect_rw()
+        created_classes = 0
+        upserted_files = 0
+        deleted_files = 0
+        try:
+            with conn.cursor() as cur:
+                # 1. Ensure folders exist in MASTER_RECORD_CLASS
+                for fld in folders:
+                    sc = int(fld.get("site_code") or 0)
+                    rdir = (fld.get("record_dir") or "").strip().strip("/")
+                    cname = (fld.get("class_name") or rdir)[:50]
+                    if sc <= 0 or not rdir:
+                        continue
+                    cur.execute(
+                        "SELECT RECORD_CLASS_CODE FROM MASTER_RECORD_CLASS "
+                        "WHERE SITE_CODE = :sc AND LOWER(RECORD_CLASS_DIR) = LOWER(:rdir) AND NVL(DEL_YN, 0) = 0",
+                        {"sc": sc, "rdir": rdir},
+                    )
+                    if not cur.fetchone():
+                        cur.execute(
+                            "SELECT NVL(MAX(RECORD_CLASS_CODE), 0) + 1 FROM MASTER_RECORD_CLASS WHERE SITE_CODE = :sc",
+                            {"sc": sc},
+                        )
+                        next_cc = int(cur.fetchone()[0])
+                        cur.execute(
+                            "INSERT INTO MASTER_RECORD_CLASS(SITE_CODE, RECORD_CLASS_CODE, RECORD_CLASS_NAME, RECORD_CLASS_DIR, DEL_YN) "
+                            "VALUES (:sc, :cc, :cname, :rdir, 0)",
+                            {"sc": sc, "cc": next_cc, "cname": cname, "rdir": rdir[:100]},
+                        )
+                        self._insert_db_history(
+                            cur, sc, actor, "0", "MASTER_RECORD_CLASS",
+                            f"[Studio] INSERT RECORD_CLASS {sc}/{next_cc}: {rdir}",
+                        )
+                        created_classes += 1
+
+                # 2. Upsert or delete MASTER_RECORD_FILE rows
+                for it in items:
+                    sc = int(it.get("site_code") or 0)
+                    rdir = (it.get("record_dir") or "").strip().strip("/")
+                    fname = (it.get("file_name") or "").strip()
+                    desc = (it.get("script_text") or "").strip()[:2000]
+                    rf_code = it.get("record_file_code")
+                    is_deleted = bool(it.get("is_deleted"))
+                    if sc <= 0 or not fname:
+                        continue
+
+                    if is_deleted:
+                        if rf_code is not None:
+                            cur.execute(
+                                "DELETE FROM MASTER_RECORD_FILE WHERE SITE_CODE = :sc AND RECORD_FILE_CODE = :rfc",
+                                {"sc": sc, "rfc": int(rf_code)},
+                            )
+                            if cur.rowcount:
+                                deleted_files += int(cur.rowcount)
+                                self._insert_db_history(
+                                    cur, sc, actor, "2", "MASTER_RECORD_FILE",
+                                    f"[Studio] DELETE RECORD_FILE {sc}/{rf_code} ({rdir}/{fname})",
+                                )
+                        continue
+
+                    # Resolve or create RECORD_CLASS_CODE for rdir
+                    cur.execute(
+                        "SELECT RECORD_CLASS_CODE FROM MASTER_RECORD_CLASS "
+                        "WHERE SITE_CODE = :sc AND LOWER(RECORD_CLASS_DIR) = LOWER(:rdir) AND NVL(DEL_YN, 0) = 0",
+                        {"sc": sc, "rdir": rdir},
+                    )
+                    cc_row = cur.fetchone()
+                    if cc_row:
+                        class_code = int(cc_row[0])
+                    else:
+                        cur.execute(
+                            "SELECT NVL(MAX(RECORD_CLASS_CODE), 0) + 1 FROM MASTER_RECORD_CLASS WHERE SITE_CODE = :sc",
+                            {"sc": sc},
+                        )
+                        class_code = int(cur.fetchone()[0])
+                        cur.execute(
+                            "INSERT INTO MASTER_RECORD_CLASS(SITE_CODE, RECORD_CLASS_CODE, RECORD_CLASS_NAME, RECORD_CLASS_DIR, DEL_YN) "
+                            "VALUES (:sc, :cc, :cname, :rdir, 0)",
+                            {"sc": sc, "cc": class_code, "cname": rdir[:50], "rdir": rdir[:100]},
+                        )
+                        self._insert_db_history(
+                            cur, sc, actor, "0", "MASTER_RECORD_CLASS",
+                            f"[Studio] INSERT RECORD_CLASS {sc}/{class_code}: {rdir}",
+                        )
+                        created_classes += 1
+
+                    # Check existing MASTER_RECORD_FILE by PK or (SITE_CODE, RECORD_CLASS_CODE, LOWER(RECORD_FILE_NAME))
+                    existing_rfc = None
+                    if rf_code is not None:
+                        cur.execute(
+                            "SELECT RECORD_FILE_CODE FROM MASTER_RECORD_FILE WHERE SITE_CODE = :sc AND RECORD_FILE_CODE = :rfc",
+                            {"sc": sc, "rfc": int(rf_code)},
+                        )
+                        r_hit = cur.fetchone()
+                        if r_hit:
+                            existing_rfc = int(r_hit[0])
+                    if existing_rfc is None:
+                        cur.execute(
+                            "SELECT RECORD_FILE_CODE FROM MASTER_RECORD_FILE "
+                            "WHERE SITE_CODE = :sc AND RECORD_CLASS_CODE = :cc AND LOWER(RECORD_FILE_NAME) = LOWER(:fn)",
+                            {"sc": sc, "cc": class_code, "fn": fname},
+                        )
+                        r_hit = cur.fetchone()
+                        if r_hit:
+                            existing_rfc = int(r_hit[0])
+
+                    if existing_rfc is not None:
+                        cur.execute(
+                            "UPDATE MASTER_RECORD_FILE SET RECORD_CLASS_CODE = :cc, RECORD_FILE_NAME = :fn, "
+                            "RECORD_FILE_DESC = :fdesc, RECORD_FILE_KIND = 0 "
+                            "WHERE SITE_CODE = :sc AND RECORD_FILE_CODE = :rfc",
+                            {
+                                "cc": class_code,
+                                "fn": fname[:50],
+                                "fdesc": desc,
+                                "sc": sc,
+                                "rfc": existing_rfc,
+                            },
+                        )
+                        self._insert_db_history(
+                            cur, sc, actor, "1", "MASTER_RECORD_FILE",
+                            f"[Studio] UPDATE RECORD_FILE {sc}/{existing_rfc} ({rdir}/{fname})",
+                        )
+                    else:
+                        cur.execute(
+                            "SELECT NVL(MAX(RECORD_FILE_CODE), 0) + 1 FROM MASTER_RECORD_FILE WHERE SITE_CODE = :sc",
+                            {"sc": sc},
+                        )
+                        next_rfc = int(cur.fetchone()[0])
+                        cur.execute(
+                            "INSERT INTO MASTER_RECORD_FILE("
+                            "RECORD_FILE_CODE, SITE_CODE, RECORD_FILE_KIND, RECORD_CLASS_CODE, "
+                            "RECORD_FILE_NAME, RECORD_FILE_DESC"
+                            ") VALUES (:rfc, :sc, 0, :cc, :fn, :fdesc)",
+                            {
+                                "rfc": next_rfc,
+                                "sc": sc,
+                                "cc": class_code,
+                                "fn": fname[:50],
+                                "fdesc": desc,
+                            },
+                        )
+                        self._insert_db_history(
+                            cur, sc, actor, "0", "MASTER_RECORD_FILE",
+                            f"[Studio] INSERT RECORD_FILE {sc}/{next_rfc} ({rdir}/{fname})",
+                        )
+                    upserted_files += 1
+
+            conn.commit()
+            self.clear_cache()
+            return {
+                "created_classes": created_classes,
+                "upserted_files": upserted_files,
+                "deleted_files": deleted_files,
+            }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def apply_holiday_changes(
+        self,
+        changes: List[Dict[str, Any]],
+        actor: str,
+    ) -> Dict[str, Any]:
+        """Atomically apply pending holiday inserts/updates/deletes to `MASTER_HOLIDAY` + `DATA_DB_HISTORY`."""
+        conn = self._connect_rw()
+        inserted = 0
+        updated = 0
+        deleted = 0
+        try:
+            with conn.cursor() as cur:
+                for ch in changes:
+                    sc = int(ch["site_code"])
+                    ymd = str(ch["holiday_date"]).strip()[:8]
+                    htype = int(str(ch.get("holiday_type") or "2").strip())
+                    desc = str(ch.get("holiday_desc") or "").strip()[:50]
+                    is_del = bool(ch.get("is_deleted"))
+
+                    if is_del:
+                        cur.execute(
+                            "DELETE FROM MASTER_HOLIDAY WHERE SITE_CODE = :sc AND HOLIDAY_DATE = :hd",
+                            {"sc": sc, "hd": ymd},
+                        )
+                        if cur.rowcount:
+                            deleted += int(cur.rowcount)
+                            self._insert_db_history(
+                                cur, sc, actor, "2", "MASTER_HOLIDAY",
+                                f"[Studio] DELETE HOLIDAY {sc}/{ymd}",
+                            )
+                        continue
+
+                    cur.execute(
+                        "SELECT COUNT(*) FROM MASTER_HOLIDAY WHERE SITE_CODE = :sc AND HOLIDAY_DATE = :hd",
+                        {"sc": sc, "hd": ymd},
+                    )
+                    exists = int(cur.fetchone()[0]) > 0
+                    if exists:
+                        cur.execute(
+                            "UPDATE MASTER_HOLIDAY SET HOLIDAY_DESC = :hdesc, HOLIDAY_TYPE = :htype "
+                            "WHERE SITE_CODE = :sc AND HOLIDAY_DATE = :hd",
+                            {"hdesc": desc, "htype": htype, "sc": sc, "hd": ymd},
+                        )
+                        updated += 1
+                        self._insert_db_history(
+                            cur, sc, actor, "1", "MASTER_HOLIDAY",
+                            f"[Studio] UPDATE HOLIDAY {sc}/{ymd} type={htype} desc={desc}",
+                        )
+                    else:
+                        cur.execute(
+                            "INSERT INTO MASTER_HOLIDAY(HOLIDAY_DATE, SITE_CODE, HOLIDAY_DESC, HOLIDAY_TYPE) "
+                            "VALUES (:hd, :sc, :hdesc, :htype)",
+                            {"hd": ymd, "sc": sc, "hdesc": desc, "htype": htype},
+                        )
+                        inserted += 1
+                        self._insert_db_history(
+                            cur, sc, actor, "0", "MASTER_HOLIDAY",
+                            f"[Studio] INSERT HOLIDAY {sc}/{ymd} type={htype} desc={desc}",
+                        )
+
+            conn.commit()
+            self.clear_cache()
+            return {"inserted": inserted, "updated": updated, "deleted": deleted}
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
 
 oracle_repo = OracleReadOnlyRepository()
