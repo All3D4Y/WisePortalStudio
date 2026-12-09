@@ -482,6 +482,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   const didConnectRef = useRef(false);
   const isReconnectingRef = useRef(false);
   const altPressedRef = useRef(false);
+  const lastSnappedPosRef = useRef<{ id: string; x: number; y: number } | null>(null);
   const spliceHoverRef = useRef<EdgeSpliceHoverState | null>(null);
   const pendingSpliceRef = useRef<{
     edgeId: string;
@@ -945,39 +946,49 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   // Intercept single regular node drag position changes for silky 60fps magnetic snap & alignment guide lines
   const handleNodesChange = useCallback(
     (changes: NodeChange[]) => {
-      if (isEditMode && !altPressedRef.current && !spliceHoverRef.current && changes.length === 1) {
+      if (isEditMode && changes.length === 1) {
         const ch = changes[0];
-        if (
-          ch.type === 'position' &&
-          ch.dragging === true &&
-          ch.position &&
-          !groupById.has(ch.id) &&
-          !nodeToGroupId.has(ch.id) &&
-          !lockedSet.has(ch.id)
-        ) {
-          const curRf = nodesRef.current.find((n) => n.id === ch.id);
-          const w = curRf?.measured?.width ?? DEFAULT_CARD_W;
-          const h = curRf?.measured?.height ?? DEFAULT_CARD_H;
-          const others: RectNode[] = [];
-          for (const rn of nodesRef.current) {
-            if (rn.id === ch.id || rn.type === 'wiseGroupFrame') continue;
-            others.push({
-              id: rn.id,
-              x: rn.position.x,
-              y: rn.position.y,
-              w: rn.measured?.width ?? DEFAULT_CARD_W,
-              h: rn.measured?.height ?? DEFAULT_CARD_H,
-            });
+        if (ch.type === 'position') {
+          if (
+            ch.dragging === true &&
+            ch.position &&
+            !altPressedRef.current &&
+            !spliceHoverRef.current &&
+            !groupById.has(ch.id) &&
+            !nodeToGroupId.has(ch.id) &&
+            !lockedSet.has(ch.id)
+          ) {
+            const curRf = nodesRef.current.find((n) => n.id === ch.id);
+            const w = curRf?.measured?.width ?? DEFAULT_CARD_W;
+            const h = curRf?.measured?.height ?? DEFAULT_CARD_H;
+            const others: RectNode[] = [];
+            for (const rn of nodesRef.current) {
+              if (rn.id === ch.id || rn.type === 'wiseGroupFrame') continue;
+              others.push({
+                id: rn.id,
+                x: rn.position.x,
+                y: rn.position.y,
+                w: rn.measured?.width ?? DEFAULT_CARD_W,
+                h: rn.measured?.height ?? DEFAULT_CARD_H,
+              });
+            }
+            const snapped = computeSnapPosition(
+              { id: ch.id, x: ch.position.x, y: ch.position.y, w, h },
+              others,
+              7
+            );
+            ch.position = { x: snapped.x, y: snapped.y };
+            lastSnappedPosRef.current = { id: ch.id, x: snapped.x, y: snapped.y };
+            setSnapGuides(snapped.guides);
+          } else if (ch.dragging === false) {
+            // Pin final drag-end position change to the exact last snapped pixel (prevents XYDrag raw-pointer jump!)
+            if (lastSnappedPosRef.current?.id === ch.id && ch.position) {
+              ch.position = { x: lastSnappedPosRef.current.x, y: lastSnappedPosRef.current.y };
+            }
+            setSnapGuides({});
+          } else if (ch.dragging === true) {
+            lastSnappedPosRef.current = null;
           }
-          const snapped = computeSnapPosition(
-            { id: ch.id, x: ch.position.x, y: ch.position.y, w, h },
-            others,
-            7
-          );
-          ch.position = { x: snapped.x, y: snapped.y };
-          setSnapGuides(snapped.guides);
-        } else if (ch.type === 'position' && ch.dragging === false) {
-          setSnapGuides({});
         }
       }
       onNodesChange(changes);
@@ -1012,8 +1023,9 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         if (!nextVis || !model) continue;
         const toX = Math.round(nextVis.x / SCALE_X);
         const toY = Math.round(nextVis.y / SCALE_Y);
+        visualPosRef.current[it.id] = { x: nextVis.x, y: nextVis.y };
+        lastModelCoordsRef.current[it.id] = { x: toX, y: toY };
         if (toX === model.x && toY === model.y) continue;
-        visualPosRef.current[it.id] = { x: toX * SCALE_X, y: toY * SCALE_Y };
         moves.push({ key: it.id, from: { x: model.x, y: model.y }, to: { x: toX, y: toY } });
       }
       if (moves.length > 0) {
@@ -1424,6 +1436,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     (list: Node[]) => {
       if (!isEditMode || list.length === 0) return;
       isDraggingRef.current = true;
+      lastSnappedPosRef.current = null;
       const next: typeof dragStartRef.current = {};
 
       for (const dn of list) {
@@ -1678,6 +1691,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     (list: Node[]) => {
       isDraggingRef.current = false;
       setSnapGuides({});
+      const snappedDrop = lastSnappedPosRef.current;
+      lastSnappedPosRef.current = null;
       const armedSplice = spliceHoverRef.current?.phase === 'armed' ? { ...spliceHoverRef.current } : null;
       clearSpliceHover();
 
@@ -1695,7 +1710,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         if (mem && Number.isFinite(dn.position.x) && Number.isFinite(dn.position.y)) {
           const toX = Math.round(dn.position.x / SCALE_X);
           const toY = Math.round(dn.position.y / SCALE_Y);
-          visualPosRef.current[mem.key] = { x: toX * SCALE_X, y: toY * SCALE_Y };
+          visualPosRef.current[mem.key] = { x: dn.position.x, y: dn.position.y };
+          lastModelCoordsRef.current[mem.key] = { x: toX, y: toY };
           onSpliceNodeOnEdge(
             armedSplice.edgeId,
             mem.key,
@@ -1706,16 +1722,19 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         }
       }
       const moves: Array<{ key: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [];
+      const pinnedVisualUpdates = new Map<string, { x: number; y: number }>();
       const seenKeys = new Set<string>();
       let movedGroupName: string | undefined;
 
       for (const dn of list) {
-        if (!Number.isFinite(dn.position.x) || !Number.isFinite(dn.position.y)) continue;
+        const effectiveX = snappedDrop && snappedDrop.id === dn.id ? snappedDrop.x : dn.position.x;
+        const effectiveY = snappedDrop && snappedDrop.id === dn.id ? snappedDrop.y : dn.position.y;
+        if (!Number.isFinite(effectiveX) || !Number.isFinite(effectiveY)) continue;
         const start = dragStartRef.current[dn.id];
         if (!start) continue;
-        const dxFlow = dn.position.x - start.flowX;
-        const dyFlow = dn.position.y - start.flowY;
-        if (!Number.isFinite(dxFlow) || !Number.isFinite(dyFlow) || Math.hypot(dxFlow, dyFlow) < 3) continue;
+        const dxFlow = effectiveX - start.flowX;
+        const dyFlow = effectiveY - start.flowY;
+        if (!Number.isFinite(dxFlow) || !Number.isFinite(dyFlow) || Math.hypot(dxFlow, dyFlow) < 1) continue;
 
         if (start.groupId) {
           const grp = groupById.get(start.groupId);
@@ -1724,28 +1743,44 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           for (const mem of start.members) {
             if (seenKeys.has(mem.key) || lockedSet.has(mem.key)) continue;
             seenKeys.add(mem.key);
-            const toX = Math.round((mem.visX + dxFlow) / SCALE_X);
-            const toY = Math.round((mem.visY + dyFlow) / SCALE_Y);
-            visualPosRef.current[mem.key] = { x: toX * SCALE_X, y: toY * SCALE_Y };
+            const nextVisX = mem.visX + dxFlow;
+            const nextVisY = mem.visY + dyFlow;
+            const toX = Math.round(nextVisX / SCALE_X);
+            const toY = Math.round(nextVisY / SCALE_Y);
+            visualPosRef.current[mem.key] = { x: nextVisX, y: nextVisY };
+            lastModelCoordsRef.current[mem.key] = { x: toX, y: toY };
             moves.push({ key: mem.key, from: { x: mem.modelX, y: mem.modelY }, to: { x: toX, y: toY } });
           }
         } else {
           const mem = start.members[0];
           if (!mem || seenKeys.has(mem.key) || lockedSet.has(mem.key)) continue;
           seenKeys.add(mem.key);
-          const toX = Math.round(dn.position.x / SCALE_X);
-          const toY = Math.round(dn.position.y / SCALE_Y);
-          visualPosRef.current[mem.key] = { x: toX * SCALE_X, y: toY * SCALE_Y };
-          moves.push({ key: mem.key, from: { x: mem.modelX, y: mem.modelY }, to: { x: toX, y: toY } });
+          const toX = Math.round(effectiveX / SCALE_X);
+          const toY = Math.round(effectiveY / SCALE_Y);
+          // Preserve the EXACT snapped visual pixel (zero XYDrag raw-pointer jump & zero SCALE_X/Y rounding drift!)
+          visualPosRef.current[mem.key] = { x: effectiveX, y: effectiveY };
+          lastModelCoordsRef.current[mem.key] = { x: toX, y: toY };
+          pinnedVisualUpdates.set(mem.key, { x: effectiveX, y: effectiveY });
+          if (toX !== mem.modelX || toY !== mem.modelY) {
+            moves.push({ key: mem.key, from: { x: mem.modelX, y: mem.modelY }, to: { x: toX, y: toY } });
+          }
         }
       }
       dragStartRef.current = {};
+      if (pinnedVisualUpdates.size > 0) {
+        setNodes((prev) =>
+          prev.map((rn) => {
+            const p = pinnedVisualUpdates.get(rn.id);
+            return p ? { ...rn, position: p } : rn;
+          })
+        );
+      }
       if (moves.length > 0) {
         const lbl = list.length === 1 && movedGroupName ? `그룹 이동 (${movedGroupName})` : undefined;
         onMoveNodes(moves, lbl);
       }
     },
-    [isEditMode, groupById, lockedSet, clearSpliceHover, onSpliceNodeOnEdge, onMoveNodes]
+    [isEditMode, groupById, lockedSet, clearSpliceHover, onSpliceNodeOnEdge, onMoveNodes, setNodes]
   );
 
   const handleNodeDragStart = useCallback(
