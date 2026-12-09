@@ -41,6 +41,9 @@ interface NodeInspectorProps {
   compiledFormVxml: string | null;
   masters: EditorMasterPickers;
   readOnly?: boolean;
+  width?: number;
+  onResizeStart?: (e: React.MouseEvent) => void;
+  onResizeReset?: () => void;
   groupBackBanner?: { groupName: string; onBack: () => void };
   onUpdateNode: (nodeKey: string, nextNode: ScenarioNodeDto, label?: string) => void;
   onDuplicateNode: (nodeKey: string) => void;
@@ -89,6 +92,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   compiledFormVxml,
   masters,
   readOnly = false,
+  width = 308,
+  onResizeStart,
+  onResizeReset,
   groupBackBanner,
   onUpdateNode,
   onDuplicateNode,
@@ -297,16 +303,28 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         top: 0,
         right: 0,
         bottom: 0,
-        width: 'min(370px, 100%)',
+        width: `min(${width}px, 100%)`,
         zIndex: 25,
         display: 'flex',
         flexDirection: 'column',
         background: 'var(--surface)',
         borderLeft: '1px solid var(--border)',
         boxShadow: 'var(--shadow-modal)',
-        overflow: 'hidden',
+        overflow: 'visible',
       }}
     >
+      {onResizeStart && (
+        <div
+          className="wise-resize-handle is-left"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="속성창 너비 조절"
+          title="드래그하여 너비 조절 (더블클릭으로 기본 폭 복원)"
+          onMouseDown={onResizeStart}
+          onDoubleClick={onResizeReset}
+        />
+      )}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       {/* Optional Group Drill-In Back Bar */}
       {groupBackBanner && (
         <div
@@ -1371,6 +1389,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           }}
         />
       )}
+      </div>
     </aside>
   );
 };

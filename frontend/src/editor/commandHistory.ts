@@ -47,6 +47,35 @@ export interface EditorClipboard {
   nodes: ScenarioNodeDto[];
   edges: ScenarioEdgeDto[];
   groupName?: string;
+  sourceFileName?: string;
+}
+
+const CLIPBOARD_STORAGE_KEY = 'wise_ivr_editor_clipboard_v1';
+const CLIPBOARD_EVENT_NAME = 'wise-editor-clipboard-updated';
+
+function readPersistedClipboard(): EditorClipboard | null {
+  try {
+    const raw = window.localStorage.getItem(CLIPBOARD_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as EditorClipboard;
+    if (!parsed || !Array.isArray(parsed.nodes) || parsed.nodes.length === 0) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedClipboard(clip: EditorClipboard | null): void {
+  try {
+    if (!clip || clip.nodes.length === 0) {
+      window.localStorage.removeItem(CLIPBOARD_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(CLIPBOARD_STORAGE_KEY, JSON.stringify(clip));
+    }
+    window.dispatchEvent(new Event(CLIPBOARD_EVENT_NAME));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 function deepClone<T>(v: T): T {
@@ -779,8 +808,22 @@ export function useScenarioEditor(detail: ScenarioDetailDto | null, loadToken = 
       ? { present: detailToGraphState(detail), undoStack: [], redoStack: [], savedIndex: 0 }
       : null
   );
-  const [clipboard, setClipboard] = useState<EditorClipboard | null>(null);
+  const [clipboard, setClipboard] = useState<EditorClipboard | null>(() => readPersistedClipboard());
   const baselineRef = useRef<EditorGraphState | null>(null);
+
+  // Sync cross-scenario & cross-tab clipboard automatically
+  useEffect(() => {
+    const sync = () => setClipboard(readPersistedClipboard());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === CLIPBOARD_STORAGE_KEY) sync();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener(CLIPBOARD_EVENT_NAME, sync);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(CLIPBOARD_EVENT_NAME, sync);
+    };
+  }, []);
 
   useEffect(() => {
     if (!detail) {
@@ -870,14 +913,21 @@ export function useScenarioEditor(detail: ScenarioDetailDto | null, loadToken = 
   }, []);
 
   const copyNodes = useCallback(
-    (keys: string[], groupName?: string): number => {
+    (keys: string[], groupName?: string, sourceFileName?: string): number => {
       if (!bundle || keys.length === 0) return 0;
       const keySet = new Set(keys);
       const picked = bundle.present.nodes.filter((n) => keySet.has(n.key) && n.tablekind !== 0);
       if (picked.length === 0) return 0;
       const pickedSet = new Set(picked.map((n) => n.key));
       const internalEdges = bundle.present.edges.filter((e) => pickedSet.has(e.source) && pickedSet.has(e.target));
-      setClipboard({ nodes: deepClone(picked), edges: deepClone(internalEdges), groupName });
+      const nextClip: EditorClipboard = {
+        nodes: deepClone(picked),
+        edges: deepClone(internalEdges),
+        groupName,
+        sourceFileName,
+      };
+      setClipboard(nextClip);
+      writePersistedClipboard(nextClip);
       return picked.length;
     },
     [bundle]

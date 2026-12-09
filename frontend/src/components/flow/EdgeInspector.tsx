@@ -9,6 +9,9 @@ interface EdgeInspectorProps {
   allNodes: ScenarioNodeDto[];
   dnisList: string[];
   readOnly?: boolean;
+  width?: number;
+  onResizeStart?: (e: React.MouseEvent) => void;
+  onResizeReset?: () => void;
   internalGroupName?: string | null;
   onUpdate: (edgeId: string, patch: Partial<ScenarioEdgeDto>, label?: string) => void;
   onDelete: (edgeId: string) => void;
@@ -21,6 +24,9 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
   allNodes,
   dnisList,
   readOnly = false,
+  width = 308,
+  onResizeStart,
+  onResizeReset,
   internalGroupName = null,
   onUpdate,
   onDelete,
@@ -79,16 +85,28 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
         top: 0,
         right: 0,
         bottom: 0,
-        width: 'min(350px, 100%)',
+        width: `min(${width}px, 100%)`,
         zIndex: 26,
         display: 'flex',
         flexDirection: 'column',
         background: 'var(--surface)',
         borderLeft: '1px solid var(--border)',
         boxShadow: 'var(--shadow-modal)',
-        overflow: 'hidden',
+        overflow: 'visible',
       }}
     >
+      {onResizeStart && (
+        <div
+          className="wise-resize-handle is-left"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="속성창 너비 조절"
+          title="드래그하여 너비 조절 (더블클릭으로 기본 폭 복원)"
+          onMouseDown={onResizeStart}
+          onDoubleClick={onResizeReset}
+        />
+      )}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <div
         style={{
           padding: '12px 14px',
@@ -410,6 +428,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
             />
           </section>
         )}
+      </div>
       </div>
     </aside>
   );

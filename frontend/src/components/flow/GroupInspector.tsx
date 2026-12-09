@@ -35,6 +35,9 @@ interface GroupInspectorProps {
   compiledForms: Record<string, string>;
   masters: EditorMasterPickers;
   readOnly?: boolean;
+  width?: number;
+  onResizeStart?: (e: React.MouseEvent) => void;
+  onResizeReset?: () => void;
   initialMemberKey?: string | null;
   onToggleCollapse?: (groupId: string) => void;
   onRenameGroup: (groupId: string, name: string) => void;
@@ -63,6 +66,9 @@ export const GroupInspector: React.FC<GroupInspectorProps> = ({
   compiledForms,
   masters,
   readOnly = false,
+  width = 308,
+  onResizeStart,
+  onResizeReset,
   initialMemberKey = null,
   onToggleCollapse,
   onRenameGroup,
@@ -158,6 +164,9 @@ export const GroupInspector: React.FC<GroupInspectorProps> = ({
         compiledFormVxml={compiledForms[activeMember.key] || null}
         masters={masters}
         readOnly={readOnly}
+        width={width}
+        onResizeStart={onResizeStart}
+        onResizeReset={onResizeReset}
         groupBackBanner={{ groupName: group.name, onBack: () => setActiveMemberKey(null) }}
         onUpdateNode={onUpdateNode}
         onDuplicateNode={() => {}}
@@ -182,16 +191,28 @@ export const GroupInspector: React.FC<GroupInspectorProps> = ({
         top: 0,
         right: 0,
         bottom: 0,
-        width: 'min(370px, 100%)',
+        width: `min(${width}px, 100%)`,
         zIndex: 25,
         display: 'flex',
         flexDirection: 'column',
         background: 'var(--surface)',
         borderLeft: '1px solid var(--border)',
         boxShadow: 'var(--shadow-modal)',
-        overflow: 'hidden',
+        overflow: 'visible',
       }}
     >
+      {onResizeStart && (
+        <div
+          className="wise-resize-handle is-left"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="속성창 너비 조절"
+          title="드래그하여 너비 조절 (더블클릭으로 기본 폭 복원)"
+          onMouseDown={onResizeStart}
+          onDoubleClick={onResizeReset}
+        />
+      )}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       {/* Header */}
       <div
         style={{
@@ -603,6 +624,7 @@ export const GroupInspector: React.FC<GroupInspectorProps> = ({
             </div>
           )}
         </div>
+      </div>
       </div>
     </aside>
   );

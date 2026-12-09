@@ -252,6 +252,7 @@ interface ScenarioCanvasInnerProps {
   canUndo: boolean;
   canRedo: boolean;
   inspectorOpen: boolean;
+  inspectorWidth?: number;
   graph: EditorGraphState;
   presets: ScenarioPresetDto[];
   dnisList?: string[];
@@ -403,6 +404,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   canUndo,
   canRedo,
   inspectorOpen,
+  inspectorWidth = 308,
   graph,
   presets,
   dnisList = [],
@@ -1208,6 +1210,44 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
 
       if (!isEditMode || isEditableInput(e.target)) return;
 
+      if (mod && key === 's') {
+        e.preventDefault();
+        if (isDirty && !savingDraft) {
+          onRequestSave();
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        let selKeys = getSelectedRegularNodeKeys();
+        if (selKeys.length === 0 && selectedGroupId) {
+          const grp = groupById.get(selectedGroupId);
+          if (grp && !grp.nodeKeys.some((k) => lockedSet.has(k))) {
+            selKeys = grp.nodeKeys;
+          }
+        }
+        selKeys = selKeys.filter((k) => !lockedSet.has(k));
+        if (selKeys.length > 0) {
+          e.preventDefault();
+          const step = e.shiftKey ? 10 : 1;
+          const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+          const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+          const moves: Array<{ key: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [];
+          for (const k of selKeys) {
+            const node = graph.nodes.find((n) => n.key === k);
+            if (!node) continue;
+            const toX = node.x + dx;
+            const toY = node.y + dy;
+            visualPosRef.current[k] = { x: toX * SCALE_X, y: toY * SCALE_Y };
+            moves.push({ key: k, from: { x: node.x, y: node.y }, to: { x: toX, y: toY } });
+          }
+          if (moves.length > 0) {
+            onMoveNodes(moves, '미세 이동');
+          }
+        }
+        return;
+      }
+
       if (mod && key === 'z' && !e.shiftKey) {
         e.preventDefault();
         onUndo();
@@ -1270,6 +1310,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     isEditMode,
+    isDirty,
+    savingDraft,
     inlineEdgeTarget,
     contextMenu,
     searchOpen,
@@ -1278,7 +1320,11 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     selectedEdgeId,
     multiSelectedIds,
     hasClipboard,
+    lockedSet,
+    graph.nodes,
     getSelectedRegularNodeKeys,
+    onRequestSave,
+    onMoveNodes,
     onSelectNode,
     onSelectGroup,
     onSelectEdge,
@@ -1782,8 +1828,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     }
   };
 
-  // Shift top-right controls left when an Inspector drawer is open inside <main>
-  const rightOverlayInset = inspectorOpen ? 382 : 12;
+  // Shift top-right controls left dynamically as the resizable Inspector drawer opens/resizes
+  const rightOverlayInset = inspectorOpen ? inspectorWidth + 12 : 12;
 
   return (
     <div

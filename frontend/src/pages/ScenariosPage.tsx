@@ -129,6 +129,22 @@ const SERVER_OPTIONS = [
   { code: 2, label: 'IVR#TEST' },
 ];
 
+const TREE_WIDTH_STORAGE_KEY = 'wise_ivr_tree_width_v1';
+const INSPECTOR_WIDTH_STORAGE_KEY = 'wise_ivr_inspector_width_v1';
+const DEFAULT_TREE_WIDTH = 244;
+const DEFAULT_INSPECTOR_WIDTH = 308;
+
+function readStoredWidth(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = window.localStorage.getItem(key);
+    const num = Number(raw);
+    if (Number.isFinite(num) && num >= min && num <= max) return Math.round(num);
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
 const DiffCodeView: React.FC<{ text: string }> = ({ text }) => {
   const lines = text.split('\n');
   return (
@@ -174,6 +190,13 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   const [tree, setTree] = useState<ScenarioTreeResponse | null>(null);
   const [search, setSearch] = useState('');
   const [treeCollapsed, setTreeCollapsed] = useState(false);
+  const [treeWidth, setTreeWidth] = useState<number>(() =>
+    readStoredWidth(TREE_WIDTH_STORAGE_KEY, DEFAULT_TREE_WIDTH, 185, 480)
+  );
+  const [inspectorWidth, setInspectorWidth] = useState<number>(() =>
+    readStoredWidth(INSPECTOR_WIDTH_STORAGE_KEY, DEFAULT_INSPECTOR_WIDTH, 250, 620)
+  );
+  const [resizingPanel, setResizingPanel] = useState<'tree' | 'inspector' | null>(null);
   const [expandedSites, setExpandedSites] = useState<Record<number, boolean>>({});
   const [loadingTree, setLoadingTree] = useState(false);
 
@@ -290,6 +313,75 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   const [rawSvcCodes, setRawSvcCodes] = useState<Array<Record<string, unknown>>>([]);
 
   const moreMenuRef = useRef<HTMLDivElement>(null);
+  const mainAreaRef = useRef<HTMLElement>(null);
+
+  // Persist resizable panel widths
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(TREE_WIDTH_STORAGE_KEY, String(treeWidth));
+    } catch {
+      // ignore
+    }
+  }, [treeWidth]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(INSPECTOR_WIDTH_STORAGE_KEY, String(inspectorWidth));
+    } catch {
+      // ignore
+    }
+  }, [inspectorWidth]);
+
+  const startTreeResize = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = treeWidth;
+      setResizingPanel('tree');
+      document.body.classList.add('is-resizing-panel');
+      const onMove = (ev: MouseEvent) => {
+        const next = Math.max(185, Math.min(480, Math.round(startW + (ev.clientX - startX))));
+        setTreeWidth(next);
+      };
+      const onUp = () => {
+        setResizingPanel(null);
+        document.body.classList.remove('is-resizing-panel');
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    [treeWidth]
+  );
+
+  const startInspectorResize = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = inspectorWidth;
+      const maxAllowed = Math.min(620, Math.max(300, (mainAreaRef.current?.clientWidth ?? 900) - 140));
+      setResizingPanel('inspector');
+      document.body.classList.add('is-resizing-panel');
+      const onMove = (ev: MouseEvent) => {
+        // Dragging the LEFT edge leftwards increases the right inspector's width
+        const next = Math.max(250, Math.min(maxAllowed, Math.round(startW - (ev.clientX - startX))));
+        setInspectorWidth(next);
+      };
+      const onUp = () => {
+        setResizingPanel(null);
+        document.body.classList.remove('is-resizing-panel');
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    [inspectorWidth]
+  );
+
+  const resetTreeWidth = useCallback(() => setTreeWidth(DEFAULT_TREE_WIDTH), []);
+  const resetInspectorWidth = useCallback(() => setInspectorWidth(DEFAULT_INSPECTOR_WIDTH), []);
 
   // Close top popover on outside click
   useEffect(() => {
@@ -908,10 +1000,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
   const handleCopyNodes = useCallback(
     (nodeKeys: string[]) => {
-      const cnt = editor.copyNodes(nodeKeys);
-      if (cnt > 0) toast.push('ok', `노드 ${cnt}개 복사됨 (Ctrl+V로 붙여넣기)`);
+      const cnt = editor.copyNodes(nodeKeys, undefined, detail?.file_name);
+      if (cnt > 0) toast.push('ok', `노드 ${cnt}개 복사됨 (다른 시나리오에서도 Ctrl+V 가능)`);
     },
-    [editor, toast]
+    [editor, detail?.file_name, toast]
   );
 
   const handlePasteAt = useCallback(
@@ -935,6 +1027,11 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         };
       }
 
+      const srcOrigin =
+        editor.clipboard.sourceFileName && editor.clipboard.sourceFileName !== detail?.file_name
+          ? ` (출처: ${editor.clipboard.sourceFileName})`
+          : '';
+
       editor.execute(
         new InsertNodesBatchCommand(
           batch.nodes,
@@ -947,14 +1044,14 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       if (pastedGroup) {
         setSelectedNodeKey(null);
         setSelectedGroupId(pastedGroup.id);
-        toast.push('ok', `그룹 "${pastedGroup.name}" 붙여넣기 완료`);
+        toast.push('ok', `그룹 "${pastedGroup.name}" 붙여넣기 완료${srcOrigin}`);
       } else {
         setSelectedGroupId(null);
         setSelectedNodeKey(batch.nodes[0].key);
-        toast.push('ok', `노드 ${batch.nodes.length}개 붙여넣기 완료`);
+        toast.push('ok', `노드 ${batch.nodes.length}개 붙여넣기 완료${srcOrigin}`);
       }
     },
-    [editor, isEditMode, toast]
+    [editor, detail?.file_name, isEditMode, toast]
   );
 
   const handleDeleteNodes = useCallback(
@@ -1064,10 +1161,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       if (!editor.graph) return;
       const grp = editor.graph.groups.find((g) => g.id === groupId);
       if (!grp) return;
-      const cnt = editor.copyNodes(grp.nodeKeys, grp.name);
-      if (cnt > 0) toast.push('ok', `그룹 "${grp.name}" (${cnt}노드) 복사됨 (Ctrl+V로 붙여넣기)`);
+      const cnt = editor.copyNodes(grp.nodeKeys, grp.name, detail?.file_name);
+      if (cnt > 0) toast.push('ok', `그룹 "${grp.name}" (${cnt}노드) 복사됨 (다른 시나리오에서도 Ctrl+V 가능)`);
     },
-    [editor, toast]
+    [editor, detail?.file_name, toast]
   );
 
   const handleDeleteGroup = useCallback(
@@ -2018,15 +2115,26 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           <aside
             onContextMenu={(e) => e.preventDefault()}
             style={{
-              width: 244,
+              width: treeWidth,
               flexShrink: 0,
+              position: 'relative',
               borderRight: '1px solid var(--border)',
               background: 'var(--surface)',
               display: 'flex',
               flexDirection: 'column',
-              overflow: 'hidden',
+              overflow: 'visible',
             }}
           >
+            <div
+              className={`wise-resize-handle is-right ${resizingPanel === 'tree' ? 'is-active' : ''}`}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="시나리오 목록 너비 조절"
+              title="드래그하여 너비 조절 (더블클릭으로 기본 폭 복원)"
+              onMouseDown={startTreeResize}
+              onDoubleClick={resetTreeWidth}
+            />
+            <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <div style={{ padding: 10, borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 7 }}>
               <form
                 onSubmit={(e) => {
@@ -2293,11 +2401,12 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                 );
               })}
             </div>
+            </div>
           </aside>
         )}
 
         {/* Center Workspace */}
-        <main style={{ flex: 1, minWidth: 0, position: 'relative', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <main ref={mainAreaRef} style={{ flex: 1, minWidth: 0, position: 'relative', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           {loadingDetail && (
             <div
               style={{
@@ -2340,6 +2449,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               canUndo={editor.canUndo}
               canRedo={editor.canRedo}
               inspectorOpen={Boolean((selectedNode && !selectedGroup) || selectedGroup || selectedEdge)}
+              inspectorWidth={inspectorWidth}
               graph={graph}
               presets={presets}
               dnisList={siteDnisList}
@@ -2477,6 +2587,9 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               compiledFormVxml={detail.compiled_forms[selectedNode.key] || null}
               masters={siteMasters}
               readOnly={!isEditMode}
+              width={inspectorWidth}
+              onResizeStart={startInspectorResize}
+              onResizeReset={resetInspectorWidth}
               onUpdateNode={handleUpdateNode}
               onDuplicateNode={(k) => handleDuplicateNodes([k])}
               onDeleteNode={(k) => handleDeleteNodes([k])}
@@ -2514,6 +2627,9 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               compiledForms={detail.compiled_forms}
               masters={siteMasters}
               readOnly={!isEditMode}
+              width={inspectorWidth}
+              onResizeStart={startInspectorResize}
+              onResizeReset={resetInspectorWidth}
               initialMemberKey={selectedGroupMemberKey}
               onToggleCollapse={handleToggleGroupCollapse}
               onRenameGroup={handleRenameGroup}
@@ -2553,6 +2669,9 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               allNodes={graph.nodes}
               dnisList={siteDnisList}
               readOnly={!isEditMode}
+              width={inspectorWidth}
+              onResizeStart={startInspectorResize}
+              onResizeReset={resetInspectorWidth}
               internalGroupName={selectedEdgeInternalGroup?.name || null}
               onUpdate={handleUpdateEdge}
               onDelete={handleDeleteEdge}
