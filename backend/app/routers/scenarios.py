@@ -98,6 +98,7 @@ class LocalSaveDraftRequest(BaseModel):
     edges: List[Dict[str, Any]]
     start_err_defaults: Optional[Dict[str, str]] = None
     groups: List[Dict[str, Any]] = Field(default_factory=list)
+    locked_node_keys: List[str] = Field(default_factory=list)
 
 
 class LocalGroupCreateRequest(BaseModel):
@@ -235,6 +236,7 @@ def save_local_draft(
                 "start_err_defaults": payload.start_err_defaults,
             },
             groups=payload.groups,
+            locked_node_keys=payload.locked_node_keys,
             server_code=payload.server_code,
             actor=user.username,
         )

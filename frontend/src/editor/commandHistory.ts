@@ -32,6 +32,7 @@ export interface EditorGraphState {
   nodes: ScenarioNodeDto[];
   edges: ScenarioEdgeDto[];
   groups: ScenarioGroupMeta[];
+  lockedNodeKeys: string[];
   warnings: ValidationWarningDto[];
   start_err_defaults: Record<string, string>;
 }
@@ -56,15 +57,17 @@ function finalizeState(
   base: EditorGraphState,
   nodes: ScenarioNodeDto[],
   edges: ScenarioEdgeDto[],
-  extras?: Partial<Pick<EditorGraphState, 'scenario_flow' | 'start_err_defaults' | 'groups'>>
+  extras?: Partial<Pick<EditorGraphState, 'scenario_flow' | 'start_err_defaults' | 'groups' | 'lockedNodeKeys'>>
 ): EditorGraphState {
   const { nodes: validatedNodes, warnings } = recomputeGraphValidation(nodes, edges, base.start_key);
   const keySet = new Set(validatedNodes.map((n) => n.key));
   const rawGroups = extras?.groups ?? base.groups;
-  // Prune deleted keys from groups and drop groups with < 1 valid member
+  // Prune deleted keys from groups and drop groups with < 2 valid members
   const cleanGroups = rawGroups
     .map((g) => ({ ...g, nodeKeys: g.nodeKeys.filter((k) => keySet.has(k)) }))
     .filter((g) => g.nodeKeys.length >= 2);
+  const rawLocked = extras?.lockedNodeKeys ?? base.lockedNodeKeys ?? [];
+  const cleanLocked = Array.from(new Set(rawLocked.filter((k) => keySet.has(k))));
 
   return {
     ...base,
@@ -72,6 +75,7 @@ function finalizeState(
     nodes: validatedNodes,
     edges,
     groups: cleanGroups,
+    lockedNodeKeys: cleanLocked,
     warnings,
   };
 }
@@ -369,6 +373,112 @@ export class InsertNodeOnEdgeCommand implements EditorCommand {
   }
 }
 
+/**
+ * Atomic drag-and-drop splice of an EXISTING node N onto an edge (A -> B):
+ *   - Moves N to its dropped coordinates
+ *   - Replaces A -> B with A -> N (preserving original branch condition/label) + N -> B
+ * 100% Undoable back to N's previous position and the exact original edge A -> B.
+ */
+export class SpliceExistingNodeOnEdgeCommand implements EditorCommand {
+  readonly label: string;
+  private readonly originalEdgeId: string;
+  private readonly nodeKey: string;
+  private readonly fromPos: { x: number; y: number };
+  private readonly toPos: { x: number; y: number };
+  private readonly incomingEdge: ScenarioEdgeDto;
+  private readonly outgoingEdge: ScenarioEdgeDto | null;
+  private snapshotOriginal: { index: number; edge: ScenarioEdgeDto } | null = null;
+
+  constructor(
+    originalEdgeId: string,
+    nodeKey: string,
+    nodeLabel: string,
+    fromPos: { x: number; y: number },
+    toPos: { x: number; y: number },
+    incomingEdge: ScenarioEdgeDto,
+    outgoingEdge: ScenarioEdgeDto | null
+  ) {
+    this.originalEdgeId = originalEdgeId;
+    this.nodeKey = nodeKey;
+    this.fromPos = { ...fromPos };
+    this.toPos = { ...toPos };
+    this.incomingEdge = deepClone(incomingEdge);
+    this.outgoingEdge = outgoingEdge ? deepClone(outgoingEdge) : null;
+    this.label = `연결선 사이에 [${nodeKey}] ${nodeLabel} 삽입`;
+  }
+
+  execute(state: EditorGraphState): EditorGraphState {
+    const idx = state.edges.findIndex((e) => e.id === this.originalEdgeId);
+    if (idx < 0) return state;
+    this.snapshotOriginal = { index: idx, edge: deepClone(state.edges[idx]) };
+    const nextNodes = state.nodes.map((n) =>
+      n.key === this.nodeKey ? { ...n, x: Math.round(this.toPos.x), y: Math.round(this.toPos.y) } : n
+    );
+    const nextEdges = [...state.edges];
+    const replacement = this.outgoingEdge
+      ? [deepClone(this.incomingEdge), deepClone(this.outgoingEdge)]
+      : [deepClone(this.incomingEdge)];
+    nextEdges.splice(idx, 1, ...replacement);
+    return finalizeState(state, nextNodes, nextEdges);
+  }
+
+  undo(state: EditorGraphState): EditorGraphState {
+    const nextNodes = state.nodes.map((n) =>
+      n.key === this.nodeKey ? { ...n, x: Math.round(this.fromPos.x), y: Math.round(this.fromPos.y) } : n
+    );
+    const rmIds = new Set<string>([this.incomingEdge.id]);
+    if (this.outgoingEdge) rmIds.add(this.outgoingEdge.id);
+    const nextEdges = state.edges.filter((e) => !rmIds.has(e.id));
+    if (this.snapshotOriginal) {
+      const pos = Math.min(this.snapshotOriginal.index, nextEdges.length);
+      nextEdges.splice(pos, 0, deepClone(this.snapshotOriginal.edge));
+    }
+    return finalizeState(state, nextNodes, nextEdges);
+  }
+}
+
+/**
+ * Atomic Position Lock / Unlock command for single node, multi-selection, or whole group.
+ */
+export class ToggleNodeLockCommand implements EditorCommand {
+  readonly label: string;
+  private readonly keys: string[];
+  private readonly lock: boolean;
+  private prevLocked: string[] = [];
+
+  constructor(keys: string[], lock: boolean, label?: string) {
+    this.keys = Array.from(new Set(keys));
+    this.lock = lock;
+    this.label =
+      label ||
+      (this.keys.length === 1
+        ? `노드 [#${this.keys[0]}] 위치 ${lock ? '잠금' : '잠금 해제'}`
+        : `노드 ${this.keys.length}개 위치 ${lock ? '잠금' : '잠금 해제'}`);
+  }
+
+  execute(state: EditorGraphState): EditorGraphState {
+    this.prevLocked = [...(state.lockedNodeKeys || [])];
+    const set = new Set(this.prevLocked);
+    if (this.lock) {
+      for (const k of this.keys) set.add(k);
+    } else {
+      for (const k of this.keys) set.delete(k);
+    }
+    const nextLocked = Array.from(set);
+    if (
+      nextLocked.length === this.prevLocked.length &&
+      nextLocked.every((k, i) => k === this.prevLocked[i])
+    ) {
+      return state;
+    }
+    return { ...state, lockedNodeKeys: nextLocked };
+  }
+
+  undo(state: EditorGraphState): EditorGraphState {
+    return { ...state, lockedNodeKeys: [...this.prevLocked] };
+  }
+}
+
 export class InsertNodesBatchCommand implements EditorCommand {
   readonly label: string;
   readonly insertedKeys: string[];
@@ -547,6 +657,7 @@ export class ReplaceGraphSnapshotCommand implements EditorCommand {
       scenario_flow: this.nextState.scenario_flow,
       start_err_defaults: deepClone(this.nextState.start_err_defaults),
       groups: deepClone(this.nextState.groups || []),
+      lockedNodeKeys: [...(this.nextState.lockedNodeKeys || [])],
     });
   }
 
@@ -656,6 +767,7 @@ function detailToGraphState(d: ScenarioDetailDto): EditorGraphState {
     nodes: deepClone(d.nodes),
     edges: deepClone(d.edges),
     groups: deepClone(d.groups || []),
+    lockedNodeKeys: [...(d.locked_node_keys || [])],
     warnings: deepClone(d.warnings),
     start_err_defaults: { ...(d.start_err_defaults || {}) },
   };

@@ -72,6 +72,8 @@ import {
   instantiatePresetBatch,
   MoveNodesCommand,
   ReplaceGraphSnapshotCommand,
+  SpliceExistingNodeOnEdgeCommand,
+  ToggleNodeLockCommand,
   UngroupAndMutateCommand,
   UngroupNodesCommand,
   UpdateEdgeCommand,
@@ -466,6 +468,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         edges: editor.graph.edges,
         start_err_defaults: editor.graph.start_err_defaults,
         groups: editor.graph.groups,
+        locked_node_keys: editor.graph.lockedNodeKeys,
       });
       // Update metadata without resetting Undo/Redo history!
       setDetail((prev) =>
@@ -477,6 +480,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               compiled_forms: saved.compiled_forms,
               has_local_draft: true,
               groups: saved.groups,
+              locked_node_keys: saved.locked_node_keys,
             }
           : saved
       );
@@ -628,6 +632,84 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       setSelectedEdgeId(null);
       setSelectedNodeKey(nextKey);
       toast.push('ok', `선 중간에 [${nextKey}] ${newNode.kind_label} 삽입 완료`);
+    },
+    [editor, isEditMode, toast]
+  );
+
+  // Drag-Node-Onto-Edge Dwell-to-Splice (#2): Atomically move existing node & splice into A -> B
+  const handleSpliceNodeOnEdge = useCallback(
+    (
+      edgeId: string,
+      nodeKey: string,
+      fromPos: { x: number; y: number },
+      toPos: { x: number; y: number }
+    ) => {
+      if (!editor.graph || !isEditMode) return;
+      const g = editor.graph;
+      const edge = g.edges.find((e) => e.id === edgeId);
+      const node = g.nodes.find((n) => n.key === nodeKey);
+      if (!edge || !node) return;
+      if (edge.source === nodeKey || edge.target === nodeKey) return;
+      const dstNode = g.nodes.find((n) => n.key === edge.target);
+      if (!dstNode) return;
+
+      const incomingEdge: ScenarioEdgeDto = {
+        ...edge,
+        id: `e-${edge.source}-${nodeKey}-${edge.tag_index}-${Math.random().toString(36).slice(2, 6)}`,
+        target: nodeKey,
+        dst_kind: node.tablekind,
+        points: [],
+      };
+      const alreadyOut = g.edges.some((e) => e.enabled && e.source === nodeKey && e.target === dstNode.key);
+      const outgoingEdge = alreadyOut ? null : createSmartEdge(node, dstNode, [...g.edges, incomingEdge]);
+
+      const cmd = new SpliceExistingNodeOnEdgeCommand(
+        edge.id,
+        node.key,
+        node.kind_label,
+        fromPos,
+        toPos,
+        incomingEdge,
+        outgoingEdge
+      );
+
+      const shared = findSharedGroupForEdge(g.groups, edge.source, edge.target);
+      if (shared) {
+        setPendingGroupBreak({
+          groupId: shared.id,
+          groupName: shared.name,
+          actionSummary: `내부 연결(#${edge.source} → #${edge.target}) 사이에 [#${node.key}] ${node.kind_label} 삽입`,
+          command: cmd,
+          afterSuccess: () => {
+            setSelectedGroupId(null);
+            setSelectedEdgeId(null);
+            setSelectedNodeKey(node.key);
+          },
+        });
+        return;
+      }
+
+      editor.execute(cmd);
+      setSelectedGroupId(null);
+      setSelectedEdgeId(null);
+      setSelectedNodeKey(node.key);
+      toast.push('ok', `연결선(#${edge.source} → #${edge.target}) 사이에 [#${node.key}] ${node.kind_label} 삽입 · 연결 완료`);
+    },
+    [editor, isEditMode, toast]
+  );
+
+  // Position Lock / Unlock (#3): Single node, multi-selection, or whole group
+  const handleToggleLockNodes = useCallback(
+    (nodeKeys: string[], lock: boolean) => {
+      if (!editor.graph || !isEditMode || nodeKeys.length === 0) return;
+      const cmd = new ToggleNodeLockCommand(nodeKeys, lock);
+      editor.execute(cmd);
+      toast.push(
+        'ok',
+        nodeKeys.length === 1
+          ? `[#${nodeKeys[0]}] 위치 ${lock ? '잠금됨 (자동정렬 기준점 고정)' : '잠금 해제됨'}`
+          : `${nodeKeys.length}개 노드 위치 ${lock ? '잠금됨 (자동정렬 기준점 고정)' : '잠금 해제됨'}`
+      );
     },
     [editor, isEditMode, toast]
   );
@@ -1154,6 +1236,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               nodes: snap.nodes,
               edges: snap.edges,
               groups: snap.groups || [],
+              lockedNodeKeys: snap.locked_node_keys || [],
               warnings: snap.warnings,
               start_err_defaults: snap.start_err_defaults || {},
             },
@@ -2290,6 +2373,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               onConnectEndpoints={handleConnectEndpoints}
               onAddConnectedNodeAt={handleAddConnectedNodeAt}
               onInsertNodeOnEdge={handleInsertNodeOnEdge}
+              onSpliceNodeOnEdge={handleSpliceNodeOnEdge}
+              onToggleLockNodes={handleToggleLockNodes}
               onReconnectEdge={handleReconnectEdge}
               onUpdateEdge={handleUpdateEdge}
               onMoveNodes={handleMoveNodes}

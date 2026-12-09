@@ -937,6 +937,54 @@ body.is-modal-dragging-any {
   animation: wise-sim-pulse 1.5s ease-in-out infinite;
 }
 
+/* Drag-Node-Over-Edge Dwell-to-Splice Animations */
+@keyframes wise-splice-charge {
+  from {
+    stroke-dashoffset: 62.83;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes wise-splice-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.72);
+  }
+  65% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.07);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+@keyframes wise-splice-ripple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.75);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.65);
+    opacity: 0;
+  }
+}
+.wise-splice-ring-fill {
+  stroke-dasharray: 62.83;
+  stroke-dashoffset: 62.83;
+  animation: wise-splice-charge 400ms linear forwards;
+}
+.wise-splice-armed-pill {
+  animation: wise-splice-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.wise-splice-ripple {
+  animation: wise-splice-ripple 1.15s ease-out infinite;
+}
+.wise-node-splice-ready {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok-fg) 38%, transparent), var(--shadow-hover) !important;
+}
+
 /* ==================== Interactive Editor Polish ==================== */
 .ctx-menu-item:hover:not(:disabled) {
   background: var(--surface-alt) !important;

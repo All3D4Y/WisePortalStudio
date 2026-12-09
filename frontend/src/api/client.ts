@@ -211,6 +211,7 @@ export const api = {
       edges: ScenarioEdgeDto[];
       start_err_defaults?: Record<string, string>;
       groups: ScenarioGroupMeta[];
+      locked_node_keys?: string[];
     }
   ) =>
     request<ScenarioDetailDto>(`/api/scenarios/local/${siteCode}/${scenarioCode}/draft`, {

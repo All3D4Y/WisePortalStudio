@@ -100,7 +100,8 @@ export function applyFlowLayout<T extends Record<string, unknown>>(
   nodes: Node<T>[],
   edges: Edge[],
   mode: LayoutMode,
-  edgeMetaById?: Map<string, ScenarioEdgeDto>
+  edgeMetaById?: Map<string, ScenarioEdgeDto>,
+  lockedIds?: Set<string>
 ): Node<T>[] {
   if (mode === 'original') {
     return nodes.map((n) => {
@@ -276,26 +277,250 @@ export function applyFlowLayout<T extends Record<string, unknown>>(
     }
   }
 
-  // Place isolated / orphan / memo nodes in a clean neat grid BELOW the main flow
-  if (isolatedNodes.length > 0) {
-    let minX = 36;
-    let maxY = 36;
-    if (bestPosMap.size > 0) {
-      minX = Math.min(...Array.from(bestPosMap.values()).map((p) => p.x));
-      maxY = Math.max(...Array.from(bestPosMap.values()).map((p) => p.y)) + NODE_HEIGHT + 92;
+  // =========================================================================
+  // Lock-Anchored Adjustment: Keep locked nodes 100% fixed & anchor unlocked
+  // nodes cleanly around them so edges stay compact and never rubber-band!
+  // =========================================================================
+  const effectiveLocked = new Set<string>(
+    lockedIds ? Array.from(lockedIds).filter((id) => nodeById.has(id)) : []
+  );
+
+  if (effectiveLocked.size > 0 && bestPosMap.size > 0) {
+    const lockedConnectedIds = orderedConnected
+      .map((n) => n.id)
+      .filter((id) => effectiveLocked.has(id) && bestPosMap.has(id));
+
+    if (lockedConnectedIds.length > 0) {
+      // 1. Snapshot ideal Dagre positions (relative vectors)
+      const dagreOrig = new Map<string, { x: number; y: number }>();
+      for (const [k, p] of bestPosMap.entries()) dagreOrig.set(k, { x: p.x, y: p.y });
+
+      // 2. Rigidly translate the entire connected layout to the centroid of locked anchors
+      let sumDx = 0;
+      let sumDy = 0;
+      for (const aid of lockedConnectedIds) {
+        const cur = nodeById.get(aid)!.position;
+        const dg = dagreOrig.get(aid)!;
+        sumDx += cur.x - dg.x;
+        sumDy += cur.y - dg.y;
+      }
+      const shiftX = sumDx / lockedConnectedIds.length;
+      const shiftY = sumDy / lockedConnectedIds.length;
+
+      for (const node of orderedConnected) {
+        if (effectiveLocked.has(node.id)) {
+          bestPosMap.set(node.id, { x: node.position.x, y: node.position.y });
+        } else {
+          const dg = dagreOrig.get(node.id)!;
+          bestPosMap.set(node.id, { x: dg.x + shiftX, y: dg.y + shiftY });
+        }
+      }
+
+      // 3. When 2+ locked anchors exist, smoothly interpolate unlocked nodes via inverse-graph-distance
+      //    harmonic anchor deltas + relative-edge spring relaxation so wires never stretch awkwardly!
+      if (lockedConnectedIds.length >= 2) {
+        const undirAdj = new Map<string, string[]>();
+        for (const e of activeEdges) {
+          const a = undirAdj.get(e.source) || [];
+          a.push(e.target);
+          undirAdj.set(e.source, a);
+          const b = undirAdj.get(e.target) || [];
+          b.push(e.source);
+          undirAdj.set(e.target, b);
+        }
+
+        // BFS shortest graph distance from each locked anchor
+        const distFromAnchor = new Map<string, Map<string, number>>();
+        const anchorResidual = new Map<string, { dx: number; dy: number }>();
+        for (const aid of lockedConnectedIds) {
+          const cur = nodeById.get(aid)!.position;
+          const dg = dagreOrig.get(aid)!;
+          anchorResidual.set(aid, { dx: cur.x - (dg.x + shiftX), dy: cur.y - (dg.y + shiftY) });
+
+          const dmap = new Map<string, number>([[aid, 0]]);
+          const q: string[] = [aid];
+          while (q.length > 0) {
+            const u = q.shift()!;
+            const du = dmap.get(u)!;
+            for (const v of undirAdj.get(u) || []) {
+              if (!dmap.has(v)) {
+                dmap.set(v, du + 1);
+                q.push(v);
+              }
+            }
+          }
+          distFromAnchor.set(aid, dmap);
+        }
+
+        // Apply inverse-distance weighted residual shift to every unlocked connected node
+        for (const node of orderedConnected) {
+          if (effectiveLocked.has(node.id)) continue;
+          const base = bestPosMap.get(node.id)!;
+          let wSum = 0;
+          let wDx = 0;
+          let wDy = 0;
+          for (const aid of lockedConnectedIds) {
+            const d = distFromAnchor.get(aid)?.get(node.id);
+            if (d === undefined || d === 0) continue;
+            const w = 1 / Math.pow(d, 1.8);
+            const res = anchorResidual.get(aid)!;
+            wSum += w;
+            wDx += w * res.dx;
+            wDy += w * res.dy;
+          }
+          if (wSum > 0) {
+            bestPosMap.set(node.id, { x: base.x + wDx / wSum, y: base.y + wDy / wSum });
+          }
+        }
+
+        // Light iterative spring relaxation preserving Dagre's intended directional edge vectors
+        for (let iter = 0; iter < 14; iter++) {
+          const nextStep = new Map<string, { x: number; y: number }>();
+          for (const node of orderedConnected) {
+            if (effectiveLocked.has(node.id)) continue;
+            const curP = bestPosMap.get(node.id)!;
+            const dgU = dagreOrig.get(node.id)!;
+            const nbrs = undirAdj.get(node.id) || [];
+            if (nbrs.length === 0) continue;
+            let sumTx = 0;
+            let sumTy = 0;
+            let cnt = 0;
+            for (const nb of nbrs) {
+              const pNb = bestPosMap.get(nb);
+              const dgNb = dagreOrig.get(nb);
+              if (!pNb || !dgNb) continue;
+              // Ideal position of `node` relative to `nb` according to Dagre
+              const wt = effectiveLocked.has(nb) ? 2.2 : 1.0;
+              sumTx += wt * (pNb.x + (dgU.x - dgNb.x));
+              sumTy += wt * (pNb.y + (dgU.y - dgNb.y));
+              cnt += wt;
+            }
+            if (cnt > 0) {
+              const alpha = 0.35;
+              nextStep.set(node.id, {
+                x: curP.x + alpha * (sumTx / cnt - curP.x),
+                y: curP.y + alpha * (sumTy / cnt - curP.y),
+              });
+            }
+          }
+          for (const [k, p] of nextStep.entries()) bestPosMap.set(k, p);
+        }
+      }
+
+      // 4. Clean non-overlap pass (ONLY unlocked nodes ever shift away from locked or sibling boxes)
+      const dims = new Map<string, { w: number; h: number }>();
+      for (const n of orderedConnected) {
+        dims.set(n.id, {
+          w: Math.max(n.measured?.width || NODE_WIDTH, NODE_WIDTH) + 34,
+          h: Math.max(n.measured?.height || NODE_HEIGHT, NODE_HEIGHT) + 28,
+        });
+      }
+      for (let pass = 0; pass < 10; pass++) {
+        let movedAny = false;
+        for (let i = 0; i < orderedConnected.length; i++) {
+          const aId = orderedConnected[i].id;
+          const aLocked = effectiveLocked.has(aId);
+          for (let j = i + 1; j < orderedConnected.length; j++) {
+            const bId = orderedConnected[j].id;
+            const bLocked = effectiveLocked.has(bId);
+            if (aLocked && bLocked) continue;
+            const pa = bestPosMap.get(aId)!;
+            const pb = bestPosMap.get(bId)!;
+            const da = dims.get(aId)!;
+            const db = dims.get(bId)!;
+            const dx = pb.x + db.w / 2 - (pa.x + da.w / 2);
+            const dy = pb.y + db.h / 2 - (pa.y + da.h / 2);
+            const ox = (da.w + db.w) / 2 - Math.abs(dx);
+            const oy = (da.h + db.h) / 2 - Math.abs(dy);
+            if (ox > 0 && oy > 0) {
+              movedAny = true;
+              const pushHoriz = isLR ? oy > ox * 1.45 : ox < oy;
+              if (pushHoriz) {
+                const sgn = dx >= 0 ? 1 : -1;
+                if (aLocked) {
+                  pb.x += sgn * ox;
+                } else if (bLocked) {
+                  pa.x -= sgn * ox;
+                } else {
+                  pa.x -= sgn * (ox / 2);
+                  pb.x += sgn * (ox / 2);
+                }
+              } else {
+                const sgn = dy >= 0 ? 1 : -1;
+                if (aLocked) {
+                  pb.y += sgn * oy;
+                } else if (bLocked) {
+                  pa.y -= sgn * oy;
+                } else {
+                  pa.y -= sgn * (oy / 2);
+                  pb.y += sgn * (oy / 2);
+                }
+              }
+            }
+          }
+        }
+        if (!movedAny) break;
+      }
     }
-    const cols = Math.max(3, Math.ceil(Math.sqrt(isolatedNodes.length)));
-    isolatedNodes.forEach((n, idx) => {
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      bestPosMap.set(n.id, {
-        x: Math.round(minX + col * (NODE_WIDTH + 48)),
-        y: Math.round(maxY + row * (NODE_HEIGHT + 44)),
+  }
+
+  // Place isolated / orphan / memo nodes in a clean neat grid BELOW the main flow (preserving locked isolated nodes!)
+  if (isolatedNodes.length > 0) {
+    const unlockedIsolated: Node<T>[] = [];
+    for (const n of isolatedNodes) {
+      if (effectiveLocked.has(n.id)) {
+        bestPosMap.set(n.id, { x: n.position.x, y: n.position.y });
+      } else {
+        unlockedIsolated.push(n);
+      }
+    }
+
+    if (unlockedIsolated.length > 0) {
+      let minX = 36;
+      let maxY = 36;
+      if (bestPosMap.size > 0) {
+        minX = Math.min(...Array.from(bestPosMap.values()).map((p) => p.x));
+        maxY = Math.max(...Array.from(bestPosMap.values()).map((p) => p.y)) + NODE_HEIGHT + 92;
+      }
+      const cols = Math.max(3, Math.ceil(Math.sqrt(unlockedIsolated.length)));
+      const lockedBoxes = Array.from(effectiveLocked).map((id) => {
+        const ln = nodeById.get(id)!;
+        return {
+          x: ln.position.x,
+          y: ln.position.y,
+          w: Math.max(ln.measured?.width || NODE_WIDTH, NODE_WIDTH) + 32,
+          h: Math.max(ln.measured?.height || NODE_HEIGHT, NODE_HEIGHT) + 24,
+        };
       });
-    });
+      let slot = 0;
+      for (const n of unlockedIsolated) {
+        let cx = 0;
+        let cy = 0;
+        for (let attempt = 0; attempt < 40; attempt++) {
+          const col = slot % cols;
+          const row = Math.floor(slot / cols);
+          slot += 1;
+          cx = Math.round(minX + col * (NODE_WIDTH + 48));
+          cy = Math.round(maxY + row * (NODE_HEIGHT + 44));
+          const hitsLocked = lockedBoxes.some(
+            (b) => cx < b.x + b.w && cx + NODE_WIDTH > b.x && cy < b.y + b.h && cy + NODE_HEIGHT > b.y
+          );
+          if (!hitsLocked) break;
+        }
+        bestPosMap.set(n.id, { x: cx, y: cy });
+      }
+    }
   }
 
   return nodes.map((node) => {
+    if (effectiveLocked.has(node.id)) {
+      return {
+        ...node,
+        sourcePosition: isLR ? Position.Right : Position.Bottom,
+        targetPosition: isLR ? Position.Left : Position.Top,
+        position: { x: Math.round(node.position.x), y: Math.round(node.position.y) },
+      };
+    }
     const pos = bestPosMap.get(node.id);
     return {
       ...node,

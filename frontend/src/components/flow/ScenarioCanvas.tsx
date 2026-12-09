@@ -27,10 +27,12 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  Lock,
   LogOut,
   Maximize,
   MoveHorizontal,
   MoveVertical,
+  Plus,
   Redo2,
   Save,
   Search,
@@ -48,6 +50,8 @@ import {
   AlignAction,
   computeAlignedVisualPositions,
   computeSnapPosition,
+  EdgeCandidateGeom,
+  findHoveredEdgeForNode,
   RectNode,
 } from '../../editor/snapGuides';
 import { ScenarioEdgeDto, ScenarioGroupMeta, ScenarioNodeDto, ScenarioPresetDto } from '../../types/studio';
@@ -102,6 +106,130 @@ const SnapGuideOverlay: React.FC<{ guides: ActiveSnapGuides }> = ({ guides }) =>
   );
 };
 
+interface EdgeSpliceHoverState {
+  edgeId: string;
+  draggedNodeKey: string;
+  sourceKey: string;
+  targetKey: string;
+  edgeLabel: string;
+  anchorX: number;
+  anchorY: number;
+  phase: 'charging' | 'armed';
+}
+
+const EdgeSpliceOverlay: React.FC<{ hover: EdgeSpliceHoverState | null }> = ({ hover }) => {
+  const { x: vx, y: vy, zoom } = useViewport();
+  if (!hover) return null;
+
+  const sx = hover.anchorX * zoom + vx;
+  const sy = hover.anchorY * zoom + vy;
+
+  if (hover.phase === 'charging') {
+    return (
+      <div
+        style={{
+          position: 'absolute',
+          left: sx,
+          top: sy - 26,
+          transform: 'translate(-50%, -50%)',
+          pointerEvents: 'none',
+          zIndex: 45,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '4px 9px 4px 6px',
+          borderRadius: 999,
+          background: 'var(--surface)',
+          border: '1.5px solid var(--primary)',
+          boxShadow: 'var(--shadow-hover)',
+          fontSize: 11,
+          fontWeight: 700,
+          color: 'var(--text)',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        <svg width={18} height={18} viewBox="0 0 24 24" style={{ transform: 'rotate(-90deg)', flexShrink: 0 }}>
+          <circle cx={12} cy={12} r={10} fill="none" stroke="var(--border)" strokeWidth={3} />
+          <circle
+            key={`${hover.edgeId}-charge`}
+            cx={12}
+            cy={12}
+            r={10}
+            fill="none"
+            stroke="var(--ok-fg)"
+            strokeWidth={3}
+            strokeLinecap="round"
+            className="wise-splice-ring-fill"
+          />
+        </svg>
+        <span>사이에 삽입 준비...</span>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 46, overflow: 'visible' }}>
+      {/* Expanding emerald ripple ring right on the edge split point */}
+      <div
+        className="wise-splice-ripple"
+        style={{
+          position: 'absolute',
+          left: sx,
+          top: sy,
+          width: 44,
+          height: 44,
+          borderRadius: 999,
+          border: '2.5px solid var(--ok-fg)',
+          background: 'color-mix(in srgb, var(--ok-fg) 16%, transparent)',
+        }}
+      />
+      {/* Bouncy armed insert-between badge */}
+      <div
+        className="wise-splice-armed-pill"
+        style={{
+          position: 'absolute',
+          left: sx,
+          top: sy - 30,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '5px 11px',
+          borderRadius: 999,
+          background: 'var(--ok-fg)',
+          color: '#ffffff',
+          border: '2px solid var(--surface)',
+          boxShadow: 'var(--shadow-modal)',
+          fontSize: 11.5,
+          fontWeight: 800,
+          whiteSpace: 'nowrap',
+        }}
+      >
+        <span className="mono" style={{ opacity: 0.9, fontSize: 10.5 }}>
+          #{hover.sourceKey}
+        </span>
+        <span style={{ opacity: 0.85 }}>→</span>
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 3,
+            padding: '1px 7px',
+            borderRadius: 999,
+            background: 'rgba(255,255,255,0.22)',
+          }}
+        >
+          <Plus size={12} strokeWidth={3} />
+          놓아서 사이에 삽입
+        </span>
+        <span style={{ opacity: 0.85 }}>→</span>
+        <span className="mono" style={{ opacity: 0.9, fontSize: 10.5 }}>
+          #{hover.targetKey}
+        </span>
+      </div>
+    </div>
+  );
+};
+
 const NODE_TYPES = {
   wiseNode: WiseNodeCard,
   wiseGroupNode: WiseGroupNodeCard,
@@ -150,6 +278,13 @@ interface ScenarioCanvasInnerProps {
   onConnectEndpoints: (sourceId: string, targetId: string) => void;
   onAddConnectedNodeAt: (sourceId: string, tablekind: number, rawPos: { x: number; y: number }) => void;
   onInsertNodeOnEdge: (edge: ScenarioEdgeDto, tablekind: number) => void;
+  onSpliceNodeOnEdge: (
+    edgeId: string,
+    nodeKey: string,
+    fromPos: { x: number; y: number },
+    toPos: { x: number; y: number }
+  ) => void;
+  onToggleLockNodes: (nodeKeys: string[], lock: boolean) => void;
   onReconnectEdge: (edgeId: string, newSourceId: string, newTargetId: string) => void;
   onUpdateEdge: (edgeId: string, patch: Partial<ScenarioEdgeDto>, label?: string) => void;
   onMoveNodes: (
@@ -293,6 +428,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   onConnectEndpoints,
   onAddConnectedNodeAt,
   onInsertNodeOnEdge,
+  onSpliceNodeOnEdge,
+  onToggleLockNodes,
   onReconnectEdge,
   onUpdateEdge,
   onMoveNodes,
@@ -326,10 +463,12 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
   const [inlineEdgeTarget, setInlineEdgeTarget] = useState<InlineEdgeTarget | null>(null);
   const [snapGuides, setSnapGuides] = useState<ActiveSnapGuides>({});
+  const [edgeSpliceHover, setEdgeSpliceHover] = useState<EdgeSpliceHoverState | null>(null);
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   // Allow folding/unfolding groups visually even in View Mode without mutating model
   const [viewCollapseOverride, setViewCollapseOverride] = useState<Record<string, boolean>>({});
 
+  const canvasWrapRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const rightDownPosRef = useRef<{ x: number; y: number; viewport: Viewport } | null>(null);
   const connectingFromRef = useRef<{
@@ -341,6 +480,13 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   const didConnectRef = useRef(false);
   const isReconnectingRef = useRef(false);
   const altPressedRef = useRef(false);
+  const spliceHoverRef = useRef<EdgeSpliceHoverState | null>(null);
+  const pendingSpliceRef = useRef<{
+    edgeId: string;
+    draggedNodeKey: string;
+    chargeTimer: number | null;
+    armTimer: number | null;
+  } | null>(null);
   const nodesRef = useRef<Node[]>([]);
   const isDraggingRef = useRef(false);
   const multiSelectedRef = useRef<string[]>([]);
@@ -437,6 +583,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     return m;
   }, [groupById]);
 
+  const lockedSet = useMemo(() => new Set(graph.lockedNodeKeys || []), [graph.lockedNodeKeys]);
+
   const edgeMetaById = useMemo(() => {
     const m = new Map<string, ScenarioEdgeDto>();
     for (const e of graph.edges) m.set(e.id, e);
@@ -529,7 +677,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         target: e.target,
         label: e.label,
       }));
-      const laidOut = applyFlowLayout(seedNodes, allEdges, 'dagre-lr', edgeMetaById);
+      const laidOut = applyFlowLayout(seedNodes, allEdges, 'dagre-lr', edgeMetaById, lockedSet);
       const nextVis: Record<string, { x: number; y: number }> = {};
       const nextModel: Record<string, { x: number; y: number }> = {};
       for (const ln of laidOut) nextVis[ln.id] = { x: ln.position.x, y: ln.position.y };
@@ -579,6 +727,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
 
       const internalEdgeCount = graph.edges.filter((e) => memberSet.has(e.source) && memberSet.has(e.target)).length;
       const memberWarns = members.flatMap((m) => warningsByNode[m.key] || []);
+      const grpLocked = g.nodeKeys.some((k) => lockedSet.has(k));
 
       idSet.add(g.id);
       finalNodes.push({
@@ -586,6 +735,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         type: 'wiseGroupFrame',
         position: { x: fx, y: fy },
         selected: g.id === selectedGroupId || multiSet.has(g.id),
+        draggable: isEditMode && !grpLocked,
         zIndex: -1,
         connectable: false,
         data: {
@@ -594,6 +744,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           internalEdgeCount,
           frameWidth: fw,
           frameHeight: fh,
+          isLocked: grpLocked,
           hasWarning: memberWarns.length > 0,
           warningMsg: memberWarns.join('\n'),
           onToggleCollapse: handleGroupToggleCollapse,
@@ -609,11 +760,17 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       idSet.add(n.key);
       const warns = warningsByNode[n.key] || [];
       const vpos = visualPosRef.current[n.key] || { x: n.x * SCALE_X, y: n.y * SCALE_Y };
+      const parentGrpId = nodeToGroupId.get(n.key);
+      const parentGrpLocked = parentGrpId
+        ? Boolean(groupById.get(parentGrpId)?.nodeKeys.some((k) => lockedSet.has(k)))
+        : false;
+      const isNodeLocked = lockedSet.has(n.key) || parentGrpLocked;
       finalNodes.push({
         id: n.key,
         type: 'wiseNode',
         position: vpos,
         selected: n.key === selectedNodeKey || multiSet.has(n.key),
+        draggable: isEditMode && !isNodeLocked,
         zIndex: 2,
         sourcePosition: srcPos,
         targetPosition: tgtPos,
@@ -623,6 +780,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           hasWarning: warns.length > 0,
           warningMsg: warns.join('\n'),
           isHighlighted: n.key === focusNodeKey || matchedSet.has(n.key),
+          isLocked: lockedSet.has(n.key),
+          isSpliceReady: false,
           simStepNumber: simStepMap[n.key],
           isSimActive: Boolean(simTrace && simActiveNodeKey === n.key),
           activeAudioPath,
@@ -652,12 +811,14 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
 
       const internalEdgeCount = graph.edges.filter((e) => memberSet.has(e.source) && memberSet.has(e.target)).length;
       const memberWarns = members.flatMap((m) => warningsByNode[m.key] || []);
+      const grpLocked = g.nodeKeys.some((k) => lockedSet.has(k));
 
       finalNodes.push({
         id: g.id,
         type: 'wiseGroupNode',
         position: { x: avgX, y: avgY },
         selected: g.id === selectedGroupId || multiSet.has(g.id),
+        draggable: isEditMode && !grpLocked,
         zIndex: 3,
         sourcePosition: srcPos,
         targetPosition: tgtPos,
@@ -665,6 +826,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           group: g,
           members,
           internalEdgeCount,
+          isLocked: grpLocked,
           hasWarning: memberWarns.length > 0,
           warningMsg: memberWarns.join('\n'),
           onToggleCollapse: handleGroupToggleCollapse,
@@ -676,6 +838,9 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   }, [
     scenarioIdKey,
     graph,
+    isEditMode,
+    lockedSet,
+    nodeToGroupId,
     showOrphans,
     handleDir,
     groupById,
@@ -711,10 +876,18 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
       if (!renderedIdSet.has(projSrc) || !renderedIdSet.has(projDst)) continue;
       const isSel = e.id === selectedEdgeId;
+      const isSpliceArmed = edgeSpliceHover?.edgeId === e.id && edgeSpliceHover.phase === 'armed';
+      const isSpliceCharging = edgeSpliceHover?.edgeId === e.id && edgeSpliceHover.phase === 'charging';
       const isSimEdge = hasSim && simEdgeSet.has(e.id);
       const isFlow = flowHighlightEdgeIds.has(e.id);
-      const isActive = isSel || isSimEdge || isFlow;
-      const stroke = isSimEdge && !isSel ? 'var(--ok-fg)' : edgeColor(e.tag_type, e.tag_value, isActive);
+      const isActive = isSel || isSpliceArmed || isSimEdge || isFlow;
+      const stroke = isSpliceArmed
+        ? 'var(--ok-fg)'
+        : isSpliceCharging
+        ? 'var(--primary)'
+        : isSimEdge && !isSel
+        ? 'var(--ok-fg)'
+        : edgeColor(e.tag_type, e.tag_value, isActive);
       const grpHint =
         projSrc !== e.source
           ? `[#${e.source}] ${e.label}`
@@ -728,36 +901,40 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         target: projDst,
         type: 'smoothstep',
         selected: isSel,
-        zIndex: isSel ? 100 : isSimEdge ? 40 : isFlow ? 20 : 1,
+        zIndex: isSpliceArmed ? 110 : isSel ? 100 : isSpliceCharging ? 60 : isSimEdge ? 40 : isFlow ? 20 : 1,
         label: grpHint,
-        animated: isActive || (e.tag_type === 'A' && (e.tag_value === 'define' || e.tag_value === 'holiday')),
+        animated: isActive || isSpliceCharging || (e.tag_type === 'A' && (e.tag_value === 'define' || e.tag_value === 'holiday')),
         style: {
           stroke,
-          strokeWidth: isSel ? 3.2 : isSimEdge ? 3.0 : isFlow ? 2.8 : e.tag_type === 'N' ? 1.5 : 1.9,
-          opacity: isActive ? 1 : dimOthers ? 0.18 : e.enabled ? 0.94 : 0.32,
+          strokeWidth: isSpliceArmed ? 3.8 : isSel ? 3.2 : isSimEdge ? 3.0 : isFlow || isSpliceCharging ? 2.8 : e.tag_type === 'N' ? 1.5 : 1.9,
+          opacity: isActive || isSpliceCharging ? 1 : dimOthers ? 0.18 : e.enabled ? 0.94 : 0.32,
         },
-        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: isSel || isSimEdge ? 17 : 15, height: isSel || isSimEdge ? 17 : 15 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: isSel || isSimEdge || isSpliceArmed ? 17 : 15, height: isSel || isSimEdge || isSpliceArmed ? 17 : 15 },
         labelShowBg: true,
-        labelStyle: isSel
+        labelStyle: isSpliceArmed
+          ? { fontWeight: 800, fontSize: 11.5, fill: '#ffffff' }
+          : isSel
           ? { fontWeight: 800, fontSize: 12, fill: '#ffffff' }
           : isSimEdge
           ? { fontWeight: 800, fontSize: 11, fill: 'var(--ok-fg)' }
           : isFlow
           ? { fontWeight: 700, fontSize: 11, fill: 'var(--primary)' }
           : { fontWeight: 700, fontSize: 10.5, opacity: dimOthers ? 0.25 : 1 },
-        labelBgStyle: isSel
+        labelBgStyle: isSpliceArmed
+          ? { fill: 'var(--ok-fg)', fillOpacity: 1, stroke: 'var(--surface)', strokeWidth: 2 }
+          : isSel
           ? { fill: 'var(--primary)', fillOpacity: 1, stroke: 'var(--surface)', strokeWidth: 2 }
           : isSimEdge
           ? { fill: 'var(--ok-bg)', fillOpacity: 0.98, stroke: 'var(--ok-fg)', strokeWidth: 1.3 }
           : isFlow
           ? { fill: 'var(--chip-bg)', fillOpacity: 0.98, stroke: 'var(--primary)', strokeWidth: 1 }
           : undefined,
-        labelBgPadding: isSel ? ([10, 5] as [number, number]) : ([6, 3] as [number, number]),
-        labelBgBorderRadius: isSel ? 8 : 6,
+        labelBgPadding: isSel || isSpliceArmed ? ([10, 5] as [number, number]) : ([6, 3] as [number, number]),
+        labelBgBorderRadius: isSel || isSpliceArmed ? 8 : 6,
       });
     }
     return rawEdges;
-  }, [graph.edges, nodeToCollapsedGroupId, renderedIdSet, selectedEdgeId, flowHighlightEdgeIds, simTrace, simEdgeSet]);
+  }, [graph.edges, nodeToCollapsedGroupId, renderedIdSet, selectedEdgeId, flowHighlightEdgeIds, simTrace, simEdgeSet, edgeSpliceHover]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(computedNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(computedEdges);
@@ -766,14 +943,15 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   // Intercept single regular node drag position changes for silky 60fps magnetic snap & alignment guide lines
   const handleNodesChange = useCallback(
     (changes: NodeChange[]) => {
-      if (isEditMode && !altPressedRef.current && changes.length === 1) {
+      if (isEditMode && !altPressedRef.current && !spliceHoverRef.current && changes.length === 1) {
         const ch = changes[0];
         if (
           ch.type === 'position' &&
           ch.dragging === true &&
           ch.position &&
           !groupById.has(ch.id) &&
-          !nodeToGroupId.has(ch.id)
+          !nodeToGroupId.has(ch.id) &&
+          !lockedSet.has(ch.id)
         ) {
           const curRf = nodesRef.current.find((n) => n.id === ch.id);
           const w = curRf?.measured?.width ?? DEFAULT_CARD_W;
@@ -802,10 +980,10 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
       onNodesChange(changes);
     },
-    [isEditMode, groupById, nodeToGroupId, onNodesChange]
+    [isEditMode, groupById, nodeToGroupId, lockedSet, onNodesChange]
   );
 
-  // Partial Alignment / Distribution for multi-selected nodes (Undoable MoveNodesCommand!)
+  // Partial Alignment / Distribution for multi-selected nodes (respects locked nodes as fixed anchors!)
   const handleAlignSelectedNodes = useCallback(
     (nodeKeys: string[], action: AlignAction) => {
       if (!isEditMode || nodeKeys.length < 2) return;
@@ -826,6 +1004,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       const nextVisMap = computeAlignedVisualPositions(items, action);
       const moves: Array<{ key: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [];
       for (const it of items) {
+        if (lockedSet.has(it.id)) continue; // Never move locked nodes!
         const nextVis = nextVisMap[it.id];
         const model = graph.nodes.find((n) => n.key === it.id);
         if (!nextVis || !model) continue;
@@ -839,7 +1018,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         onMoveNodes(moves, `부분 줄맞춤 (${ALIGN_ACTION_LABELS[action]})`);
       }
     },
-    [isEditMode, graph.nodes, onMoveNodes]
+    [isEditMode, graph.nodes, lockedSet, onMoveNodes]
   );
 
   useEffect(() => {
@@ -901,9 +1080,10 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         target: e.target,
         label: e.label,
       }));
-      const laidOut = applyFlowLayout(seedNodes, allEdges, mode, edgeMetaById);
+      const laidOut = applyFlowLayout(seedNodes, allEdges, mode, edgeMetaById, lockedSet);
       const moves: Array<{ key: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [];
       for (const ln of laidOut) {
+        if (lockedSet.has(ln.id)) continue; // Strictly immutable position!
         const orig = graph.nodes.find((n) => n.key === ln.id);
         if (!orig) continue;
         const toX = Math.round(ln.position.x / SCALE_X);
@@ -913,7 +1093,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
       setHandleDir(mode === 'dagre-lr' ? 'lr' : 'tb');
       if (isEditMode && moves.length > 0) {
-        onMoveNodes(moves, mode === 'dagre-lr' ? '자동 정렬 (좌우)' : '자동 정렬 (위아래)');
+        const lockNote = lockedSet.size > 0 ? ` · 잠금 ${lockedSet.size}개 고정` : '';
+        onMoveNodes(moves, `${mode === 'dagre-lr' ? '자동 정렬 (좌우)' : '자동 정렬 (위아래)'}${lockNote}`);
       } else {
         // View-only visual rearrange without mutating model
         setNodes((prev) =>
@@ -953,7 +1134,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
       window.requestAnimationFrame(() => fitView({ padding: 0.14, duration: 240 }));
     },
-    [graph.nodes, graph.edges, edgeMetaById, isEditMode, groupById, onMoveNodes, onPlayVoice, setNodes, fitView]
+    [graph.nodes, graph.edges, edgeMetaById, lockedSet, isEditMode, groupById, onMoveNodes, onPlayVoice, setNodes, fitView]
   );
 
   // Sync React Flow multi-selection (Left-drag marquee box or Ctrl+Click) without clobbering React Flow internal nodes
@@ -1228,46 +1409,255 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     [isEditMode, groupById, nodeToGroupId, graph.nodes]
   );
 
-  // Live visual sync during drag: if dragging an expanded group frame or any member inside it, glide ALL siblings + frame smoothly together!
+  // ---- Drag-Node-Over-Edge Dwell-to-Splice Helpers (120ms debounce -> 400ms charge -> 520ms armed!) ----
+  const setDraggedNodeSpliceGlow = useCallback(
+    (nodeKey: string | null, armed: boolean) => {
+      setNodes((prev) => {
+        let changed = false;
+        const next = prev.map((rn) => {
+          const curVal = Boolean((rn.data as Record<string, unknown>)?.isSpliceReady);
+          const nextVal = Boolean(armed && nodeKey && rn.id === nodeKey);
+          if (curVal === nextVal) return rn;
+          changed = true;
+          return { ...rn, data: { ...rn.data, isSpliceReady: nextVal } };
+        });
+        return changed ? next : prev;
+      });
+    },
+    [setNodes]
+  );
+
+  const clearSpliceHover = useCallback(() => {
+    const pend = pendingSpliceRef.current;
+    if (pend) {
+      if (pend.chargeTimer !== null) window.clearTimeout(pend.chargeTimer);
+      if (pend.armTimer !== null) window.clearTimeout(pend.armTimer);
+      pendingSpliceRef.current = null;
+    }
+    if (spliceHoverRef.current !== null) {
+      spliceHoverRef.current = null;
+      setEdgeSpliceHover(null);
+      setDraggedNodeSpliceGlow(null, false);
+    }
+  }, [setDraggedNodeSpliceGlow]);
+
+  useEffect(() => {
+    return () => clearSpliceHover();
+  }, [clearSpliceHover]);
+
+  const sampleRenderedEdgePath = useCallback((edgeId: string): Array<{ x: number; y: number }> | null => {
+    const wrap = canvasWrapRef.current;
+    if (!wrap) return null;
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(edgeId) : edgeId.replace(/"/g, '\\"');
+    const pathEl = wrap.querySelector(`[data-id="${escaped}"] .react-flow__edge-path`) as SVGPathElement | null;
+    if (!pathEl || typeof pathEl.getTotalLength !== 'function') return null;
+    const totalLen = pathEl.getTotalLength();
+    if (!Number.isFinite(totalLen) || totalLen < 4) return null;
+    const steps = 18;
+    const pts: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i <= steps; i++) {
+      const pt = pathEl.getPointAtLength((totalLen * i) / steps);
+      pts.push({ x: pt.x, y: pt.y });
+    }
+    return pts;
+  }, []);
+
+  // Live visual sync during drag:
+  // 1) Cohesive expanded-group gliding
+  // 2) Single standalone node hover-over-edge dwell-to-splice detection!
   const handleNodeDrag = useCallback(
-    (_evt: unknown, primaryNode: Node) => {
+    (_evt: unknown, primaryNode: Node, allDragged?: Node[]) => {
       if (!isEditMode) return;
       const start = dragStartRef.current[primaryNode.id];
-      if (!start || !start.groupId) return;
-      const grp = groupById.get(start.groupId);
-      if (!grp || grp.collapsed) return;
 
-      const dx = primaryNode.position.x - start.flowX;
-      const dy = primaryNode.position.y - start.flowY;
-      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      // Case A: Expanded group gliding
+      if (start && start.groupId) {
+        clearSpliceHover();
+        const grp = groupById.get(start.groupId);
+        if (!grp || grp.collapsed) return;
 
-      const memberStartByKey = new Map(start.members.map((m) => [m.key, m]));
-      const frameOrig = visualPosRef.current[grp.id];
+        const dx = primaryNode.position.x - start.flowX;
+        const dy = primaryNode.position.y - start.flowY;
+        if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
 
-      setNodes((prev) =>
-        prev.map((rn) => {
-          if (rn.id === primaryNode.id) return rn;
-          if (rn.id === grp.id && frameOrig) {
-            return { ...rn, position: { x: frameOrig.x + dx, y: frameOrig.y + dy } };
-          }
-          const ms = memberStartByKey.get(rn.id);
-          if (ms) {
-            return { ...rn, position: { x: ms.visX + dx, y: ms.visY + dy } };
-          }
-          return rn;
-        })
-      );
+        const memberStartByKey = new Map(start.members.map((m) => [m.key, m]));
+        const frameOrig = visualPosRef.current[grp.id];
+
+        setNodes((prev) =>
+          prev.map((rn) => {
+            if (rn.id === primaryNode.id) return rn;
+            if (rn.id === grp.id && frameOrig) {
+              return { ...rn, position: { x: frameOrig.x + dx, y: frameOrig.y + dy } };
+            }
+            const ms = memberStartByKey.get(rn.id);
+            if (ms) {
+              return { ...rn, position: { x: ms.visX + dx, y: ms.visY + dy } };
+            }
+            return rn;
+          })
+        );
+        return;
+      }
+
+      // Case B: Single standalone insertable node hovering over a visible active edge -> dwell-to-splice!
+      if (allDragged && allDragged.length > 1) {
+        clearSpliceHover();
+        return;
+      }
+      if (groupById.has(primaryNode.id) || nodeToGroupId.has(primaryNode.id) || lockedSet.has(primaryNode.id)) {
+        clearSpliceHover();
+        return;
+      }
+      const draggedDto = graph.nodes.find((n) => n.key === primaryNode.id);
+      if (!draggedDto || [0, 5, 6, 40].includes(draggedDto.tablekind)) {
+        clearSpliceHover();
+        return;
+      }
+
+      const rfById = new Map(nodesRef.current.map((n) => [n.id, n]));
+      const candidates: EdgeCandidateGeom[] = [];
+      for (const e of graph.edges) {
+        if (!e.enabled) continue;
+        if (e.source === primaryNode.id || e.target === primaryNode.id) continue;
+        const projSrc = nodeToCollapsedGroupId.get(e.source) || e.source;
+        const projDst = nodeToCollapsedGroupId.get(e.target) || e.target;
+        if (projSrc === projDst && nodeToCollapsedGroupId.has(e.source)) continue;
+        const srcRf = rfById.get(projSrc);
+        const dstRf = rfById.get(projDst);
+        if (!srcRf || !dstRf) continue;
+        const sw = srcRf.measured?.width ?? DEFAULT_CARD_W;
+        const sh = srcRf.measured?.height ?? DEFAULT_CARD_H;
+        const dw = dstRf.measured?.width ?? DEFAULT_CARD_W;
+        const dh = dstRf.measured?.height ?? DEFAULT_CARD_H;
+        const sx = handleDir === 'lr' ? srcRf.position.x + sw : srcRf.position.x + sw / 2;
+        const sy = handleDir === 'lr' ? srcRf.position.y + sh / 2 : srcRf.position.y + sh;
+        const tx = handleDir === 'lr' ? dstRf.position.x : dstRf.position.x + dw / 2;
+        const ty = handleDir === 'lr' ? dstRf.position.y + dh / 2 : dstRf.position.y;
+        candidates.push({
+          id: e.id,
+          source: e.source,
+          target: e.target,
+          label: e.label,
+          sx,
+          sy,
+          tx,
+          ty,
+        });
+      }
+
+      const draggedRect: RectNode = {
+        id: primaryNode.id,
+        x: primaryNode.position.x,
+        y: primaryNode.position.y,
+        w: primaryNode.measured?.width ?? DEFAULT_CARD_W,
+        h: primaryNode.measured?.height ?? DEFAULT_CARD_H,
+      };
+      const hit = findHoveredEdgeForNode(draggedRect, candidates, handleDir, sampleRenderedEdgePath);
+      if (!hit) {
+        clearSpliceHover();
+        return;
+      }
+
+      const curPend = pendingSpliceRef.current;
+      if (curPend && curPend.edgeId === hit.edgeId && curPend.draggedNodeKey === primaryNode.id) {
+        // Same edge still hovered -> smoothly track anchor coordinates without resetting dwell timer
+        if (spliceHoverRef.current && spliceHoverRef.current.edgeId === hit.edgeId) {
+          const updated: EdgeSpliceHoverState = {
+            ...spliceHoverRef.current,
+            anchorX: hit.anchorX,
+            anchorY: hit.anchorY,
+          };
+          spliceHoverRef.current = updated;
+          setEdgeSpliceHover(updated);
+        }
+        return;
+      }
+
+      // Entered a new edge -> start 120ms silent debounce -> 400ms charge ring -> 520ms armed animation!
+      clearSpliceHover();
+      const baseHover: Omit<EdgeSpliceHoverState, 'phase'> = {
+        edgeId: hit.edgeId,
+        draggedNodeKey: primaryNode.id,
+        sourceKey: hit.sourceKey,
+        targetKey: hit.targetKey,
+        edgeLabel: hit.edgeLabel,
+        anchorX: hit.anchorX,
+        anchorY: hit.anchorY,
+      };
+      const chargeTimer = window.setTimeout(() => {
+        if (!isDraggingRef.current || pendingSpliceRef.current?.edgeId !== hit.edgeId) return;
+        setSnapGuides({});
+        const next: EdgeSpliceHoverState = { ...baseHover, phase: 'charging' };
+        spliceHoverRef.current = next;
+        setEdgeSpliceHover(next);
+      }, 120);
+
+      const armTimer = window.setTimeout(() => {
+        if (!isDraggingRef.current || pendingSpliceRef.current?.edgeId !== hit.edgeId) return;
+        setSnapGuides({});
+        const prev = spliceHoverRef.current;
+        const next: EdgeSpliceHoverState = {
+          ...(prev || baseHover),
+          phase: 'armed',
+        };
+        spliceHoverRef.current = next;
+        setEdgeSpliceHover(next);
+        setDraggedNodeSpliceGlow(primaryNode.id, true);
+      }, 520);
+
+      pendingSpliceRef.current = {
+        edgeId: hit.edgeId,
+        draggedNodeKey: primaryNode.id,
+        chargeTimer,
+        armTimer,
+      };
     },
-    [isEditMode, groupById, setNodes]
+    [
+      isEditMode,
+      groupById,
+      nodeToGroupId,
+      nodeToCollapsedGroupId,
+      lockedSet,
+      graph.nodes,
+      graph.edges,
+      handleDir,
+      sampleRenderedEdgePath,
+      clearSpliceHover,
+      setDraggedNodeSpliceGlow,
+      setNodes,
+    ]
   );
 
   const finishDragTracking = useCallback(
     (list: Node[]) => {
       isDraggingRef.current = false;
       setSnapGuides({});
+      const armedSplice = spliceHoverRef.current?.phase === 'armed' ? { ...spliceHoverRef.current } : null;
+      clearSpliceHover();
+
       if (!isEditMode || list.length === 0) {
         dragStartRef.current = {};
         return;
+      }
+
+      // If dropped while dwell-to-splice animation is ARMED -> atomically splice node into the edge!
+      if (armedSplice && list.length === 1 && list[0].id === armedSplice.draggedNodeKey) {
+        const dn = list[0];
+        const start = dragStartRef.current[dn.id];
+        const mem = start?.members?.[0];
+        dragStartRef.current = {};
+        if (mem && Number.isFinite(dn.position.x) && Number.isFinite(dn.position.y)) {
+          const toX = Math.round(dn.position.x / SCALE_X);
+          const toY = Math.round(dn.position.y / SCALE_Y);
+          visualPosRef.current[mem.key] = { x: toX * SCALE_X, y: toY * SCALE_Y };
+          onSpliceNodeOnEdge(
+            armedSplice.edgeId,
+            mem.key,
+            { x: mem.modelX, y: mem.modelY },
+            { x: toX, y: toY }
+          );
+          return;
+        }
       }
       const moves: Array<{ key: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [];
       const seenKeys = new Set<string>();
@@ -1283,9 +1673,10 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
 
         if (start.groupId) {
           const grp = groupById.get(start.groupId);
+          if (grp?.nodeKeys.some((k) => lockedSet.has(k))) continue;
           if (grp) movedGroupName = grp.name;
           for (const mem of start.members) {
-            if (seenKeys.has(mem.key)) continue;
+            if (seenKeys.has(mem.key) || lockedSet.has(mem.key)) continue;
             seenKeys.add(mem.key);
             const toX = Math.round((mem.visX + dxFlow) / SCALE_X);
             const toY = Math.round((mem.visY + dyFlow) / SCALE_Y);
@@ -1294,7 +1685,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           }
         } else {
           const mem = start.members[0];
-          if (!mem || seenKeys.has(mem.key)) continue;
+          if (!mem || seenKeys.has(mem.key) || lockedSet.has(mem.key)) continue;
           seenKeys.add(mem.key);
           const toX = Math.round(dn.position.x / SCALE_X);
           const toY = Math.round(dn.position.y / SCALE_Y);
@@ -1308,7 +1699,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         onMoveNodes(moves, lbl);
       }
     },
-    [isEditMode, groupById, onMoveNodes]
+    [isEditMode, groupById, lockedSet, clearSpliceHover, onSpliceNodeOnEdge, onMoveNodes]
   );
 
   const handleNodeDragStart = useCallback(
@@ -1396,6 +1787,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
 
   return (
     <div
+      ref={canvasWrapRef}
       style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden' }}
       onMouseDownCapture={(e) => {
         if (e.button === 2) {
@@ -1588,6 +1980,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.1} color="var(--border)" />
         <SnapGuideOverlay guides={snapGuides} />
+        <EdgeSpliceOverlay hover={edgeSpliceHover} />
         <MiniMap
           pannable
           zoomable
@@ -1669,6 +2062,28 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
             >
               <MoveVertical size={13} />
             </button>
+            {lockedSet.size > 0 && (
+              <>
+                <div style={{ width: 1, height: 13, background: 'var(--border)', margin: '0 2px' }} />
+                <span
+                  className="mono"
+                  title={`위치 잠금된 노드 ${lockedSet.size}개 (자동정렬 시 기준점으로 고정)`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 3,
+                    padding: '0 4px',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    color: 'var(--primary)',
+                    userSelect: 'none',
+                  }}
+                >
+                  <Lock size={10.5} />
+                  {lockedSet.size}
+                </span>
+              </>
+            )}
             {orphanCount > 0 && (
               <>
                 <div style={{ width: 1, height: 13, background: 'var(--border)', margin: '0 2px' }} />
@@ -1968,6 +2383,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           onAddConnectedNodeAt={onAddConnectedNodeAt}
           onInsertNodeOnEdge={onInsertNodeOnEdge}
           onAlignSelectedNodes={handleAlignSelectedNodes}
+          lockedNodeKeys={lockedSet}
+          onToggleLockNodes={onToggleLockNodes}
           onInsertPresetAt={onInsertPresetAt}
           onOpenPresetManager={onOpenPresetManager}
           onAddConnectedNode={onAddConnectedNode}

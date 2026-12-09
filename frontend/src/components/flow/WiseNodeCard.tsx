@@ -6,6 +6,7 @@ import {
   Clock,
   ExternalLink,
   GitBranch,
+  Lock,
   PhoneForwarded,
   PhoneOff,
   Play,
@@ -23,6 +24,8 @@ export interface WiseFlowNodeData extends Record<string, unknown> {
   hasWarning: boolean;
   warningMsg?: string;
   isHighlighted?: boolean;
+  isLocked?: boolean;
+  isSpliceReady?: boolean;
   simStepNumber?: number;
   isSimActive?: boolean;
   activeAudioPath?: string | null;
@@ -77,7 +80,9 @@ export const WiseNodeCard: React.FC<NodeProps> = ({ data, selected, sourcePositi
   const firstVoice = playableVoices[0];
   const isPlayingThis = !!(firstVoice && d.activeAudioPath && d.activeAudioPath === firstVoice.file_path);
 
-  const borderColor = d.isSimActive
+  const borderColor = d.isSpliceReady
+    ? 'var(--ok-fg)'
+    : d.isSimActive
     ? 'var(--ok-fg)'
     : d.simStepNumber !== undefined
     ? 'var(--ok-fg)'
@@ -121,12 +126,22 @@ export const WiseNodeCard: React.FC<NodeProps> = ({ data, selected, sourcePositi
         </div>
       )}
       <div
-        className={d.isSimActive ? 'wise-node-sim-active' : undefined}
+        className={
+          d.isSpliceReady
+            ? 'wise-node-splice-ready'
+            : d.isSimActive
+            ? 'wise-node-sim-active'
+            : undefined
+        }
         style={{
           width: 262,
           borderRadius: 12,
           background: n.is_memo ? 'var(--warn-bg)' : 'var(--surface)',
-          border: n.is_orphan ? '1.5px dashed var(--muted)' : `1.5px solid ${borderColor}`,
+          border: d.isSpliceReady
+            ? '2px dashed var(--ok-fg)'
+            : n.is_orphan
+            ? '1.5px dashed var(--muted)'
+            : `1.5px solid ${borderColor}`,
           boxShadow: selected || d.isHighlighted || d.simStepNumber !== undefined ? 'var(--shadow-hover)' : 'var(--shadow-card)',
           opacity: n.is_orphan ? 0.68 : 1,
           overflow: 'hidden',
@@ -170,6 +185,15 @@ export const WiseNodeCard: React.FC<NodeProps> = ({ data, selected, sourcePositi
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {d.isLocked && (
+            <span
+              className="pill pill-muted"
+              title="위치 잠금됨 (재정렬·드래그 고정 · 우클릭으로 해제)"
+              style={{ fontSize: 9.5, padding: '1px 5px', color: 'var(--primary)', gap: 2 }}
+            >
+              <Lock size={9.5} />
+            </span>
+          )}
           {d.branchCount > 1 && (
             <span className="pill pill-muted mono" style={{ fontSize: 9.5, padding: '1px 5px' }}>
               분기 {d.branchCount}

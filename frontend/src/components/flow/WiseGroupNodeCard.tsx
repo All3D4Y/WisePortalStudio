@@ -1,12 +1,13 @@
 import React from 'react';
 import { Handle, NodeProps, Position } from '@xyflow/react';
-import { AlertTriangle, Layers, Maximize2 } from 'lucide-react';
+import { AlertTriangle, Layers, Lock, Maximize2 } from 'lucide-react';
 import { ScenarioGroupMeta, ScenarioNodeDto } from '../../types/studio';
 
 export interface WiseGroupFlowNodeData extends Record<string, unknown> {
   group: ScenarioGroupMeta;
   members: ScenarioNodeDto[];
   internalEdgeCount: number;
+  isLocked?: boolean;
   hasWarning: boolean;
   warningMsg?: string;
   onToggleCollapse?: (groupId: string) => void;
@@ -67,6 +68,15 @@ export const WiseGroupNodeCard: React.FC<NodeProps> = ({ data, selected, sourceP
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          {d.isLocked && (
+            <span
+              className="pill pill-muted"
+              title="그룹 위치 잠금됨 (우클릭으로 해제)"
+              style={{ fontSize: 9.5, padding: '1px 5px', color: 'var(--primary)' }}
+            >
+              <Lock size={9.5} />
+            </span>
+          )}
           <span className="pill pill-chip mono" style={{ fontSize: 10, padding: '1px 6px' }}>
             {members.length}노드
           </span>

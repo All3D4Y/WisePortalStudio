@@ -115,6 +115,7 @@ class LocalScenarioRecord(Base):
     is_local_draft = Column(Boolean, nullable=False, default=False)
     xml_content = Column(Text, nullable=True)  # Stored XML for created/copied/saved drafts
     groups_json = Column(Text, nullable=False, default="[]")  # Visual editor node groups
+    locked_nodes_json = Column(Text, nullable=False, default="[]")  # Position-locked node keys
     created_by = Column(String(64), nullable=False, default="system")
     updated_by = Column(String(64), nullable=False, default="system")
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -306,9 +307,16 @@ def _builtin_preset_seeds():
 
 
 def init_local_db() -> None:
+    from sqlalchemy import text
     from app.auth.security import hash_password
 
     Base.metadata.create_all(bind=engine)
+    # Non-destructive column migration for existing studio.db files
+    if str(engine.url).startswith("sqlite"):
+        with engine.begin() as conn:
+            cols = {row[1] for row in conn.execute(text("PRAGMA table_info(local_scenarios)")).fetchall()}
+            if "locked_nodes_json" not in cols:
+                conn.execute(text("ALTER TABLE local_scenarios ADD COLUMN locked_nodes_json TEXT NOT NULL DEFAULT '[]'"))
     settings = get_settings()
     with SessionLocal() as db:
         existing = db.query(User).filter(User.username == settings.initial_admin_username).first()

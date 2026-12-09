@@ -279,6 +279,15 @@ class ScenarioStudioService:
             except Exception:
                 groups_list = []
 
+        locked_list: List[str] = []
+        if local_rec and getattr(local_rec, "locked_nodes_json", None):
+            try:
+                raw_locked = json.loads(local_rec.locked_nodes_json)
+                if isinstance(raw_locked, list):
+                    locked_list = [str(k) for k in raw_locked]
+            except Exception:
+                locked_list = []
+
         data = parsed.to_dict(include_raw=False)
         data["from_cache"] = from_cache
         data["xml_size"] = len(xml_body)
@@ -297,6 +306,7 @@ class ScenarioStudioService:
         data["is_local_draft"] = bool(local_rec and local_rec.is_local_draft)
         data["has_local_draft"] = bool(local_rec and local_rec.xml_content)
         data["groups"] = groups_list
+        data["locked_node_keys"] = locked_list
         return data
 
     def list_scenario_backups(self, site_code: int, scenario_code: int, limit: int = 80) -> Dict[str, Any]:
@@ -493,6 +503,7 @@ class ScenarioStudioService:
         actor: str = "system",
         initial_xml_bytes: Optional[bytes] = None,
         initial_groups_json: str = "[]",
+        initial_locked_json: str = "[]",
     ) -> Dict[str, Any]:
         existing = (
             db.query(LocalScenarioRecord)
@@ -524,6 +535,7 @@ class ScenarioStudioService:
             is_local_draft=True,
             xml_content=xml_text.lstrip("\ufeff"),
             groups_json=initial_groups_json or "[]",
+            locked_nodes_json=initial_locked_json or "[]",
             created_by=actor,
             updated_by=actor,
         )
@@ -570,6 +582,9 @@ class ScenarioStudioService:
             actor=actor,
             initial_xml_bytes=src_bytes,
             initial_groups_json=(src_local.groups_json if (src_local and src_local.groups_json) else "[]"),
+            initial_locked_json=(
+                src_local.locked_nodes_json if (src_local and getattr(src_local, "locked_nodes_json", None)) else "[]"
+            ),
         )
 
     def update_local_properties(
@@ -636,10 +651,11 @@ class ScenarioStudioService:
         scenario_code: int,
         edited_graph: Dict[str, Any],
         groups: List[Dict[str, Any]],
+        locked_node_keys: Optional[List[str]] = None,
         server_code: Optional[int] = None,
         actor: str = "system",
     ) -> Dict[str, Any]:
-        """Serialize edited graph losslessly into local SQLite draft + persist visual groups (ZERO Oracle/DS writes)."""
+        """Serialize edited graph losslessly into local SQLite draft + persist visual groups & locks (ZERO Oracle/DS writes)."""
         rec = (
             db.query(LocalScenarioRecord)
             .filter(
@@ -656,6 +672,7 @@ class ScenarioStudioService:
             ).body
 
         _, new_xml_text = apply_graph_edits_to_xml(base_bytes, edited_graph)
+        locked_json = json.dumps([str(k) for k in (locked_node_keys or [])], ensure_ascii=False)
         if not rec:
             rec = LocalScenarioRecord(
                 site_code=site_code,
@@ -663,6 +680,7 @@ class ScenarioStudioService:
                 is_local_draft=False,
                 xml_content=new_xml_text,
                 groups_json=json.dumps(groups, ensure_ascii=False),
+                locked_nodes_json=locked_json,
                 created_by=actor,
                 updated_by=actor,
             )
@@ -670,6 +688,7 @@ class ScenarioStudioService:
         else:
             rec.xml_content = new_xml_text
             rec.groups_json = json.dumps(groups, ensure_ascii=False)
+            rec.locked_nodes_json = locked_json
             rec.updated_by = actor
             rec.updated_at = utcnow()
         db.commit()

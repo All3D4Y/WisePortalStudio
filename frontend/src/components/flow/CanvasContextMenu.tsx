@@ -18,6 +18,7 @@ import {
   EyeOff,
   GitBranchPlus,
   Layers,
+  Lock,
   Maximize2,
   Minimize2,
   PlusCircle,
@@ -25,6 +26,7 @@ import {
   Sparkles,
   Trash2,
   Ungroup,
+  Unlock,
 } from 'lucide-react';
 import { ADVANCED_NODE_CATALOG, CORE_NODE_CATALOG, PaletteNodeMeta } from '../../editor/nodeFactory';
 import { AlignAction } from '../../editor/snapGuides';
@@ -59,6 +61,8 @@ interface CanvasContextMenuProps {
   onAddConnectedNodeAt?: (sourceId: string, tablekind: number, flowPos: { x: number; y: number }) => void;
   onInsertNodeOnEdge?: (edge: ScenarioEdgeDto, tablekind: number) => void;
   onAlignSelectedNodes?: (nodeKeys: string[], action: AlignAction) => void;
+  lockedNodeKeys?: Set<string>;
+  onToggleLockNodes?: (nodeKeys: string[], lock: boolean) => void;
   onInsertPresetAt: (preset: ScenarioPresetDto, flowPos: { x: number; y: number }) => void;
   onOpenPresetManager: () => void;
   onAddConnectedNode: (
@@ -113,7 +117,11 @@ const dividerStyle: React.CSSProperties = {
   margin: '4px 6px',
 };
 
-const SideFlyout: React.FC<{ flipLeft: boolean; children: React.ReactNode }> = ({ flipLeft, children }) => {
+const SideFlyout: React.FC<{
+  flipLeft: boolean;
+  onMouseEnter?: () => void;
+  children: React.ReactNode;
+}> = ({ flipLeft, onMouseEnter, children }) => {
   const flyRef = useRef<HTMLDivElement>(null);
   const [topOffset, setTopOffset] = useState(-6);
 
@@ -138,22 +146,43 @@ const SideFlyout: React.FC<{ flipLeft: boolean; children: React.ReactNode }> = (
   return (
     <div
       ref={flyRef}
+      onMouseEnter={onMouseEnter}
       style={{
         position: 'absolute',
         top: topOffset,
         ...(flipLeft ? { right: 'calc(100% + 4px)' } : { left: 'calc(100% + 4px)' }),
         width: 236,
-        maxHeight: 'calc(100vh - 20px)',
-        overflowY: 'auto',
-        padding: 5,
-        borderRadius: 11,
-        background: 'var(--surface)',
-        border: '1px solid var(--border)',
-        boxShadow: 'var(--shadow-modal)',
         zIndex: 75,
+        overflow: 'visible',
       }}
     >
-      {children}
+      {/* Invisible bridge spanning the gap between parent menu and flyout so diagonal pointer movement never drops hover */}
+      <div
+        aria-hidden="true"
+        onMouseEnter={onMouseEnter}
+        style={{
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          width: 14,
+          ...(flipLeft ? { right: -12 } : { left: -12 }),
+          background: 'transparent',
+          pointerEvents: 'auto',
+        }}
+      />
+      <div
+        style={{
+          maxHeight: 'calc(100vh - 20px)',
+          overflowY: 'auto',
+          padding: 5,
+          borderRadius: 11,
+          background: 'var(--surface)',
+          border: '1px solid var(--border)',
+          boxShadow: 'var(--shadow-modal)',
+        }}
+      >
+        {children}
+      </div>
     </div>
   );
 };
@@ -169,6 +198,8 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   onAddConnectedNodeAt,
   onInsertNodeOnEdge,
   onAlignSelectedNodes,
+  lockedNodeKeys,
+  onToggleLockNodes,
   onInsertPresetAt,
   onOpenPresetManager,
   onAddConnectedNode,
@@ -191,10 +222,45 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: target.clientX, top: target.clientY });
-  const [activeSubmenu, setActiveSubmenu] = useState<
-    'advanced' | 'preset' | 'connect-core' | 'connect-adv' | 'drop-adv' | 'insert-between' | 'align' | null
-  >(null);
+  type SubmenuId = 'advanced' | 'preset' | 'connect-core' | 'connect-adv' | 'drop-adv' | 'insert-between' | 'align';
+  const [activeSubmenu, setActiveSubmenu] = useState<SubmenuId | null>(null);
   const [submenuFlipLeft, setSubmenuFlipLeft] = useState(false);
+  const submenuTimerRef = useRef<number | null>(null);
+
+  const cancelSubmenuTimer = () => {
+    if (submenuTimerRef.current !== null) {
+      window.clearTimeout(submenuTimerRef.current);
+      submenuTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => cancelSubmenuTimer();
+  }, []);
+
+  // Grace period (280ms) when leaving an open submenu trigger or moving diagonally across sibling items
+  const scheduleSubmenuClose = () => {
+    cancelSubmenuTimer();
+    if (activeSubmenu === null) return;
+    submenuTimerRef.current = window.setTimeout(() => {
+      submenuTimerRef.current = null;
+      setActiveSubmenu(null);
+    }, 280);
+  };
+
+  // Instant open when idle; 220ms grace when switching from another open submenu so diagonal paths don't hijack
+  const handleTriggerHover = (id: SubmenuId) => {
+    cancelSubmenuTimer();
+    if (activeSubmenu === id) return;
+    if (activeSubmenu === null) {
+      setActiveSubmenu(id);
+      return;
+    }
+    submenuTimerRef.current = window.setTimeout(() => {
+      submenuTimerRef.current = null;
+      setActiveSubmenu(id);
+    }, 220);
+  };
 
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -273,7 +339,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               type="button"
               className="ctx-menu-item"
               style={menuItemStyle}
-              onMouseEnter={() => setActiveSubmenu(null)}
+              onMouseEnter={scheduleSubmenuClose}
               onClick={() => {
                 onAddNodeAt(meta.tablekind, target.flowPos);
                 onClose();
@@ -287,18 +353,21 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
           <div style={dividerStyle} />
 
           {/* Side Flyout: Rarely Used Nodes */}
-          <div style={{ position: 'relative' }} onMouseEnter={() => setActiveSubmenu('advanced')}>
+          <div style={{ position: 'relative' }} onMouseEnter={() => handleTriggerHover('advanced')}>
             <button
               type="button"
               className="ctx-menu-item"
               style={{ ...menuItemStyle, fontWeight: 600, color: 'var(--text)' }}
-              onClick={() => setActiveSubmenu((cur) => (cur === 'advanced' ? null : 'advanced'))}
+              onClick={() => {
+                cancelSubmenuTimer();
+                setActiveSubmenu((cur) => (cur === 'advanced' ? null : 'advanced'));
+              }}
             >
               <span>더보기 ({ADVANCED_NODE_CATALOG.length})</span>
               <ChevronRight size={13} style={{ color: 'var(--muted)' }} />
             </button>
             {activeSubmenu === 'advanced' && (
-              <SideFlyout flipLeft={submenuFlipLeft}>
+              <SideFlyout flipLeft={submenuFlipLeft} onMouseEnter={cancelSubmenuTimer}>
                 <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
                   가끔 쓰는 노드
                 </div>
@@ -309,12 +378,15 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
 
           {/* Side Flyout: Presets */}
           {!hidePresetsSubmenu && (
-            <div style={{ position: 'relative' }} onMouseEnter={() => setActiveSubmenu('preset')}>
+            <div style={{ position: 'relative' }} onMouseEnter={() => handleTriggerHover('preset')}>
             <button
               type="button"
               className="ctx-menu-item"
               style={{ ...menuItemStyle, fontWeight: 700, color: 'var(--primary)' }}
-              onClick={() => setActiveSubmenu((cur) => (cur === 'preset' ? null : 'preset'))}
+              onClick={() => {
+                cancelSubmenuTimer();
+                setActiveSubmenu((cur) => (cur === 'preset' ? null : 'preset'));
+              }}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Sparkles size={13} />
@@ -323,7 +395,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               <ChevronRight size={13} />
             </button>
             {activeSubmenu === 'preset' && (
-              <SideFlyout flipLeft={submenuFlipLeft}>
+              <SideFlyout flipLeft={submenuFlipLeft} onMouseEnter={cancelSubmenuTimer}>
                 <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
                   저장된 프리셋 ({presets.length})
                 </div>
@@ -381,7 +453,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
                 type="button"
                 className="ctx-menu-item"
                 style={menuItemStyle}
-                onMouseEnter={() => setActiveSubmenu(null)}
+                onMouseEnter={scheduleSubmenuClose}
                 onClick={() => {
                   onPasteAt(target.flowPos);
                   onClose();
@@ -423,7 +495,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               type="button"
               className="ctx-menu-item"
               style={menuItemStyle}
-              onMouseEnter={() => setActiveSubmenu(null)}
+              onMouseEnter={scheduleSubmenuClose}
               onClick={() => {
                 onAddConnectedNodeAt(target.sourceId, meta.tablekind, target.flowPos);
                 onClose();
@@ -436,18 +508,21 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
 
           <div style={dividerStyle} />
 
-          <div style={{ position: 'relative' }} onMouseEnter={() => setActiveSubmenu('drop-adv')}>
+          <div style={{ position: 'relative' }} onMouseEnter={() => handleTriggerHover('drop-adv')}>
             <button
               type="button"
               className="ctx-menu-item"
               style={{ ...menuItemStyle, fontWeight: 600, color: 'var(--text)' }}
-              onClick={() => setActiveSubmenu((cur) => (cur === 'drop-adv' ? null : 'drop-adv'))}
+              onClick={() => {
+                cancelSubmenuTimer();
+                setActiveSubmenu((cur) => (cur === 'drop-adv' ? null : 'drop-adv'));
+              }}
             >
               <span>더보기 ({ADVANCED_NODE_CATALOG.length})</span>
               <ChevronRight size={13} style={{ color: 'var(--muted)' }} />
             </button>
             {activeSubmenu === 'drop-adv' && (
-              <SideFlyout flipLeft={submenuFlipLeft}>
+              <SideFlyout flipLeft={submenuFlipLeft} onMouseEnter={cancelSubmenuTimer}>
                 <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
                   가끔 쓰는 노드
                 </div>
@@ -472,7 +547,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             type="button"
             className="ctx-menu-item"
             style={{ ...menuItemStyle, color: 'var(--primary)', fontWeight: 700 }}
-            onMouseEnter={() => setActiveSubmenu(null)}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onGroupNodes(target.nodeKeys);
               onClose();
@@ -485,12 +560,15 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
           </button>
 
           {onAlignSelectedNodes && (
-            <div style={{ position: 'relative' }} onMouseEnter={() => setActiveSubmenu('align')}>
+            <div style={{ position: 'relative' }} onMouseEnter={() => handleTriggerHover('align')}>
               <button
                 type="button"
                 className="ctx-menu-item"
                 style={{ ...menuItemStyle, fontWeight: 600 }}
-                onClick={() => setActiveSubmenu((cur) => (cur === 'align' ? null : 'align'))}
+                onClick={() => {
+                  cancelSubmenuTimer();
+                  setActiveSubmenu((cur) => (cur === 'align' ? null : 'align'));
+                }}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                   <AlignLeft size={13} />
@@ -499,7 +577,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
                 <ChevronRight size={13} style={{ color: 'var(--muted)' }} />
               </button>
               {activeSubmenu === 'align' && (
-                <SideFlyout flipLeft={submenuFlipLeft}>
+                <SideFlyout flipLeft={submenuFlipLeft} onMouseEnter={cancelSubmenuTimer}>
                   <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
                     가로 정렬
                   </div>
@@ -594,11 +672,53 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             </div>
           )}
 
+          {onToggleLockNodes && (() => {
+            const lockedCount = target.nodeKeys.filter((k) => lockedNodeKeys?.has(k)).length;
+            const allLocked = lockedCount === target.nodeKeys.length;
+            const someLocked = lockedCount > 0 && !allLocked;
+            return (
+              <>
+                <button
+                  type="button"
+                  className="ctx-menu-item"
+                  style={menuItemStyle}
+                  onMouseEnter={scheduleSubmenuClose}
+                  onClick={() => {
+                    onToggleLockNodes(target.nodeKeys, !allLocked);
+                    onClose();
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                    {allLocked ? <Unlock size={13} /> : <Lock size={13} />}
+                    {allLocked ? '선택 위치 잠금 해제' : '선택 위치 잠금'}
+                  </span>
+                </button>
+                {someLocked && (
+                  <button
+                    type="button"
+                    className="ctx-menu-item"
+                    style={menuItemStyle}
+                    onMouseEnter={scheduleSubmenuClose}
+                    onClick={() => {
+                      onToggleLockNodes(target.nodeKeys, false);
+                      onClose();
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <Unlock size={13} />
+                      선택 위치 잠금 해제 ({lockedCount})
+                    </span>
+                  </button>
+                )}
+              </>
+            );
+          })()}
+
           <button
             type="button"
             className="ctx-menu-item"
             style={menuItemStyle}
-            onMouseEnter={() => setActiveSubmenu(null)}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onSaveSelectionAsPreset(target.nodeKeys);
               onClose();
@@ -616,6 +736,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             type="button"
             className="ctx-menu-item"
             style={menuItemStyle}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onDuplicateNodes(target.nodeKeys);
               onClose();
@@ -632,6 +753,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             type="button"
             className="ctx-menu-item"
             style={menuItemStyle}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onCopyNodes(target.nodeKeys);
               onClose();
@@ -650,6 +772,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             type="button"
             className="ctx-menu-item"
             style={{ ...menuItemStyle, color: 'var(--err-fg)' }}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onDeleteNodes(target.nodeKeys);
               onClose();
@@ -677,6 +800,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             type="button"
             className="ctx-menu-item"
             style={menuItemStyle}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onInspectNode(target.node.key);
               onClose();
@@ -688,11 +812,33 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             </span>
           </button>
 
+          {onToggleLockNodes && (() => {
+            const isLocked = Boolean(lockedNodeKeys?.has(target.node.key));
+            return (
+              <button
+                type="button"
+                className="ctx-menu-item"
+                style={menuItemStyle}
+                onMouseEnter={scheduleSubmenuClose}
+                onClick={() => {
+                  onToggleLockNodes([target.node.key], !isLocked);
+                  onClose();
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  {isLocked ? <Unlock size={13} /> : <Lock size={13} />}
+                  {isLocked ? '위치 잠금 해제' : '위치 잠금'}
+                </span>
+              </button>
+            );
+          })()}
+
           {missingHolidayOnNode && (
             <button
               type="button"
               className="ctx-menu-item"
               style={{ ...menuItemStyle, color: 'var(--warn-fg)', fontWeight: 700 }}
+              onMouseEnter={scheduleSubmenuClose}
               onClick={() => {
                 onAddConnectedNode(target.node, 1, { tag_type: 'A', tag_value: 'holiday', text: 'Day : holiday' });
                 onClose();
@@ -706,12 +852,15 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
           )}
 
           {target.node.tablekind !== 5 && target.node.tablekind !== 6 && target.node.tablekind !== 40 && (
-            <div style={{ position: 'relative' }} onMouseEnter={() => setActiveSubmenu('connect-core')}>
+            <div style={{ position: 'relative' }} onMouseEnter={() => handleTriggerHover('connect-core')}>
               <button
                 type="button"
                 className="ctx-menu-item"
                 style={menuItemStyle}
-                onClick={() => setActiveSubmenu((cur) => (cur === 'connect-core' ? null : 'connect-core'))}
+                onClick={() => {
+                  cancelSubmenuTimer();
+                  setActiveSubmenu((cur) => (cur === 'connect-core' ? null : 'connect-core'));
+                }}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--primary)', fontWeight: 600 }}>
                   <GitBranchPlus size={13} />
@@ -720,7 +869,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
                 <ChevronRight size={13} style={{ color: 'var(--muted)' }} />
               </button>
               {activeSubmenu === 'connect-core' && (
-                <SideFlyout flipLeft={submenuFlipLeft}>
+                <SideFlyout flipLeft={submenuFlipLeft} onMouseEnter={cancelSubmenuTimer}>
                   <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
                     자주 쓰는 노드
                   </div>
@@ -742,6 +891,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             className="ctx-menu-item"
             disabled={target.node.tablekind === 0}
             style={{ ...menuItemStyle, opacity: target.node.tablekind === 0 ? 0.4 : 1 }}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onDuplicateNodes([target.node.key]);
               onClose();
@@ -759,6 +909,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             className="ctx-menu-item"
             disabled={target.node.tablekind === 0}
             style={{ ...menuItemStyle, opacity: target.node.tablekind === 0 ? 0.4 : 1 }}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onCopyNodes([target.node.key]);
               onClose();
@@ -782,6 +933,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               color: target.node.tablekind === 0 ? 'var(--muted)' : 'var(--err-fg)',
               opacity: target.node.tablekind === 0 ? 0.4 : 1,
             }}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onDeleteNodes([target.node.key]);
               onClose();
@@ -834,6 +986,28 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               그룹 세부 편집
             </span>
           </button>
+
+          {onToggleLockNodes && (() => {
+            const allLocked =
+              target.group.nodeKeys.length > 0 &&
+              target.group.nodeKeys.every((k) => lockedNodeKeys?.has(k));
+            return (
+              <button
+                type="button"
+                className="ctx-menu-item"
+                style={menuItemStyle}
+                onClick={() => {
+                  onToggleLockNodes(target.group.nodeKeys, !allLocked);
+                  onClose();
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  {allLocked ? <Unlock size={13} /> : <Lock size={13} />}
+                  {allLocked ? '그룹 위치 잠금 해제' : '그룹 위치 잠금'}
+                </span>
+              </button>
+            );
+          })()}
 
           <button
             type="button"
@@ -934,7 +1108,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             type="button"
             className="ctx-menu-item"
             style={menuItemStyle}
-            onMouseEnter={() => setActiveSubmenu(null)}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onInspectEdge(target.edge.id);
               onClose();
@@ -947,12 +1121,15 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
           </button>
 
           {onInsertNodeOnEdge && (
-            <div style={{ position: 'relative' }} onMouseEnter={() => setActiveSubmenu('insert-between')}>
+            <div style={{ position: 'relative' }} onMouseEnter={() => handleTriggerHover('insert-between')}>
               <button
                 type="button"
                 className="ctx-menu-item"
                 style={{ ...menuItemStyle, color: 'var(--primary)', fontWeight: 600 }}
-                onClick={() => setActiveSubmenu((cur) => (cur === 'insert-between' ? null : 'insert-between'))}
+                onClick={() => {
+                  cancelSubmenuTimer();
+                  setActiveSubmenu((cur) => (cur === 'insert-between' ? null : 'insert-between'));
+                }}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                   <PlusCircle size={13} />
@@ -961,7 +1138,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
                 <ChevronRight size={13} style={{ color: 'var(--muted)' }} />
               </button>
               {activeSubmenu === 'insert-between' && (
-                <SideFlyout flipLeft={submenuFlipLeft}>
+                <SideFlyout flipLeft={submenuFlipLeft} onMouseEnter={cancelSubmenuTimer}>
                   <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
                     자주 쓰는 노드
                   </div>
@@ -984,7 +1161,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             type="button"
             className="ctx-menu-item"
             style={menuItemStyle}
-            onMouseEnter={() => setActiveSubmenu(null)}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onToggleEdgeEnabled(target.edge);
               onClose();
@@ -1002,6 +1179,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             type="button"
             className="ctx-menu-item"
             style={{ ...menuItemStyle, color: 'var(--err-fg)' }}
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               onDeleteEdge(target.edge.id);
               onClose();

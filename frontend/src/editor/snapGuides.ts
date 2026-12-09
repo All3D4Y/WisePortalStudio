@@ -190,3 +190,136 @@ export function computeAlignedVisualPositions(
 
   return result;
 }
+
+export interface EdgeCandidateGeom {
+  id: string;
+  source: string;
+  target: string;
+  label: string;
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+}
+
+export interface EdgeHoverHit {
+  edgeId: string;
+  sourceKey: string;
+  targetKey: string;
+  edgeLabel: string;
+  anchorX: number;
+  anchorY: number;
+  distance: number;
+}
+
+function pointToSegmentDist(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): { dist: number; cx: number; cy: number } {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const len2 = abx * abx + aby * aby;
+  if (len2 < 1e-6) return { dist: Math.hypot(px - ax, py - ay), cx: ax, cy: ay };
+  const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / len2));
+  const cx = ax + t * abx;
+  const cy = ay + t * aby;
+  return { dist: Math.hypot(px - cx, py - cy), cx, cy };
+}
+
+function buildFallbackPolyline(c: EdgeCandidateGeom, dir: 'lr' | 'tb'): Array<{ x: number; y: number }> {
+  if (dir === 'lr') {
+    const mx = (c.sx + c.tx) / 2;
+    return [
+      { x: c.sx, y: c.sy },
+      { x: mx, y: c.sy },
+      { x: mx, y: c.ty },
+      { x: c.tx, y: c.ty },
+    ];
+  }
+  const my = (c.sy + c.ty) / 2;
+  return [
+    { x: c.sx, y: c.sy },
+    { x: c.sx, y: my },
+    { x: c.tx, y: my },
+    { x: c.tx, y: c.ty },
+  ];
+}
+
+/**
+ * Find the closest edge currently overlapped by a dragged node card in flow coordinates.
+ * Uses actual rendered SVG `<path>` sampling when provided for pixel-true smoothstep hit-testing,
+ * falling back to an orthogonal polyline when DOM paths aren't available.
+ */
+export function findHoveredEdgeForNode(
+  dragged: RectNode,
+  candidates: EdgeCandidateGeom[],
+  dir: 'lr' | 'tb',
+  sampleSvgPath?: (edgeId: string) => Array<{ x: number; y: number }> | null
+): EdgeHoverHit | null {
+  const cx = dragged.x + dragged.w / 2;
+  const cy = dragged.y + dragged.h / 2;
+  // Require the edge path to actually intersect the dragged node box (with a slight 12px margin)
+  const pad = 12;
+  const left = dragged.x - pad;
+  const right = dragged.x + dragged.w + pad;
+  const top = dragged.y - pad;
+  const bottom = dragged.y + dragged.h + pad;
+
+  let best: EdgeHoverHit | null = null;
+
+  for (const c of candidates) {
+    // Fast bounding-box rejection
+    const minEx = Math.min(c.sx, c.tx) - 60;
+    const maxEx = Math.max(c.sx, c.tx) + 60;
+    const minEy = Math.min(c.sy, c.ty) - 60;
+    const maxEy = Math.max(c.sy, c.ty) + 60;
+    if (right < minEx || left > maxEx || bottom < minEy || top > maxEy) continue;
+
+    const pts = sampleSvgPath?.(c.id) || buildFallbackPolyline(c, dir);
+    if (pts.length < 2) continue;
+
+    let minCenterDist = Number.POSITIVE_INFINITY;
+    let bestAnchorX = (c.sx + c.tx) / 2;
+    let bestAnchorY = (c.sy + c.ty) / 2;
+    let touchesBox = false;
+
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const hit = pointToSegmentDist(cx, cy, a.x, a.y, b.x, b.y);
+      if (hit.cx >= left && hit.cx <= right && hit.cy >= top && hit.cy <= bottom) {
+        touchesBox = true;
+      }
+      if (hit.dist < minCenterDist) {
+        minCenterDist = hit.dist;
+        bestAnchorX = hit.cx;
+        bestAnchorY = hit.cy;
+      }
+    }
+
+    if (!touchesBox) continue;
+    // Avoid snapping right on top of the source/target endpoints (keep at least 18px away from node handles)
+    const distToSrc = Math.hypot(bestAnchorX - c.sx, bestAnchorY - c.sy);
+    const distToDst = Math.hypot(bestAnchorX - c.tx, bestAnchorY - c.ty);
+    const span = Math.hypot(c.tx - c.sx, c.ty - c.sy);
+    if (span > 70 && (distToSrc < 14 || distToDst < 14)) continue;
+
+    if (!best || minCenterDist < best.distance) {
+      best = {
+        edgeId: c.id,
+        sourceKey: c.source,
+        targetKey: c.target,
+        edgeLabel: c.label,
+        anchorX: bestAnchorX,
+        anchorY: bestAnchorY,
+        distance: minCenterDist,
+      };
+    }
+  }
+
+  return best;
+}

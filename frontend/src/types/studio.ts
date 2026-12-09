@@ -214,6 +214,7 @@ export interface ScenarioDetailDto {
   is_local_draft?: boolean;
   has_local_draft?: boolean;
   groups?: ScenarioGroupMeta[];
+  locked_node_keys?: string[];
 }
 
 export interface ScenarioGroupMeta {

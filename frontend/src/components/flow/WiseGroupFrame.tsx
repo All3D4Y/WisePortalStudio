@@ -1,6 +1,6 @@
 import React from 'react';
 import { NodeProps } from '@xyflow/react';
-import { AlertTriangle, Layers, Minimize2 } from 'lucide-react';
+import { AlertTriangle, Layers, Lock, Minimize2 } from 'lucide-react';
 import { ScenarioGroupMeta, ScenarioNodeDto } from '../../types/studio';
 
 export interface WiseGroupFrameData extends Record<string, unknown> {
@@ -9,6 +9,7 @@ export interface WiseGroupFrameData extends Record<string, unknown> {
   internalEdgeCount: number;
   frameWidth: number;
   frameHeight: number;
+  isLocked?: boolean;
   hasWarning: boolean;
   warningMsg?: string;
   onToggleCollapse?: (groupId: string) => void;
@@ -54,7 +55,7 @@ export const WiseGroupFrame: React.FC<NodeProps> = ({ data, selected }) => {
             : 'color-mix(in srgb, var(--primary) 10%, var(--surface))',
           borderBottom: `1px solid color-mix(in srgb, ${accent} 24%, var(--border))`,
           pointerEvents: 'auto',
-          cursor: 'grab',
+          cursor: d.isLocked ? 'default' : 'grab',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
@@ -74,6 +75,15 @@ export const WiseGroupFrame: React.FC<NodeProps> = ({ data, selected }) => {
           <span className="pill pill-chip mono" style={{ fontSize: 10, padding: '1px 6px', flexShrink: 0 }}>
             {members.length}노드
           </span>
+          {d.isLocked && (
+            <span
+              className="pill pill-muted"
+              title="그룹 위치 잠금됨 (우클릭으로 해제)"
+              style={{ fontSize: 9.5, padding: '1px 5px', color: 'var(--primary)', flexShrink: 0 }}
+            >
+              <Lock size={9.5} />
+            </span>
+          )}
           {d.hasWarning && (
             <span title={d.warningMsg} style={{ color: 'var(--warn-fg)', display: 'inline-flex', flexShrink: 0 }}>
               <AlertTriangle size={12} />
