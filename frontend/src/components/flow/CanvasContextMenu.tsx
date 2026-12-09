@@ -1,5 +1,14 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalSpaceAround,
+  AlignLeft,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceAround,
   BookmarkPlus,
   ChevronRight,
   ClipboardPaste,
@@ -11,20 +20,33 @@ import {
   Layers,
   Maximize2,
   Minimize2,
+  PlusCircle,
   Settings2,
   Sparkles,
   Trash2,
   Ungroup,
 } from 'lucide-react';
 import { ADVANCED_NODE_CATALOG, CORE_NODE_CATALOG, PaletteNodeMeta } from '../../editor/nodeFactory';
+import { AlignAction } from '../../editor/snapGuides';
 import { ScenarioEdgeDto, ScenarioGroupMeta, ScenarioNodeDto, ScenarioPresetDto } from '../../types/studio';
 
 export type ContextMenuTarget =
   | { kind: 'pane'; clientX: number; clientY: number; flowPos: { x: number; y: number } }
+  | {
+      kind: 'drop-connect';
+      clientX: number;
+      clientY: number;
+      sourceId: string;
+      sourceLabel: string;
+      flowPos: { x: number; y: number };
+    }
   | { kind: 'node'; clientX: number; clientY: number; node: ScenarioNodeDto }
   | { kind: 'selection'; clientX: number; clientY: number; nodeKeys: string[] }
   | { kind: 'group'; clientX: number; clientY: number; group: ScenarioGroupMeta }
   | { kind: 'edge'; clientX: number; clientY: number; edge: ScenarioEdgeDto };
+
+const INSERTABLE_CORE_CATALOG = CORE_NODE_CATALOG.filter((m) => m.tablekind !== 5 && m.tablekind !== 6 && m.tablekind !== 40);
+const INSERTABLE_ADV_CATALOG = ADVANCED_NODE_CATALOG.filter((m) => m.tablekind !== 5 && m.tablekind !== 6 && m.tablekind !== 40);
 
 interface CanvasContextMenuProps {
   target: ContextMenuTarget;
@@ -34,6 +56,9 @@ interface CanvasContextMenuProps {
   missingHolidayOnNode?: boolean;
   onClose: () => void;
   onAddNodeAt: (tablekind: number, flowPos: { x: number; y: number }) => void;
+  onAddConnectedNodeAt?: (sourceId: string, tablekind: number, flowPos: { x: number; y: number }) => void;
+  onInsertNodeOnEdge?: (edge: ScenarioEdgeDto, tablekind: number) => void;
+  onAlignSelectedNodes?: (nodeKeys: string[], action: AlignAction) => void;
   onInsertPresetAt: (preset: ScenarioPresetDto, flowPos: { x: number; y: number }) => void;
   onOpenPresetManager: () => void;
   onAddConnectedNode: (
@@ -141,6 +166,9 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   missingHolidayOnNode,
   onClose,
   onAddNodeAt,
+  onAddConnectedNodeAt,
+  onInsertNodeOnEdge,
+  onAlignSelectedNodes,
   onInsertPresetAt,
   onOpenPresetManager,
   onAddConnectedNode,
@@ -163,7 +191,9 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: target.clientX, top: target.clientY });
-  const [activeSubmenu, setActiveSubmenu] = useState<'advanced' | 'preset' | 'connect-core' | 'connect-adv' | null>(null);
+  const [activeSubmenu, setActiveSubmenu] = useState<
+    'advanced' | 'preset' | 'connect-core' | 'connect-adv' | 'drop-adv' | 'insert-between' | 'align' | null
+  >(null);
   const [submenuFlipLeft, setSubmenuFlipLeft] = useState(false);
 
   useLayoutEffect(() => {
@@ -368,7 +398,69 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
         </>
       )}
 
-      {/* 2. MULTI-SELECTION (2+ Nodes): Group / Save Preset / Duplicate / Copy / Delete */}
+      {/* 1B. DROP-CONNECT: Drag out-handle onto empty canvas -> instant connected node picker */}
+      {target.kind === 'drop-connect' && onAddConnectedNodeAt && (
+        <>
+          <div
+            style={{
+              padding: '3px 9px 5px',
+              fontSize: 10.5,
+              fontWeight: 700,
+              color: 'var(--primary)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+            }}
+          >
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              연결 후 추가 · {target.sourceLabel} →
+            </span>
+          </div>
+          {CORE_NODE_CATALOG.map((meta) => (
+            <button
+              key={meta.tablekind}
+              type="button"
+              className="ctx-menu-item"
+              style={menuItemStyle}
+              onMouseEnter={() => setActiveSubmenu(null)}
+              onClick={() => {
+                onAddConnectedNodeAt(target.sourceId, meta.tablekind, target.flowPos);
+                onClose();
+              }}
+            >
+              <span style={{ fontWeight: 600 }}>{meta.label}</span>
+              <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>{meta.shortHint}</span>
+            </button>
+          ))}
+
+          <div style={dividerStyle} />
+
+          <div style={{ position: 'relative' }} onMouseEnter={() => setActiveSubmenu('drop-adv')}>
+            <button
+              type="button"
+              className="ctx-menu-item"
+              style={{ ...menuItemStyle, fontWeight: 600, color: 'var(--text)' }}
+              onClick={() => setActiveSubmenu((cur) => (cur === 'drop-adv' ? null : 'drop-adv'))}
+            >
+              <span>더보기 ({ADVANCED_NODE_CATALOG.length})</span>
+              <ChevronRight size={13} style={{ color: 'var(--muted)' }} />
+            </button>
+            {activeSubmenu === 'drop-adv' && (
+              <SideFlyout flipLeft={submenuFlipLeft}>
+                <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
+                  가끔 쓰는 노드
+                </div>
+                {renderNodeFlyoutItems(ADVANCED_NODE_CATALOG, (meta) =>
+                  onAddConnectedNodeAt(target.sourceId, meta.tablekind, target.flowPos)
+                )}
+              </SideFlyout>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* 2. MULTI-SELECTION (2+ Nodes): Group / Align / Save Preset / Duplicate / Copy / Delete */}
       {target.kind === 'selection' && (
         <>
           <div style={{ padding: '4px 9px 5px', fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>
@@ -380,6 +472,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             type="button"
             className="ctx-menu-item"
             style={{ ...menuItemStyle, color: 'var(--primary)', fontWeight: 700 }}
+            onMouseEnter={() => setActiveSubmenu(null)}
             onClick={() => {
               onGroupNodes(target.nodeKeys);
               onClose();
@@ -391,10 +484,121 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             </span>
           </button>
 
+          {onAlignSelectedNodes && (
+            <div style={{ position: 'relative' }} onMouseEnter={() => setActiveSubmenu('align')}>
+              <button
+                type="button"
+                className="ctx-menu-item"
+                style={{ ...menuItemStyle, fontWeight: 600 }}
+                onClick={() => setActiveSubmenu((cur) => (cur === 'align' ? null : 'align'))}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  <AlignLeft size={13} />
+                  줄맞춤 · 간격
+                </span>
+                <ChevronRight size={13} style={{ color: 'var(--muted)' }} />
+              </button>
+              {activeSubmenu === 'align' && (
+                <SideFlyout flipLeft={submenuFlipLeft}>
+                  <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
+                    가로 정렬
+                  </div>
+                  {(
+                    [
+                      { action: 'left', label: '왼쪽 맞춤', icon: <AlignStartVertical size={13} /> },
+                      { action: 'center-x', label: '가로 중앙 맞춤', icon: <AlignCenterVertical size={13} /> },
+                      { action: 'right', label: '오른쪽 맞춤', icon: <AlignEndVertical size={13} /> },
+                    ] as Array<{ action: AlignAction; label: string; icon: React.ReactNode }>
+                  ).map((item) => (
+                    <button
+                      key={item.action}
+                      type="button"
+                      className="ctx-menu-item"
+                      style={menuItemStyle}
+                      onClick={() => {
+                        onAlignSelectedNodes(target.nodeKeys, item.action);
+                        onClose();
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                        {item.icon}
+                        {item.label}
+                      </span>
+                    </button>
+                  ))}
+                  <div style={dividerStyle} />
+                  <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
+                    세로 정렬
+                  </div>
+                  {(
+                    [
+                      { action: 'top', label: '위쪽 맞춤', icon: <AlignStartHorizontal size={13} /> },
+                      { action: 'center-y', label: '세로 중앙 맞춤', icon: <AlignCenterHorizontal size={13} /> },
+                      { action: 'bottom', label: '아래쪽 맞춤', icon: <AlignEndHorizontal size={13} /> },
+                    ] as Array<{ action: AlignAction; label: string; icon: React.ReactNode }>
+                  ).map((item) => (
+                    <button
+                      key={item.action}
+                      type="button"
+                      className="ctx-menu-item"
+                      style={menuItemStyle}
+                      onClick={() => {
+                        onAlignSelectedNodes(target.nodeKeys, item.action);
+                        onClose();
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                        {item.icon}
+                        {item.label}
+                      </span>
+                    </button>
+                  ))}
+                  {target.nodeKeys.length >= 3 && (
+                    <>
+                      <div style={dividerStyle} />
+                      <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
+                        균등 배치 (3개 이상)
+                      </div>
+                      <button
+                        type="button"
+                        className="ctx-menu-item"
+                        style={menuItemStyle}
+                        onClick={() => {
+                          onAlignSelectedNodes(target.nodeKeys, 'distribute-x');
+                          onClose();
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                          <AlignHorizontalSpaceAround size={13} />
+                          가로 간격 균등
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ctx-menu-item"
+                        style={menuItemStyle}
+                        onClick={() => {
+                          onAlignSelectedNodes(target.nodeKeys, 'distribute-y');
+                          onClose();
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                          <AlignVerticalSpaceAround size={13} />
+                          세로 간격 균등
+                        </span>
+                      </button>
+                    </>
+                  )}
+                </SideFlyout>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             className="ctx-menu-item"
             style={menuItemStyle}
+            onMouseEnter={() => setActiveSubmenu(null)}
             onClick={() => {
               onSaveSelectionAsPreset(target.nodeKeys);
               onClose();
@@ -730,6 +934,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             type="button"
             className="ctx-menu-item"
             style={menuItemStyle}
+            onMouseEnter={() => setActiveSubmenu(null)}
             onClick={() => {
               onInspectEdge(target.edge.id);
               onClose();
@@ -741,10 +946,45 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
             </span>
           </button>
 
+          {onInsertNodeOnEdge && (
+            <div style={{ position: 'relative' }} onMouseEnter={() => setActiveSubmenu('insert-between')}>
+              <button
+                type="button"
+                className="ctx-menu-item"
+                style={{ ...menuItemStyle, color: 'var(--primary)', fontWeight: 600 }}
+                onClick={() => setActiveSubmenu((cur) => (cur === 'insert-between' ? null : 'insert-between'))}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  <PlusCircle size={13} />
+                  중간에 노드 삽입
+                </span>
+                <ChevronRight size={13} style={{ color: 'var(--muted)' }} />
+              </button>
+              {activeSubmenu === 'insert-between' && (
+                <SideFlyout flipLeft={submenuFlipLeft}>
+                  <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
+                    자주 쓰는 노드
+                  </div>
+                  {renderNodeFlyoutItems(INSERTABLE_CORE_CATALOG, (meta) =>
+                    onInsertNodeOnEdge(target.edge, meta.tablekind)
+                  )}
+                  <div style={dividerStyle} />
+                  <div style={{ padding: '3px 9px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--muted)' }}>
+                    가끔 쓰는 노드
+                  </div>
+                  {renderNodeFlyoutItems(INSERTABLE_ADV_CATALOG, (meta) =>
+                    onInsertNodeOnEdge(target.edge, meta.tablekind)
+                  )}
+                </SideFlyout>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             className="ctx-menu-item"
             style={menuItemStyle}
+            onMouseEnter={() => setActiveSubmenu(null)}
             onClick={() => {
               onToggleEdgeEnabled(target.edge);
               onClose();

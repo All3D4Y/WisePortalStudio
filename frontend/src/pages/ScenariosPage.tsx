@@ -19,6 +19,7 @@ import {
   Network,
   PanelLeftClose,
   PanelLeftOpen,
+  PlayCircle,
   RefreshCw,
   RotateCcw,
   Search,
@@ -28,6 +29,8 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { EdgeInspector } from '../components/flow/EdgeInspector';
+import { FlowDiagnosticsPopover } from '../components/flow/FlowDiagnosticsPopover';
+import { FlowSimulatorPanel } from '../components/flow/FlowSimulatorPanel';
 import { GroupInspector } from '../components/flow/GroupInspector';
 import { EditorMasterPickers, NodeInspector } from '../components/flow/NodeInspector';
 import {
@@ -64,6 +67,7 @@ import {
   findGroupForNode,
   findSharedGroupForEdge,
   GroupNodesCommand,
+  InsertNodeOnEdgeCommand,
   InsertNodesBatchCommand,
   instantiatePresetBatch,
   MoveNodesCommand,
@@ -80,8 +84,11 @@ import {
   createDefaultNode,
   createSmartEdge,
 } from '../editor/nodeFactory';
+import { analyzeFlowDiagnostics, FlowDiagnosticItem } from '../editor/flowDiagnostics';
+import { runFlowSimulation, SimConfig } from '../editor/flowSimulator';
 import {
   BackupSnapshotItem,
+  HolidayMatrixResponse,
   PreviewCompileResponse,
   ScenarioDetailDto,
   ScenarioEdgeDto,
@@ -201,6 +208,25 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   const [warningsModalOpen, setWarningsModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // Call Flow Dry-Run Simulator (#5 — Progressive Disclosure: closed by default)
+  const [simOpen, setSimOpen] = useState(false);
+  const [simActiveStepIdx, setSimActiveStepIdx] = useState<number | null>(null);
+  const [simConfig, setSimConfig] = useState<SimConfig>(() => {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    return {
+      date: `${yyyy}-${mm}-${dd}`,
+      time: '10:00',
+      holidayMode: 'auto',
+      dnis: '',
+      dtmfSequence: '',
+      manualDecisions: {},
+    };
+  });
+  const [holidayMatrixCache, setHolidayMatrixCache] = useState<Record<string, HolidayMatrixResponse>>({});
+
   // Presets & Group-Break Confirmation
   const [presets, setPresets] = useState<ScenarioPresetDto[]>([]);
   const [presetManagerOpen, setPresetManagerOpen] = useState(false);
@@ -296,6 +322,24 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   useEffect(() => {
     setPreviewResult(null);
   }, [editor.graph]);
+
+  // Reset simulator manual branch choices when switching scenarios
+  useEffect(() => {
+    setSimConfig((prev) => ({ ...prev, dnis: '', manualDecisions: {} }));
+    setSimActiveStepIdx(null);
+  }, [detail?.site_code, detail?.scenario_code]);
+
+  // Lazy-fetch real Oracle holiday matrix for the selected simulator date's year (only when simulator is open!)
+  const simYear = simConfig.date.slice(0, 4);
+  useEffect(() => {
+    if (!simOpen || !/^\d{4}$/.test(simYear) || holidayMatrixCache[simYear]) return;
+    api
+      .holidayMatrix(simYear)
+      .then((res) => {
+        setHolidayMatrixCache((prev) => ({ ...prev, [simYear]: res }));
+      })
+      .catch(() => {});
+  }, [simOpen, simYear, holidayMatrixCache]);
 
   const loadTree = useCallback(
     async (q = '') => {
@@ -504,6 +548,169 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       setSelectedGroupId(null);
       setSelectedNodeKey(nextKey);
       toast.push('ok', `#${sourceNode.key} → [${nextKey}] ${newNode.kind_label} 연결 추가`);
+    },
+    [editor, isEditMode, toast]
+  );
+
+  // Drop-to-Add (#1): Create & connect a new node right at the exact dropped canvas coordinates
+  const handleAddConnectedNodeAt = useCallback(
+    (rawSourceId: string, tablekind: number, rawPos: { x: number; y: number }) => {
+      if (!editor.graph || !isEditMode) return;
+      const g = editor.graph;
+      const srcGrp = g.groups.find((gr) => gr.id === rawSourceId);
+      let sourceKey = rawSourceId;
+      if (srcGrp) {
+        const mset = new Set(srcGrp.nodeKeys);
+        const exitCandidates = srcGrp.nodeKeys.filter(
+          (k) => !g.edges.some((e) => e.source === k && mset.has(e.target))
+        );
+        sourceKey = exitCandidates[0] || srcGrp.nodeKeys[srcGrp.nodeKeys.length - 1];
+      }
+      const srcNode = g.nodes.find((n) => n.key === sourceKey);
+      if (!srcNode) return;
+      const nextKey = allocateNextNodeKey(g.nodes);
+      const newNode = createDefaultNode(tablekind, nextKey, rawPos);
+      const newEdge = createSmartEdge(srcNode, newNode, g.edges);
+      editor.execute(new AddNodeCommand(newNode, newEdge));
+      setSelectedEdgeId(null);
+      setSelectedGroupId(null);
+      setSelectedNodeKey(nextKey);
+      toast.push('ok', `#${sourceKey} → [${nextKey}] ${newNode.kind_label} 연결 추가`);
+    },
+    [editor, isEditMode, toast]
+  );
+
+  // Insert Node Between Edge (#2): Split A -> B into A -> [NewNode] -> B while preserving branch condition
+  const handleInsertNodeOnEdge = useCallback(
+    (edge: ScenarioEdgeDto, tablekind: number) => {
+      if (!editor.graph || !isEditMode) return;
+      const g = editor.graph;
+      const srcNode = g.nodes.find((n) => n.key === edge.source);
+      const dstNode = g.nodes.find((n) => n.key === edge.target);
+      if (!srcNode || !dstNode) return;
+
+      const dist = Math.hypot(dstNode.x - srcNode.x, dstNode.y - srcNode.y);
+      const midPos =
+        dist < 50
+          ? { x: srcNode.x + 140, y: srcNode.y + 40 }
+          : { x: Math.round((srcNode.x + dstNode.x) / 2), y: Math.round((srcNode.y + dstNode.y) / 2) };
+
+      const nextKey = allocateNextNodeKey(g.nodes);
+      const newNode = createDefaultNode(tablekind, nextKey, midPos);
+      const incomingEdge: ScenarioEdgeDto = {
+        ...edge,
+        id: `e-${edge.source}-${nextKey}-${edge.tag_index}-${Math.random().toString(36).slice(2, 6)}`,
+        target: nextKey,
+        dst_kind: newNode.tablekind,
+        points: [],
+      };
+      const outgoingEdge = createSmartEdge(newNode, dstNode, [...g.edges, incomingEdge]);
+      const cmd = new InsertNodeOnEdgeCommand(edge.id, newNode, incomingEdge, outgoingEdge);
+
+      const shared = findSharedGroupForEdge(g.groups, edge.source, edge.target);
+      if (shared) {
+        setPendingGroupBreak({
+          groupId: shared.id,
+          groupName: shared.name,
+          actionSummary: `내부 연결(#${edge.source} → #${edge.target}) 중간에 [${nextKey}] ${newNode.kind_label} 삽입`,
+          command: cmd,
+          afterSuccess: () => {
+            setSelectedGroupId(null);
+            setSelectedEdgeId(null);
+            setSelectedNodeKey(nextKey);
+          },
+        });
+        return;
+      }
+
+      editor.execute(cmd);
+      setSelectedGroupId(null);
+      setSelectedEdgeId(null);
+      setSelectedNodeKey(nextKey);
+      toast.push('ok', `선 중간에 [${nextKey}] ${newNode.kind_label} 삽입 완료`);
+    },
+    [editor, isEditMode, toast]
+  );
+
+  // Reconnect Existing Edge Endpoint on Canvas (#2): Preserve branch condition while moving source/target
+  const handleReconnectEdge = useCallback(
+    (edgeId: string, rawNewSourceId: string, rawNewTargetId: string) => {
+      if (!editor.graph || !isEditMode) return;
+      const g = editor.graph;
+      const edge = g.edges.find((e) => e.id === edgeId);
+      if (!edge) return;
+
+      const srcGrp = g.groups.find((gr) => gr.id === rawNewSourceId);
+      const dstGrp = g.groups.find((gr) => gr.id === rawNewTargetId);
+
+      let newSourceKey = rawNewSourceId;
+      if (srcGrp) {
+        if (srcGrp.nodeKeys.includes(edge.source)) {
+          newSourceKey = edge.source;
+        } else {
+          const mset = new Set(srcGrp.nodeKeys);
+          const exitCandidates = srcGrp.nodeKeys.filter(
+            (k) => !g.edges.some((e) => e.source === k && mset.has(e.target))
+          );
+          newSourceKey = exitCandidates[0] || srcGrp.nodeKeys[srcGrp.nodeKeys.length - 1];
+        }
+      }
+
+      let newTargetKey = rawNewTargetId;
+      if (dstGrp) {
+        if (dstGrp.nodeKeys.includes(edge.target)) {
+          newTargetKey = edge.target;
+        } else {
+          const mset = new Set(dstGrp.nodeKeys);
+          const entryCandidates = dstGrp.nodeKeys.filter(
+            (k) => !g.edges.some((e) => e.target === k && mset.has(e.source))
+          );
+          newTargetKey = entryCandidates[0] || dstGrp.nodeKeys[0];
+        }
+      }
+
+      if (newSourceKey === newTargetKey) return;
+      if (newSourceKey === edge.source && newTargetKey === edge.target) return;
+
+      const src = g.nodes.find((n) => n.key === newSourceKey);
+      const dst = g.nodes.find((n) => n.key === newTargetKey);
+      if (!src || !dst) return;
+      if (dst.tablekind === 0) {
+        toast.push('warn', '시작(START4) 노드로는 연결할 수 없습니다.');
+        return;
+      }
+
+      const patch: Partial<ScenarioEdgeDto> = {
+        source: newSourceKey,
+        org_kind: src.tablekind,
+        target: newTargetKey,
+        dst_kind: dst.tablekind,
+        points: [],
+      };
+      const cmd = new UpdateEdgeCommand(edgeId, patch, `연결 재지정 (#${newSourceKey} → #${newTargetKey})`);
+      const sharedBefore = findSharedGroupForEdge(g.groups, edge.source, edge.target);
+      const sharedAfter = findSharedGroupForEdge(g.groups, newSourceKey, newTargetKey);
+      const affected = sharedBefore || sharedAfter;
+
+      if (affected) {
+        setPendingGroupBreak({
+          groupId: affected.id,
+          groupName: affected.name,
+          actionSummary: `내부 연결 재지정 (#${newSourceKey} → #${newTargetKey})`,
+          command: cmd,
+          afterSuccess: () => {
+            setSelectedGroupId(null);
+            setSelectedEdgeId(edgeId);
+          },
+        });
+        return;
+      }
+
+      editor.execute(cmd);
+      setSelectedNodeKey(null);
+      setSelectedGroupId(null);
+      setSelectedEdgeId(edgeId);
+      toast.push('ok', `연결 재지정: #${newSourceKey} → #${newTargetKey}`);
     },
     [editor, isEditMode, toast]
   );
@@ -1167,9 +1374,67 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     () => (graph && selectedNodeKey ? graph.warnings.filter((w) => w.node_key === selectedNodeKey) : []),
     [graph, selectedNodeKey]
   );
-  const nonOrphanWarningCount = useMemo(
-    () => (graph ? graph.warnings.filter((w) => w.code !== 'ORPHAN_NODE').length : 0),
+
+  // Non-intrusive real-time diagnostics (#4: strictly excludes disconnected standby/orphan nodes!)
+  const flowDiagnostics = useMemo(
+    () => (graph ? analyzeFlowDiagnostics(graph.nodes, graph.edges, graph.start_key) : null),
     [graph]
+  );
+
+  // Call Flow Dry-Run Simulation (#5: active ONLY when Simulator panel is open)
+  const activeHolidayMatrix = holidayMatrixCache[simYear] || null;
+  const simTrace = useMemo(() => {
+    if (!simOpen || !graph || !detail) return null;
+    return runFlowSimulation(
+      graph.nodes,
+      graph.edges,
+      graph.start_key,
+      detail.site_code,
+      simConfig,
+      activeHolidayMatrix
+    );
+  }, [simOpen, graph, detail, simConfig, activeHolidayMatrix]);
+
+  const simActiveNodeKey = useMemo(() => {
+    if (!simTrace || simTrace.steps.length === 0) return null;
+    if (simActiveStepIdx !== null) {
+      const hit = simTrace.steps.find((s) => s.stepIndex === simActiveStepIdx);
+      if (hit) return hit.node.key;
+    }
+    return simTrace.steps[simTrace.steps.length - 1].node.key;
+  }, [simTrace, simActiveStepIdx]);
+
+  const pulseFocusNode = useCallback((nodeKey: string) => {
+    setFocusNodeKey(null);
+    window.requestAnimationFrame(() => setFocusNodeKey(nodeKey));
+  }, []);
+
+  const handleJumpToDiagnostic = useCallback(
+    (item: FlowDiagnosticItem) => {
+      if (!graph) return;
+      setViewMode('canvas');
+      if (item.edgeId) {
+        setSelectedNodeKey(null);
+        setSelectedGroupId(null);
+        setSelectedEdgeId(item.edgeId);
+        if (item.nodeKey) pulseFocusNode(item.nodeKey);
+        return;
+      }
+      if (item.nodeKey) {
+        setSelectedEdgeId(null);
+        const grp = findGroupForNode(graph.groups, item.nodeKey);
+        if (grp) {
+          setSelectedNodeKey(null);
+          setSelectedGroupId(grp.id);
+          setSelectedGroupMemberKey(item.nodeKey);
+        } else {
+          setSelectedGroupId(null);
+          setSelectedNodeKey(item.nodeKey);
+        }
+        pulseFocusNode(item.nodeKey);
+      }
+    },
+    [graph, pulseFocusNode]
   );
 
   // Locate current detail's Site/Group entry in tree for Header "More" menu actions
@@ -1275,7 +1540,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           </select>
         </div>
 
-        {/* Right Zone: Quick Preset Manager Entry (#6) + Canvas|Diff + Verify + Warnings + More Menu */}
+        {/* Right Zone: Quick Preset Manager + Simulator + Canvas|Diff + Verify + Non-blocking Diagnostics + More */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <button
             type="button"
@@ -1285,6 +1550,29 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           >
             <Sparkles size={12} style={{ color: 'var(--primary)' }} />
             프리셋
+          </button>
+
+          <button
+            type="button"
+            className="studio-btn is-sm"
+            style={
+              simOpen
+                ? {
+                    background: 'var(--ok-bg)',
+                    borderColor: 'var(--ok-fg)',
+                    color: 'var(--ok-fg)',
+                  }
+                : undefined
+            }
+            disabled={!graph}
+            onClick={() => {
+              setViewMode('canvas');
+              setSimOpen((v) => !v);
+            }}
+            title="가상 콜 흐름 시뮬레이션 (날짜·시간·DTMF별 경로 추적 및 멘트 연속 듣기)"
+          >
+            <PlayCircle size={12} style={{ color: 'var(--ok-fg)' }} />
+            시뮬레이션
           </button>
 
           {isAdmin && (
@@ -1319,17 +1607,13 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             {compilingPreview ? '검증 중' : '검증'}
           </button>
 
-          {nonOrphanWarningCount > 0 && (
-            <button
-              type="button"
-              className="pill pill-warn mono"
-              style={{ cursor: 'pointer' }}
-              onClick={() => setWarningsModalOpen(true)}
-              title="검증 경고 목록 보기"
-            >
-              <AlertTriangle size={12} />
-              {nonOrphanWarningCount}
-            </button>
+          {flowDiagnostics && (
+            <FlowDiagnosticsPopover
+              diagnostics={flowDiagnostics}
+              showOrphans={showOrphans}
+              onToggleOrphans={() => setShowOrphans((v) => !v)}
+              onJumpToItem={handleJumpToDiagnostic}
+            />
           )}
 
           {/* Progressive Disclosure "More" Menu */}
@@ -1969,6 +2253,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               inspectorOpen={Boolean((selectedNode && !selectedGroup) || selectedGroup || selectedEdge)}
               graph={graph}
               presets={presets}
+              dnisList={siteDnisList}
+              cardWarningsByNode={flowDiagnostics?.cardWarningsByNode}
+              simTrace={simTrace}
+              simActiveNodeKey={simActiveNodeKey}
               showOrphans={showOrphans}
               onToggleOrphans={() => setShowOrphans((v) => !v)}
               selectedNodeKey={selectedNodeKey}
@@ -1979,7 +2267,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               hasClipboard={Boolean(editor.clipboard)}
               onEnterEditMode={() => {
                 setIsEditMode(true);
-                toast.push('ok', '편집 모드 활성화 · 우클릭으로 노드/프리셋을 추가할 수 있습니다.');
+                toast.push('ok', '편집 모드 활성화 · 우클릭 또는 선 드래그로 노드를 추가할 수 있습니다.');
               }}
               onRequestSave={() => setSaveModalPhase('confirm')}
               onRequestExitEditMode={() => {
@@ -2000,6 +2288,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               onPlayVoice={onPlayVoice}
               onJumpScenario={handleJumpScenarioFile}
               onConnectEndpoints={handleConnectEndpoints}
+              onAddConnectedNodeAt={handleAddConnectedNodeAt}
+              onInsertNodeOnEdge={handleInsertNodeOnEdge}
+              onReconnectEdge={handleReconnectEdge}
+              onUpdateEdge={handleUpdateEdge}
               onMoveNodes={handleMoveNodes}
               onAddNodeAt={handleAddNodeAt}
               onInsertPresetAt={handleInsertPresetAt}
@@ -2061,6 +2353,27 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                 </pre>
               )}
             </div>
+          )}
+
+          {/* Call Flow Dry-Run Simulator Floating Panel (#5) */}
+          {simOpen && simTrace && graph && viewMode === 'canvas' && (
+            <FlowSimulatorPanel
+              config={simConfig}
+              trace={simTrace}
+              edges={graph.edges}
+              oracleHolidayLoaded={Boolean(activeHolidayMatrix?.oracle_connected)}
+              activeStepIndex={simActiveStepIdx}
+              onChangeConfig={setSimConfig}
+              onFocusStep={(stepIdx, nodeKey) => {
+                setSimActiveStepIdx(stepIdx);
+                pulseFocusNode(nodeKey);
+              }}
+              onPlaySingleVoice={onPlayVoice}
+              onClose={() => {
+                setSimOpen(false);
+                setSimActiveStepIdx(null);
+              }}
+            />
           )}
 
           {/* Right Progressive-Disclosure Node Inspector (scoped inside <main>) */}

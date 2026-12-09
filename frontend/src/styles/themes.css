@@ -907,6 +907,35 @@ body.is-modal-dragging-any {
 .react-flow__edge.selected .react-flow__edge-textbg {
   filter: drop-shadow(0 3px 8px rgba(15, 23, 42, 0.28));
 }
+/* Discoverable reconnect anchors ONLY when an edge is selected (Progressive Disclosure) — keep full SVG r={12} hit target! */
+.react-flow__edge .react-flow__edgeupdater {
+  fill: transparent;
+  stroke: transparent;
+  cursor: grab;
+}
+.react-flow__edge.selected .react-flow__edgeupdater {
+  fill: color-mix(in srgb, var(--primary) 24%, var(--surface));
+  stroke: var(--primary);
+  stroke-width: 2;
+  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, 0.25));
+}
+.react-flow__edge .react-flow__edgeupdater:hover {
+  fill: var(--primary);
+  stroke: var(--surface);
+  stroke-width: 2.5;
+}
+@keyframes wise-sim-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok-fg) 42%, transparent), var(--shadow-hover);
+  }
+  50% {
+    box-shadow: 0 0 0 7px color-mix(in srgb, var(--ok-fg) 18%, transparent), var(--shadow-hover);
+  }
+}
+.wise-node-sim-active {
+  animation: wise-sim-pulse 1.5s ease-in-out infinite;
+}
 
 /* ==================== Interactive Editor Polish ==================== */
 .ctx-menu-item:hover:not(:disabled) {

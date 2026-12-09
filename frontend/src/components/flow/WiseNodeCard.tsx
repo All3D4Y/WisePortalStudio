@@ -23,6 +23,8 @@ export interface WiseFlowNodeData extends Record<string, unknown> {
   hasWarning: boolean;
   warningMsg?: string;
   isHighlighted?: boolean;
+  simStepNumber?: number;
+  isSimActive?: boolean;
   activeAudioPath?: string | null;
   onPlayVoice: (filePath: string, scriptText?: string | null, recordCode?: number | null) => void;
   onJumpScenario?: (fileName: string) => void;
@@ -75,7 +77,11 @@ export const WiseNodeCard: React.FC<NodeProps> = ({ data, selected, sourcePositi
   const firstVoice = playableVoices[0];
   const isPlayingThis = !!(firstVoice && d.activeAudioPath && d.activeAudioPath === firstVoice.file_path);
 
-  const borderColor = selected
+  const borderColor = d.isSimActive
+    ? 'var(--ok-fg)'
+    : d.simStepNumber !== undefined
+    ? 'var(--ok-fg)'
+    : selected
     ? 'var(--primary)'
     : d.isHighlighted
     ? 'var(--oxe)'
@@ -87,13 +93,41 @@ export const WiseNodeCard: React.FC<NodeProps> = ({ data, selected, sourcePositi
 
   return (
     <div style={{ position: 'relative', width: 262 }}>
+      {d.simStepNumber !== undefined && (
+        <div
+          className="mono"
+          style={{
+            position: 'absolute',
+            top: -10,
+            left: -10,
+            zIndex: 14,
+            minWidth: 22,
+            height: 22,
+            padding: '0 6px',
+            borderRadius: 999,
+            background: d.isSimActive ? 'var(--ok-fg)' : 'var(--primary)',
+            color: '#ffffff',
+            border: '2px solid var(--surface)',
+            fontSize: 11,
+            fontWeight: 800,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: 'var(--shadow-card)',
+            pointerEvents: 'none',
+          }}
+        >
+          {d.simStepNumber}
+        </div>
+      )}
       <div
+        className={d.isSimActive ? 'wise-node-sim-active' : undefined}
         style={{
           width: 262,
           borderRadius: 12,
           background: n.is_memo ? 'var(--warn-bg)' : 'var(--surface)',
           border: n.is_orphan ? '1.5px dashed var(--muted)' : `1.5px solid ${borderColor}`,
-          boxShadow: selected || d.isHighlighted ? 'var(--shadow-hover)' : 'var(--shadow-card)',
+          boxShadow: selected || d.isHighlighted || d.simStepNumber !== undefined ? 'var(--shadow-hover)' : 'var(--shadow-card)',
           opacity: n.is_orphan ? 0.68 : 1,
           overflow: 'hidden',
           transition: 'box-shadow 140ms ease, border-color 140ms ease',

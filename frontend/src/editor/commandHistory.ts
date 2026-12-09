@@ -319,6 +319,56 @@ export class DeleteEdgesCommand implements EditorCommand {
   }
 }
 
+/**
+ * Atomic split of an existing edge (A -> B) by inserting a new node N midway:
+ *   - Replaces A -> B with A -> N (preserving A -> B's branch condition/label/enabled)
+ *   - Adds N -> B as a fresh smart continuation edge
+ * 100% Undoable back to the exact original edge at its original index.
+ */
+export class InsertNodeOnEdgeCommand implements EditorCommand {
+  readonly label: string;
+  private readonly originalEdgeId: string;
+  private readonly insertedNode: ScenarioNodeDto;
+  private readonly incomingEdge: ScenarioEdgeDto;
+  private readonly outgoingEdge: ScenarioEdgeDto;
+  private snapshotOriginal: { index: number; edge: ScenarioEdgeDto } | null = null;
+
+  constructor(
+    originalEdgeId: string,
+    insertedNode: ScenarioNodeDto,
+    incomingEdge: ScenarioEdgeDto,
+    outgoingEdge: ScenarioEdgeDto
+  ) {
+    this.originalEdgeId = originalEdgeId;
+    this.insertedNode = deepClone(insertedNode);
+    this.incomingEdge = deepClone(incomingEdge);
+    this.outgoingEdge = deepClone(outgoingEdge);
+    this.label = `선 중간에 [${insertedNode.key}] ${insertedNode.kind_label} 삽입`;
+  }
+
+  execute(state: EditorGraphState): EditorGraphState {
+    const idx = state.edges.findIndex((e) => e.id === this.originalEdgeId);
+    if (idx < 0) return state;
+    this.snapshotOriginal = { index: idx, edge: deepClone(state.edges[idx]) };
+    const nextNodes = [...state.nodes, deepClone(this.insertedNode)];
+    const nextEdges = [...state.edges];
+    nextEdges.splice(idx, 1, deepClone(this.incomingEdge), deepClone(this.outgoingEdge));
+    return finalizeState(state, nextNodes, nextEdges);
+  }
+
+  undo(state: EditorGraphState): EditorGraphState {
+    const nextNodes = state.nodes.filter((n) => n.key !== this.insertedNode.key);
+    const nextEdges = state.edges.filter(
+      (e) => e.id !== this.incomingEdge.id && e.id !== this.outgoingEdge.id && e.source !== this.insertedNode.key && e.target !== this.insertedNode.key
+    );
+    if (this.snapshotOriginal) {
+      const pos = Math.min(this.snapshotOriginal.index, nextEdges.length);
+      nextEdges.splice(pos, 0, deepClone(this.snapshotOriginal.edge));
+    }
+    return finalizeState(state, nextNodes, nextEdges);
+  }
+}
+
 export class InsertNodesBatchCommand implements EditorCommand {
   readonly label: string;
   readonly insertedKeys: string[];

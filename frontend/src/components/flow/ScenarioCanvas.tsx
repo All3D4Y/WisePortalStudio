@@ -4,9 +4,12 @@ import {
   BackgroundVariant,
   Connection,
   Edge,
+  FinalConnectionState,
   MarkerType,
   MiniMap,
   Node,
+  NodeChange,
+  OnConnectStartParams,
   OnSelectionChangeParams,
   Position,
   ReactFlow,
@@ -16,6 +19,7 @@ import {
   useNodesState,
   useReactFlow,
   useUpdateNodeInternals,
+  useViewport,
   Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -37,12 +41,66 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { EditorGraphState, findGroupForNode } from '../../editor/commandHistory';
+import { SimTraceResult } from '../../editor/flowSimulator';
+import {
+  ActiveSnapGuides,
+  ALIGN_ACTION_LABELS,
+  AlignAction,
+  computeAlignedVisualPositions,
+  computeSnapPosition,
+  RectNode,
+} from '../../editor/snapGuides';
 import { ScenarioEdgeDto, ScenarioGroupMeta, ScenarioNodeDto, ScenarioPresetDto } from '../../types/studio';
 import { applyFlowLayout } from '../../utils/layout';
 import { CanvasContextMenu, ContextMenuTarget } from './CanvasContextMenu';
+import { EdgeInlineEditor, InlineEdgeTarget } from './EdgeInlineEditor';
 import { WiseGroupFrame, WiseGroupFrameData } from './WiseGroupFrame';
 import { WiseGroupFlowNodeData, WiseGroupNodeCard } from './WiseGroupNodeCard';
 import { WiseFlowNodeData, WiseNodeCard } from './WiseNodeCard';
+
+const SnapGuideOverlay: React.FC<{ guides: ActiveSnapGuides }> = ({ guides }) => {
+  const { x: vx, y: vy, zoom } = useViewport();
+  if (!guides.vertical && !guides.horizontal) return null;
+
+  return (
+    <svg
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width: '100%',
+        height: '100%',
+        pointerEvents: 'none',
+        zIndex: 14,
+        overflow: 'visible',
+      }}
+    >
+      {guides.vertical && (
+        <line
+          x1={guides.vertical.x * zoom + vx}
+          y1={guides.vertical.y1 * zoom + vy}
+          x2={guides.vertical.x * zoom + vx}
+          y2={guides.vertical.y2 * zoom + vy}
+          stroke="var(--primary)"
+          strokeWidth={1.3}
+          strokeDasharray="4 4"
+          strokeOpacity={0.85}
+        />
+      )}
+      {guides.horizontal && (
+        <line
+          x1={guides.horizontal.x1 * zoom + vx}
+          y1={guides.horizontal.y * zoom + vy}
+          x2={guides.horizontal.x2 * zoom + vx}
+          y2={guides.horizontal.y * zoom + vy}
+          stroke="var(--primary)"
+          strokeWidth={1.3}
+          strokeDasharray="4 4"
+          strokeOpacity={0.85}
+        />
+      )}
+    </svg>
+  );
+};
 
 const NODE_TYPES = {
   wiseNode: WiseNodeCard,
@@ -68,6 +126,10 @@ interface ScenarioCanvasInnerProps {
   inspectorOpen: boolean;
   graph: EditorGraphState;
   presets: ScenarioPresetDto[];
+  dnisList?: string[];
+  cardWarningsByNode?: Record<string, string[]>;
+  simTrace?: SimTraceResult | null;
+  simActiveNodeKey?: string | null;
   showOrphans: boolean;
   onToggleOrphans: () => void;
   selectedNodeKey: string | null;
@@ -86,6 +148,10 @@ interface ScenarioCanvasInnerProps {
   onJumpScenario: (fileName: string) => void;
   // Interactive editing callbacks (backed by CommandHistory)
   onConnectEndpoints: (sourceId: string, targetId: string) => void;
+  onAddConnectedNodeAt: (sourceId: string, tablekind: number, rawPos: { x: number; y: number }) => void;
+  onInsertNodeOnEdge: (edge: ScenarioEdgeDto, tablekind: number) => void;
+  onReconnectEdge: (edgeId: string, newSourceId: string, newTargetId: string) => void;
+  onUpdateEdge: (edgeId: string, patch: Partial<ScenarioEdgeDto>, label?: string) => void;
   onMoveNodes: (
     moves: Array<{ key: string; from: { x: number; y: number }; to: { x: number; y: number } }>,
     label?: string
@@ -204,6 +270,10 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   inspectorOpen,
   graph,
   presets,
+  dnisList = [],
+  cardWarningsByNode,
+  simTrace = null,
+  simActiveNodeKey = null,
   showOrphans,
   onToggleOrphans,
   selectedNodeKey,
@@ -221,6 +291,10 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   onPlayVoice,
   onJumpScenario,
   onConnectEndpoints,
+  onAddConnectedNodeAt,
+  onInsertNodeOnEdge,
+  onReconnectEdge,
+  onUpdateEdge,
   onMoveNodes,
   onAddNodeAt,
   onInsertPresetAt,
@@ -250,12 +324,23 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   const [nodeQuery, setNodeQuery] = useState('');
   const [handleDir, setHandleDir] = useState<'lr' | 'tb'>('lr');
   const [contextMenu, setContextMenu] = useState<ContextMenuTarget | null>(null);
+  const [inlineEdgeTarget, setInlineEdgeTarget] = useState<InlineEdgeTarget | null>(null);
+  const [snapGuides, setSnapGuides] = useState<ActiveSnapGuides>({});
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   // Allow folding/unfolding groups visually even in View Mode without mutating model
   const [viewCollapseOverride, setViewCollapseOverride] = useState<Record<string, boolean>>({});
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const rightDownPosRef = useRef<{ x: number; y: number; viewport: Viewport } | null>(null);
+  const connectingFromRef = useRef<{
+    nodeId: string;
+    handleType: 'source' | 'target' | null;
+    startX: number;
+    startY: number;
+  } | null>(null);
+  const didConnectRef = useRef(false);
+  const isReconnectingRef = useRef(false);
+  const altPressedRef = useRef(false);
   const nodesRef = useRef<Node[]>([]);
   const isDraggingRef = useRef(false);
   const multiSelectedRef = useRef<string[]>([]);
@@ -280,12 +365,35 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     setViewCollapseOverride({});
   }, [scenarioIdKey]);
 
-  // Close context menu when leaving edit mode
+  // Close context menu / inline editor when leaving edit mode
   useEffect(() => {
     if (!isEditMode) {
       setContextMenu(null);
+      setInlineEdgeTarget(null);
+      setSnapGuides({});
     }
   }, [isEditMode]);
+
+  // Track Alt key to temporarily bypass magnetic snap during drag
+  useEffect(() => {
+    const onDown = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') altPressedRef.current = true;
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') altPressedRef.current = false;
+    };
+    const onBlur = () => {
+      altPressedRef.current = false;
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
 
   const handleGroupToggleCollapse = useCallback(
     (groupId: string) => {
@@ -336,6 +444,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   }, [graph.edges]);
 
   const warningsByNode = useMemo(() => {
+    if (cardWarningsByNode) return cardWarningsByNode;
     const map: Record<string, string[]> = {};
     for (const w of graph.warnings) {
       if (w.node_key && w.code !== 'ORPHAN_NODE') {
@@ -343,7 +452,10 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
     }
     return map;
-  }, [graph.warnings]);
+  }, [cardWarningsByNode, graph.warnings]);
+
+  const simEdgeSet = useMemo(() => new Set(simTrace?.traversedEdgeIds || []), [simTrace]);
+  const simStepMap = useMemo(() => simTrace?.visitedNodeStepMap || {}, [simTrace]);
 
   const missingHolidaySet = useMemo(() => {
     const s = new Set<string>();
@@ -511,6 +623,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           hasWarning: warns.length > 0,
           warningMsg: warns.join('\n'),
           isHighlighted: n.key === focusNodeKey || matchedSet.has(n.key),
+          simStepNumber: simStepMap[n.key],
+          isSimActive: Boolean(simTrace && simActiveNodeKey === n.key),
           activeAudioPath,
           onPlayVoice,
           onJumpScenario,
@@ -573,15 +687,20 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     selectedGroupId,
     focusNodeKey,
     matchedSet,
+    simStepMap,
+    simTrace,
+    simActiveNodeKey,
     activeAudioPath,
     onPlayVoice,
     onJumpScenario,
     handleGroupToggleCollapse,
   ]);
 
-  // Build React Flow edges separately so multi-select path flow highlighting updates ONLY edges at 60fps!
+  // Build React Flow edges separately so multi-select path flow & simulator highlighting update ONLY edges at 60fps!
   const computedEdges = useMemo(() => {
+    const hasSim = Boolean(simTrace && simTrace.steps.length > 0);
     const hasFlowTrace = flowHighlightEdgeIds.size > 0;
+    const dimOthers = hasSim || hasFlowTrace;
     const rawEdges: Edge[] = [];
     for (const e of graph.edges) {
       const projSrc = nodeToCollapsedGroupId.get(e.source) || e.source;
@@ -592,9 +711,10 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
       if (!renderedIdSet.has(projSrc) || !renderedIdSet.has(projDst)) continue;
       const isSel = e.id === selectedEdgeId;
+      const isSimEdge = hasSim && simEdgeSet.has(e.id);
       const isFlow = flowHighlightEdgeIds.has(e.id);
-      const isActive = isSel || isFlow;
-      const stroke = edgeColor(e.tag_type, e.tag_value, isActive);
+      const isActive = isSel || isSimEdge || isFlow;
+      const stroke = isSimEdge && !isSel ? 'var(--ok-fg)' : edgeColor(e.tag_type, e.tag_value, isActive);
       const grpHint =
         projSrc !== e.source
           ? `[#${e.source}] ${e.label}`
@@ -608,23 +728,27 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         target: projDst,
         type: 'smoothstep',
         selected: isSel,
-        zIndex: isSel ? 100 : isFlow ? 20 : 1,
+        zIndex: isSel ? 100 : isSimEdge ? 40 : isFlow ? 20 : 1,
         label: grpHint,
         animated: isActive || (e.tag_type === 'A' && (e.tag_value === 'define' || e.tag_value === 'holiday')),
         style: {
           stroke,
-          strokeWidth: isSel ? 3.2 : isFlow ? 2.8 : e.tag_type === 'N' ? 1.5 : 1.9,
-          opacity: isActive ? 1 : hasFlowTrace ? 0.2 : e.enabled ? 0.94 : 0.32,
+          strokeWidth: isSel ? 3.2 : isSimEdge ? 3.0 : isFlow ? 2.8 : e.tag_type === 'N' ? 1.5 : 1.9,
+          opacity: isActive ? 1 : dimOthers ? 0.18 : e.enabled ? 0.94 : 0.32,
         },
-        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: isSel ? 17 : 15, height: isSel ? 17 : 15 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: isSel || isSimEdge ? 17 : 15, height: isSel || isSimEdge ? 17 : 15 },
         labelShowBg: true,
         labelStyle: isSel
           ? { fontWeight: 800, fontSize: 12, fill: '#ffffff' }
+          : isSimEdge
+          ? { fontWeight: 800, fontSize: 11, fill: 'var(--ok-fg)' }
           : isFlow
           ? { fontWeight: 700, fontSize: 11, fill: 'var(--primary)' }
-          : { fontWeight: 700, fontSize: 10.5, opacity: hasFlowTrace ? 0.28 : 1 },
+          : { fontWeight: 700, fontSize: 10.5, opacity: dimOthers ? 0.25 : 1 },
         labelBgStyle: isSel
           ? { fill: 'var(--primary)', fillOpacity: 1, stroke: 'var(--surface)', strokeWidth: 2 }
+          : isSimEdge
+          ? { fill: 'var(--ok-bg)', fillOpacity: 0.98, stroke: 'var(--ok-fg)', strokeWidth: 1.3 }
           : isFlow
           ? { fill: 'var(--chip-bg)', fillOpacity: 0.98, stroke: 'var(--primary)', strokeWidth: 1 }
           : undefined,
@@ -633,11 +757,90 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       });
     }
     return rawEdges;
-  }, [graph.edges, nodeToCollapsedGroupId, renderedIdSet, selectedEdgeId, flowHighlightEdgeIds]);
+  }, [graph.edges, nodeToCollapsedGroupId, renderedIdSet, selectedEdgeId, flowHighlightEdgeIds, simTrace, simEdgeSet]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(computedNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(computedEdges);
   nodesRef.current = nodes;
+
+  // Intercept single regular node drag position changes for silky 60fps magnetic snap & alignment guide lines
+  const handleNodesChange = useCallback(
+    (changes: NodeChange[]) => {
+      if (isEditMode && !altPressedRef.current && changes.length === 1) {
+        const ch = changes[0];
+        if (
+          ch.type === 'position' &&
+          ch.dragging === true &&
+          ch.position &&
+          !groupById.has(ch.id) &&
+          !nodeToGroupId.has(ch.id)
+        ) {
+          const curRf = nodesRef.current.find((n) => n.id === ch.id);
+          const w = curRf?.measured?.width ?? DEFAULT_CARD_W;
+          const h = curRf?.measured?.height ?? DEFAULT_CARD_H;
+          const others: RectNode[] = [];
+          for (const rn of nodesRef.current) {
+            if (rn.id === ch.id || rn.type === 'wiseGroupFrame') continue;
+            others.push({
+              id: rn.id,
+              x: rn.position.x,
+              y: rn.position.y,
+              w: rn.measured?.width ?? DEFAULT_CARD_W,
+              h: rn.measured?.height ?? DEFAULT_CARD_H,
+            });
+          }
+          const snapped = computeSnapPosition(
+            { id: ch.id, x: ch.position.x, y: ch.position.y, w, h },
+            others,
+            7
+          );
+          ch.position = { x: snapped.x, y: snapped.y };
+          setSnapGuides(snapped.guides);
+        } else if (ch.type === 'position' && ch.dragging === false) {
+          setSnapGuides({});
+        }
+      }
+      onNodesChange(changes);
+    },
+    [isEditMode, groupById, nodeToGroupId, onNodesChange]
+  );
+
+  // Partial Alignment / Distribution for multi-selected nodes (Undoable MoveNodesCommand!)
+  const handleAlignSelectedNodes = useCallback(
+    (nodeKeys: string[], action: AlignAction) => {
+      if (!isEditMode || nodeKeys.length < 2) return;
+      const items: RectNode[] = [];
+      for (const key of nodeKeys) {
+        const rf = nodesRef.current.find((n) => n.id === key);
+        const model = graph.nodes.find((n) => n.key === key);
+        if (!model) continue;
+        const pos = rf?.position || visualPosRef.current[key] || { x: model.x * SCALE_X, y: model.y * SCALE_Y };
+        items.push({
+          id: key,
+          x: pos.x,
+          y: pos.y,
+          w: rf?.measured?.width ?? DEFAULT_CARD_W,
+          h: rf?.measured?.height ?? DEFAULT_CARD_H,
+        });
+      }
+      const nextVisMap = computeAlignedVisualPositions(items, action);
+      const moves: Array<{ key: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [];
+      for (const it of items) {
+        const nextVis = nextVisMap[it.id];
+        const model = graph.nodes.find((n) => n.key === it.id);
+        if (!nextVis || !model) continue;
+        const toX = Math.round(nextVis.x / SCALE_X);
+        const toY = Math.round(nextVis.y / SCALE_Y);
+        if (toX === model.x && toY === model.y) continue;
+        visualPosRef.current[it.id] = { x: toX * SCALE_X, y: toY * SCALE_Y };
+        moves.push({ key: it.id, from: { x: model.x, y: model.y }, to: { x: toX, y: toY } });
+      }
+      if (moves.length > 0) {
+        onMoveNodes(moves, `부분 줄맞춤 (${ALIGN_ACTION_LABELS[action]})`);
+      }
+    },
+    [isEditMode, graph.nodes, onMoveNodes]
+  );
 
   useEffect(() => {
     if (isDraggingRef.current) return;
@@ -801,6 +1004,10 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
 
       if (e.key === 'Escape') {
+        if (inlineEdgeTarget) {
+          setInlineEdgeTarget(null);
+          return;
+        }
         if (contextMenu) {
           setContextMenu(null);
           return;
@@ -882,6 +1089,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     isEditMode,
+    inlineEdgeTarget,
     contextMenu,
     searchOpen,
     selectedNodeKey,
@@ -906,12 +1114,82 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     screenToFlowPosition,
   ]);
 
+  const handleConnectStart = useCallback(
+    (evt: MouseEvent | TouchEvent, params: OnConnectStartParams) => {
+      if (!isEditMode || !params.nodeId) return;
+      didConnectRef.current = false;
+      const pt = 'touches' in evt ? evt.touches[0] : evt;
+      connectingFromRef.current = {
+        nodeId: params.nodeId,
+        handleType: params.handleType,
+        startX: pt?.clientX ?? 0,
+        startY: pt?.clientY ?? 0,
+      };
+    },
+    [isEditMode]
+  );
+
   const handleConnect = useCallback(
     (conn: Connection) => {
       if (!isEditMode || !conn.source || !conn.target) return;
+      didConnectRef.current = true;
       onConnectEndpoints(conn.source, conn.target);
     },
     [isEditMode, onConnectEndpoints]
+  );
+
+  // Drop-to-Add (#1): Drag out-handle (>=22px) onto empty canvas -> open compact 10-node picker right at drop coordinates!
+  const handleConnectEnd = useCallback(
+    (evt: MouseEvent | TouchEvent, connectionState: FinalConnectionState) => {
+      const origin = connectingFromRef.current;
+      connectingFromRef.current = null;
+      const alreadyConnected = didConnectRef.current || Boolean(connectionState?.isValid);
+      didConnectRef.current = false;
+
+      if (!isEditMode || isReconnectingRef.current || alreadyConnected) return;
+      if (!origin || origin.handleType !== 'source') return;
+
+      const targetEl = evt.target as HTMLElement | null;
+      if (!targetEl || !targetEl.closest('.react-flow__renderer')) return;
+      if (targetEl.closest('.react-flow__node') || targetEl.closest('.react-flow__handle')) return;
+
+      const point = 'changedTouches' in evt ? evt.changedTouches[0] : evt;
+      if (!point) return;
+      const clientX = point.clientX;
+      const clientY = point.clientY;
+      // Ignore tiny accidental clicks on the handle dot
+      if (Math.hypot(clientX - origin.startX, clientY - origin.startY) < 22) return;
+
+      const fp = screenToFlowPosition({ x: clientX, y: clientY });
+      const rawPos = {
+        x: Math.round((fp.x - 16) / SCALE_X),
+        y: Math.round((fp.y - 44) / SCALE_Y),
+      };
+
+      const grp = groupById.get(origin.nodeId);
+      const srcNode = graph.nodes.find((n) => n.key === origin.nodeId);
+      const sourceLabel = grp ? grp.name : srcNode ? `#${srcNode.key} ${srcNode.kind_label}` : `#${origin.nodeId}`;
+
+      setInlineEdgeTarget(null);
+      setContextMenu({
+        kind: 'drop-connect',
+        clientX,
+        clientY,
+        sourceId: origin.nodeId,
+        sourceLabel,
+        flowPos: rawPos,
+      });
+    },
+    [isEditMode, screenToFlowPosition, groupById, graph.nodes]
+  );
+
+  // Edge Endpoint Reconnect (#2): Drag existing arrowhead/source anchor to another node while preserving branch metadata
+  const handleReconnect = useCallback(
+    (oldEdge: Edge, newConnection: Connection) => {
+      if (!isEditMode || !newConnection.source || !newConnection.target) return;
+      onReconnectEdge(oldEdge.id, newConnection.source, newConnection.target);
+    },
+    [isEditMode, onReconnectEdge]
   );
 
   // Cohesive Multi-Node & Group (both Collapsed Card AND Expanded Frame + Members!) drag tracking
@@ -986,6 +1264,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   const finishDragTracking = useCallback(
     (list: Node[]) => {
       isDraggingRef.current = false;
+      setSnapGuides({});
       if (!isEditMode || list.length === 0) {
         dragStartRef.current = {};
         return;
@@ -1156,10 +1435,23 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
-        onNodesChange={onNodesChange}
+        onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onSelectionChange={handleSelectionChange}
+        onConnectStart={handleConnectStart}
         onConnect={handleConnect}
+        onConnectEnd={handleConnectEnd}
+        edgesReconnectable={isEditMode}
+        reconnectRadius={12}
+        onReconnectStart={() => {
+          isReconnectingRef.current = true;
+        }}
+        onReconnect={handleReconnect}
+        onReconnectEnd={() => {
+          window.setTimeout(() => {
+            isReconnectingRef.current = false;
+          }, 0);
+        }}
         onNodeDragStart={handleNodeDragStart}
         onNodeDrag={handleNodeDrag}
         onNodeDragStop={handleNodeDragStop}
@@ -1167,6 +1459,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         onSelectionDragStop={handleSelectionDragStop}
         onNodeClick={(evt, rfNode) => {
           setContextMenu(null);
+          setInlineEdgeTarget(null);
           if (evt.ctrlKey || evt.metaKey) return;
           multiSelectedRef.current = [];
           setMultiSelectedIds([]);
@@ -1188,12 +1481,32 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         }}
         onEdgeClick={(_e, edge) => {
           setContextMenu(null);
+          setInlineEdgeTarget(null);
           onSelectNode(null);
           onSelectGroup(null);
           onSelectEdge(edge.id);
         }}
+        onEdgeDoubleClick={(evt, rfEdge) => {
+          if (!isEditMode) return;
+          evt.preventDefault();
+          evt.stopPropagation();
+          const ed = graph.edges.find((item) => item.id === rfEdge.id);
+          if (!ed) return;
+          const srcNode = graph.nodes.find((n) => n.key === ed.source) || null;
+          setContextMenu(null);
+          onSelectNode(null);
+          onSelectGroup(null);
+          onSelectEdge(ed.id);
+          setInlineEdgeTarget({
+            edge: ed,
+            sourceNode: srcNode,
+            clientX: evt.clientX,
+            clientY: evt.clientY,
+          });
+        }}
         onPaneClick={() => {
           setContextMenu(null);
+          setInlineEdgeTarget(null);
           onSelectNode(null);
           onSelectGroup(null);
           onSelectEdge(null);
@@ -1274,6 +1587,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={18} size={1.1} color="var(--border)" />
+        <SnapGuideOverlay guides={snapGuides} />
         <MiniMap
           pannable
           zoomable
@@ -1651,6 +1965,9 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           missingHolidayOnNode={contextMenu.kind === 'node' && missingHolidaySet.has(contextMenu.node.key)}
           onClose={() => setContextMenu(null)}
           onAddNodeAt={onAddNodeAt}
+          onAddConnectedNodeAt={onAddConnectedNodeAt}
+          onInsertNodeOnEdge={onInsertNodeOnEdge}
+          onAlignSelectedNodes={handleAlignSelectedNodes}
           onInsertPresetAt={onInsertPresetAt}
           onOpenPresetManager={onOpenPresetManager}
           onAddConnectedNode={onAddConnectedNode}
@@ -1682,6 +1999,16 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           }}
           onToggleEdgeEnabled={onToggleEdgeEnabled}
           onDeleteEdge={onDeleteEdge}
+        />
+      )}
+
+      {/* Double-Click Inline Edge Label Editor (#6) */}
+      {isEditMode && inlineEdgeTarget && (
+        <EdgeInlineEditor
+          target={inlineEdgeTarget}
+          dnisList={dnisList}
+          onCommit={onUpdateEdge}
+          onClose={() => setInlineEdgeTarget(null)}
         />
       )}
     </div>
