@@ -31,9 +31,18 @@ interface CellEditTarget {
 interface BulkTarget {
   mode: 'create' | 'fill-missing';
   date: string;
+  endDate: string;
   holidayType: '1' | '2';
   desc: string;
   selectedSites: number[];
+}
+
+function calcDaySpan(startIso: string, endIso: string): number {
+  if (!startIso) return 0;
+  const s = new Date(`${startIso}T00:00:00`);
+  const e = new Date(`${(endIso || startIso)}T00:00:00`);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 0;
+  return Math.floor((e.getTime() - s.getTime()) / 86_400_000) + 1;
 }
 
 export const HolidaysPage: React.FC = () => {
@@ -136,7 +145,17 @@ export const HolidaysPage: React.FC = () => {
     e.preventDefault();
     if (!bulkModal) return;
     if (!bulkModal.date.trim()) {
-      toast.push('warn', '날짜를 선택하세요.');
+      toast.push('warn', '시작일을 선택하세요.');
+      return;
+    }
+    const effEnd = bulkModal.mode === 'fill-missing' ? bulkModal.date : bulkModal.endDate || bulkModal.date;
+    const span = calcDaySpan(bulkModal.date, effEnd);
+    if (span < 1) {
+      toast.push('warn', '종료일은 시작일과 같거나 이후여야 합니다.');
+      return;
+    }
+    if (span > 62) {
+      toast.push('warn', '기간 일괄 등록은 1회 최대 62일까지 지원합니다.');
       return;
     }
     if (bulkModal.selectedSites.length === 0) {
@@ -147,12 +166,18 @@ export const HolidaysPage: React.FC = () => {
     try {
       const res = await api.bulkUpsertHolidays({
         holiday_date: bulkModal.date,
+        end_date: effEnd,
         holiday_type: bulkModal.holidayType,
         holiday_desc: bulkModal.desc.trim(),
         site_codes: bulkModal.selectedSites,
       });
       const nextYear = res.holiday_date.slice(0, 4);
-      toast.push('ok', `${res.applied_count}개 사이트에 ${bulkModal.date} 휴일 일괄 등록 완료 (로컬)`);
+      toast.push(
+        'ok',
+        res.date_count > 1
+          ? `${bulkModal.date} ~ ${effEnd} (${res.date_count}일) · ${res.applied_count}개 사이트 일괄 등록 완료 (로컬)`
+          : `${res.applied_count}개 사이트에 ${bulkModal.date} 휴일 일괄 등록 완료 (로컬)`
+      );
       setBulkModal(null);
       if (nextYear && nextYear !== year) {
         setYear(nextYear);
@@ -189,9 +214,11 @@ export const HolidaysPage: React.FC = () => {
 
   const openBulkCreate = () => {
     if (!data) return;
+    const initDate = `${year}-01-01`;
     setBulkModal({
       mode: 'create',
-      date: `${year}-01-01`,
+      date: initDate,
+      endDate: initDate,
       holidayType: '2',
       desc: '',
       selectedSites: data.sites.map((s) => s.site_code),
@@ -384,6 +411,7 @@ export const HolidaysPage: React.FC = () => {
                                 setBulkModal({
                                   mode: 'fill-missing',
                                   date: row.formatted_date,
+                                  endDate: row.formatted_date,
                                   holidayType: dominantType,
                                   desc: row.summary_desc.split(' / ')[0] || '',
                                   selectedSites: row.missing_sites,
@@ -537,37 +565,78 @@ export const HolidaysPage: React.FC = () => {
         </div>
       )}
 
-      {/* Bulk Holiday Create / Missing-Site Fill Modal */}
-      {bulkModal && data && (
+      {/* Bulk Holiday Create (Single / Date-Range) & Missing-Site Fill Modal */}
+      {bulkModal && data && (() => {
+        const effEnd = bulkModal.mode === 'fill-missing' ? bulkModal.date : bulkModal.endDate || bulkModal.date;
+        const daySpan = calcDaySpan(bulkModal.date, effEnd);
+        const rangeInvalid = daySpan < 1 || daySpan > 62;
+        return (
         <div className="modal-backdrop" onClick={() => !saving && setBulkModal(null)}>
-          <form className="modal-card" style={{ maxWidth: 520 }} onSubmit={handleSaveBulk} onClick={(e) => e.stopPropagation()}>
+          <form className="modal-card" style={{ maxWidth: 540 }} onSubmit={handleSaveBulk} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
                 <Sparkles size={16} style={{ color: 'var(--primary)' }} />
                 {bulkModal.mode === 'fill-missing'
                   ? `누락 사이트 일괄 보완 (${bulkModal.date})`
-                  : '전 사이트 휴일 일괄 등록'}
+                  : '휴일 일괄 등록 (단일 · 기간)'}
               </div>
               <button type="button" className="studio-btn is-icon" onClick={() => setBulkModal(null)}>
                 <X size={15} />
               </button>
             </div>
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              {bulkModal.mode === 'create' ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 8, alignItems: 'end' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                      시작일
+                    </label>
+                    <input
+                      type="date"
+                      className="studio-input mono"
+                      style={{ width: '100%' }}
+                      value={bulkModal.date}
+                      onChange={(e) => {
+                        const nextStart = e.target.value;
+                        setBulkModal({
+                          ...bulkModal,
+                          date: nextStart,
+                          endDate: !bulkModal.endDate || bulkModal.endDate < nextStart ? nextStart : bulkModal.endDate,
+                        });
+                      }}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                      종료일 (연휴 시 선택)
+                    </label>
+                    <input
+                      type="date"
+                      className="studio-input mono"
+                      style={{ width: '100%' }}
+                      min={bulkModal.date}
+                      value={bulkModal.endDate}
+                      onChange={(e) => setBulkModal({ ...bulkModal, endDate: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div style={{ paddingBottom: 4 }}>
+                    <span className={`pill mono ${rangeInvalid ? 'pill-err' : daySpan > 1 ? 'pill-chip' : 'pill-muted'}`}>
+                      {daySpan < 1 ? '날짜 오류' : daySpan > 62 ? '최대 62일' : `${daySpan}일`}
+                    </span>
+                  </div>
+                </div>
+              ) : (
                 <div>
                   <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
-                    날짜
+                    대상 일자
                   </label>
-                  <input
-                    type="date"
-                    className="studio-input mono"
-                    style={{ width: '100%' }}
-                    disabled={bulkModal.mode === 'fill-missing'}
-                    value={bulkModal.date}
-                    onChange={(e) => setBulkModal({ ...bulkModal, date: e.target.value })}
-                    required
-                  />
+                  <input type="date" className="studio-input mono" style={{ width: '100%' }} disabled value={bulkModal.date} />
                 </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: 10 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
                     휴일 유형
@@ -582,27 +651,27 @@ export const HolidaysPage: React.FC = () => {
                     <option value="1">공휴일 (1)</option>
                   </select>
                 </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
-                  휴일 설명
-                </label>
-                <input
-                  type="text"
-                  autoFocus
-                  className="studio-input"
-                  style={{ width: '100%' }}
-                  placeholder="예: 2026 성탄절, 임시공휴일"
-                  value={bulkModal.desc}
-                  onChange={(e) => setBulkModal({ ...bulkModal, desc: e.target.value })}
-                />
+                <div>
+                  <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
+                    휴일 설명
+                  </label>
+                  <input
+                    type="text"
+                    autoFocus
+                    className="studio-input"
+                    style={{ width: '100%' }}
+                    placeholder="예: 추석 연휴, 설 연휴, 임시공휴일"
+                    value={bulkModal.desc}
+                    onChange={(e) => setBulkModal({ ...bulkModal, desc: e.target.value })}
+                  />
+                </div>
               </div>
 
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
                   <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
-                    적용 사이트 ({bulkModal.selectedSites.length} / {data.sites.length})
+                    적용 센터 ({bulkModal.selectedSites.length} / {data.sites.length}) ·{' '}
+                    <span style={{ fontWeight: 500 }}>연중무휴 센터 제외 가능</span>
                   </label>
                   <div style={{ display: 'flex', gap: 5 }}>
                     <button
@@ -676,15 +745,20 @@ export const HolidaysPage: React.FC = () => {
               <button
                 type="submit"
                 className="studio-btn is-primary"
-                disabled={saving || bulkModal.selectedSites.length === 0}
+                disabled={saving || rangeInvalid || bulkModal.selectedSites.length === 0}
               >
                 <Sparkles size={13} />
-                {saving ? '등록 중...' : `${bulkModal.selectedSites.length}개 사이트 일괄 적용`}
+                {saving
+                  ? '등록 중...'
+                  : daySpan > 1
+                  ? `${daySpan}일 × ${bulkModal.selectedSites.length}개 센터 일괄 적용`
+                  : `${bulkModal.selectedSites.length}개 센터 일괄 적용`}
               </button>
             </div>
           </form>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

@@ -461,11 +461,19 @@ export const api = {
     }),
   bulkUpsertHolidays: (payload: {
     holiday_date: string;
+    end_date?: string;
     holiday_type: string;
     holiday_desc: string;
     site_codes: number[];
   }) =>
-    request<{ ok: boolean; holiday_date: string; applied_count: number }>('/api/holidays/local/bulk', {
+    request<{
+      ok: boolean;
+      holiday_date: string;
+      end_date: string;
+      date_count: number;
+      applied_count: number;
+      total_cells: number;
+    }>('/api/holidays/local/bulk', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

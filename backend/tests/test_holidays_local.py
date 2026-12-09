@@ -32,19 +32,36 @@ def test_local_holiday_cell_and_bulk_overlay():
             )
             assert bad.status_code == 400
 
-            # Bulk register across 2 sites on a test date
-            b_res = client.post(
+            # Invalid date range (end < start) must return 400
+            bad_range = client.post(
                 "/api/holidays/local/bulk",
                 headers=headers,
                 json={
                     "holiday_date": "2099-12-31",
+                    "end_date": "2099-12-29",
                     "holiday_type": "2",
-                    "holiday_desc": "테스트 일괄 휴일",
+                    "holiday_desc": "역순 오류",
+                    "site_codes": [1],
+                },
+            )
+            assert bad_range.status_code == 400
+
+            # Bulk register a 3-day holiday range across 2 sites
+            b_res = client.post(
+                "/api/holidays/local/bulk",
+                headers=headers,
+                json={
+                    "holiday_date": "2099-12-29",
+                    "end_date": "2099-12-31",
+                    "holiday_type": "2",
+                    "holiday_desc": "테스트 연말 연휴",
                     "site_codes": [1, 2],
                 },
             )
             assert b_res.status_code == 200
+            assert b_res.json()["date_count"] == 3
             assert b_res.json()["applied_count"] == 2
+            assert b_res.json()["total_cells"] == 6
 
             # Single cell edit
             e_res = client.put(

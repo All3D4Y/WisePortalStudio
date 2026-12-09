@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -51,6 +51,7 @@ class LocalHolidayCellRequest(BaseModel):
 
 class LocalHolidayBulkRequest(BaseModel):
     holiday_date: str = Field(..., min_length=8, max_length=12)
+    end_date: Optional[str] = Field(default=None, min_length=8, max_length=12)
     holiday_type: str = Field(default="2")
     holiday_desc: str = Field(default="", max_length=256)
     site_codes: List[int] = Field(..., min_length=1)
@@ -250,7 +251,18 @@ def bulk_upsert_local_holidays(
     user: User = Depends(require_roles("ADMIN", "EDITOR")),
     db: Session = Depends(get_db),
 ):
-    ymd = _normalize_yyyymmdd(payload.holiday_date)
+    start_ymd = _normalize_yyyymmdd(payload.holiday_date)
+    end_ymd = _normalize_yyyymmdd(payload.end_date) if payload.end_date else start_ymd
+    start_dt = datetime.strptime(start_ymd, "%Y%m%d")
+    end_dt = datetime.strptime(end_ymd, "%Y%m%d")
+    if end_dt < start_dt:
+        raise HTTPException(status_code=400, detail="종료일은 시작일과 같거나 이후여야 합니다.")
+
+    day_span = (end_dt - start_dt).days + 1
+    if day_span > 62:
+        raise HTTPException(status_code=400, detail="기간 일괄 등록은 1회 최대 62일까지 지원합니다.")
+
+    target_dates = [(start_dt + timedelta(days=i)).strftime("%Y%m%d") for i in range(day_span)]
     htype = _normalize_holiday_type(payload.holiday_type)
     desc = payload.holiday_desc.strip()
     unique_sites = sorted({int(sc) for sc in payload.site_codes if int(sc) > 0})
@@ -258,47 +270,53 @@ def bulk_upsert_local_holidays(
         raise HTTPException(status_code=400, detail="적용할 사이트를 1개 이상 선택하세요.")
 
     existing = {
-        int(r.site_code): r
+        (int(r.site_code), str(r.holiday_date)): r
         for r in db.query(LocalHolidayOverride)
         .filter(
-            LocalHolidayOverride.holiday_date == ymd,
+            LocalHolidayOverride.holiday_date.in_(target_dates),
             LocalHolidayOverride.site_code.in_(unique_sites),
         )
         .all()
     }
-    for sc in unique_sites:
-        row = existing.get(sc)
-        if not row:
-            db.add(
-                LocalHolidayOverride(
-                    site_code=sc,
-                    holiday_date=ymd,
-                    holiday_type=htype,
-                    holiday_desc=desc,
-                    is_deleted=False,
-                    updated_by=user.username,
+    for ymd in target_dates:
+        for sc in unique_sites:
+            row = existing.get((sc, ymd))
+            if not row:
+                db.add(
+                    LocalHolidayOverride(
+                        site_code=sc,
+                        holiday_date=ymd,
+                        holiday_type=htype,
+                        holiday_desc=desc,
+                        is_deleted=False,
+                        updated_by=user.username,
+                    )
                 )
-            )
-        else:
-            row.holiday_type = htype
-            row.holiday_desc = desc
-            row.is_deleted = False
-            row.updated_by = user.username
-            row.updated_at = utcnow()
+            else:
+                row.holiday_type = htype
+                row.holiday_desc = desc
+                row.is_deleted = False
+                row.updated_by = user.username
+                row.updated_at = utcnow()
     db.commit()
 
+    range_label = f"{start_ymd}~{end_ymd} ({day_span}일)" if day_span > 1 else start_ymd
     write_audit_log(
         db,
         user=user,
         action="HOLIDAY_LOCAL_BULK",
         target_type="holiday",
-        target_id=ymd,
-        summary=f"휴일 일괄 등록: {ymd} ({_type_label(htype)}: {desc or '-'}) · {len(unique_sites)}개 사이트",
+        target_id=f"{start_ymd}-{end_ymd}" if day_span > 1 else start_ymd,
+        summary=f"휴일 일괄 등록: {range_label} ({_type_label(htype)}: {desc or '-'}) · {len(unique_sites)}개 사이트",
         client_ip=request.client.host if request.client else None,
     )
     return {
         "ok": True,
-        "holiday_date": ymd,
+        "holiday_date": start_ymd,
+        "end_date": end_ymd,
+        "date_count": day_span,
+        "dates": target_dates,
         "applied_count": len(unique_sites),
+        "total_cells": day_span * len(unique_sites),
         "site_codes": unique_sites,
     }
