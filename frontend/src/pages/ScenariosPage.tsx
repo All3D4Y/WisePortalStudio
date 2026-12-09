@@ -479,7 +479,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       );
       editor.markSaved();
       setSaveModalPhase('closed');
-      toast.push('ok', `로컬 초안 저장 완료 (${detail.file_name})`);
+      setIsEditMode(false);
+      toast.push('ok', `로컬 초안 저장 완료 · 조회 모드로 전환됨 (${detail.file_name})`);
       loadTree(search);
       return true;
     } catch (err) {
