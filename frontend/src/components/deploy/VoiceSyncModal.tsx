@@ -61,7 +61,6 @@ export const VoiceSyncModal: React.FC<VoiceSyncModalProps> = ({ open, onClose, o
   };
 
   const requiredConfirm = preflight?.required_confirm_text || '반영한다';
-  const hasProd = selectedServers.some((c) => c === 0 || c === 1);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,11 +119,7 @@ export const VoiceSyncModal: React.FC<VoiceSyncModalProps> = ({ open, onClose, o
                     gap: 3,
                     padding: '9px 10px',
                     borderRadius: 9,
-                    border: checked
-                      ? srv.is_prod
-                        ? '1.5px solid var(--err-fg)'
-                        : '1.5px solid var(--primary)'
-                      : '1px solid var(--border)',
+                    border: checked ? '1.5px solid var(--primary)' : '1px solid var(--border)',
                     background: checked ? 'var(--chip-bg)' : 'var(--surface-alt)',
                     cursor: 'pointer',
                     opacity: srv.can_deploy ? 1 : 0.72,
@@ -134,7 +129,7 @@ export const VoiceSyncModal: React.FC<VoiceSyncModalProps> = ({ open, onClose, o
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                       <Server size={12} /> {srv.device_desc}
                     </span>
-                    <span className={`pill ${srv.is_test ? 'pill-ok' : 'pill-err'}`} style={{ fontSize: 10 }}>
+                    <span className={`pill ${srv.is_test ? 'pill-info' : 'pill-chip'}`} style={{ fontSize: 10 }}>
                       {srv.is_test ? 'TEST' : '운영'}
                     </span>
                   </div>
@@ -217,8 +212,8 @@ export const VoiceSyncModal: React.FC<VoiceSyncModalProps> = ({ open, onClose, o
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: 11.5, fontWeight: 700, color: hasProd ? 'var(--err-fg)' : 'var(--muted)' }}>
-                    안전 확인 입력 (<span className="mono">{requiredConfirm}</span>)
+                  <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
+                    안전 확인 입력 (<span className="mono" style={{ color: 'var(--text)' }}>{requiredConfirm}</span>)
                   </label>
                   <input
                     type="text"
@@ -242,7 +237,6 @@ export const VoiceSyncModal: React.FC<VoiceSyncModalProps> = ({ open, onClose, o
           <button
             type="submit"
             className="studio-btn is-primary"
-            style={hasProd ? { background: 'var(--err-fg)', borderColor: 'var(--err-fg)' } : undefined}
             disabled={!preflight?.can_execute || confirmText.trim() !== requiredConfirm || submitting}
           >
             <UploadCloud size={14} />

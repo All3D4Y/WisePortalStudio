@@ -142,7 +142,7 @@ export const StudioShell: React.FC = () => {
           : prev
       );
       toast.push(
-        next ? 'ok' : 'warn',
+        'ok',
         next
           ? '테스트 모드 ON — IVR#TEST만 배포 허용 (운영 서버 · Oracle 쓰기 차단)'
           : '테스트 모드 OFF — 운영 배포 및 Oracle 반영이 개방되었습니다.'
@@ -310,10 +310,10 @@ export const StudioShell: React.FC = () => {
               <span
                 className={`pill mono ${
                   status.deploy?.mode === 'PROD_ENABLED'
-                    ? 'pill-err'
+                    ? 'pill-ok'
                     : status.deploy?.mode === 'TEST_ONLY'
                     ? 'pill-info'
-                    : 'pill-ok'
+                    : 'pill-muted'
                 }`}
                 style={{ fontSize: 9.5, padding: '1px 6px' }}
               >
@@ -433,10 +433,10 @@ export const StudioShell: React.FC = () => {
                             <span
                               className={`pill mono ${
                                 status.deploy?.mode === 'PROD_ENABLED'
-                                  ? 'pill-err'
+                                  ? 'pill-ok'
                                   : status.deploy?.mode === 'TEST_ONLY'
                                   ? 'pill-info'
-                                  : 'pill-ok'
+                                  : 'pill-muted'
                               }`}
                               style={{ fontSize: 10.5 }}
                             >

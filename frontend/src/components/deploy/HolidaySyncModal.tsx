@@ -152,8 +152,8 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--err-fg)' }}>
-                    안전 확인 입력 (<span className="mono">{requiredConfirm}</span>)
+                  <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
+                    안전 확인 입력 (<span className="mono" style={{ color: 'var(--text)' }}>{requiredConfirm}</span>)
                   </label>
                   <input
                     type="text"

@@ -171,8 +171,12 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
           ? `${targetId} 서버 배포 및 SHA-256 검증 완료`
           : `${targetId} 부분 완료 (상세 결과 확인)`
       );
-      await Promise.all([runPreflight(selectedServers), loadHistory()]);
       onDeployed?.();
+      if (res.status === 'OK') {
+        onClose();
+        return;
+      }
+      await Promise.all([runPreflight(selectedServers), loadHistory()]);
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '서버 배포 실패');
     } finally {
@@ -202,8 +206,12 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
       setRollbackTarget(null);
       setRollbackConfirm('');
       setRollbackMemo('');
-      await Promise.all([runPreflight(selectedServers), loadHistory()]);
       onDeployed?.();
+      if (res.status === 'OK') {
+        onClose();
+        return;
+      }
+      await Promise.all([runPreflight(selectedServers), loadHistory()]);
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '백업 복원 실패');
     } finally {
@@ -213,8 +221,8 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
 
   const modeBadge = () => {
     const mode = config?.deploy_mode || preflight?.deploy_mode || 'READ_ONLY';
-    if (mode === 'PROD_ENABLED') return { cls: 'pill-err', label: '운영 배포 허용' };
-    if (mode === 'TEST_ONLY') return { cls: 'pill-ok', label: 'IVR#TEST 배포 허용' };
+    if (mode === 'PROD_ENABLED') return { cls: 'pill-ok', label: '운영 배포 허용' };
+    if (mode === 'TEST_ONLY') return { cls: 'pill-info', label: 'IVR#TEST 전용' };
     return { cls: 'pill-muted', label: 'READ-ONLY 잠금' };
   };
   const mb = modeBadge();
@@ -283,16 +291,8 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
                       gap: 4,
                       padding: '10px 11px',
                       borderRadius: 10,
-                      border: checked
-                        ? srv.is_prod
-                          ? '1.5px solid var(--err-fg)'
-                          : '1.5px solid var(--primary)'
-                        : '1px solid var(--border)',
-                      background: checked
-                        ? srv.is_prod
-                          ? 'color-mix(in srgb, var(--err-bg) 55%, var(--surface))'
-                          : 'var(--chip-bg)'
-                        : 'var(--surface-alt)',
+                      border: checked ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                      background: checked ? 'var(--chip-bg)' : 'var(--surface-alt)',
                       cursor: 'pointer',
                       textAlign: 'left',
                       opacity: srv.can_deploy ? 1 : 0.72,
@@ -303,7 +303,7 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
                         <Server size={13} />
                         {srv.device_desc}
                       </span>
-                      <span className={`pill ${srv.is_test ? 'pill-ok' : 'pill-err'}`} style={{ fontSize: 10, padding: '1px 6px' }}>
+                      <span className={`pill ${srv.is_test ? 'pill-info' : 'pill-chip'}`} style={{ fontSize: 10, padding: '1px 6px' }}>
                         {srv.is_test ? 'TEST' : '운영'}
                       </span>
                     </div>
@@ -462,8 +462,8 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: 11.5, fontWeight: 700, color: hasProdSelected ? 'var(--err-fg)' : 'var(--muted)' }}>
-                    안전 확인 입력 (<span className="mono">{requiredConfirm}</span>)
+                  <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
+                    안전 확인 입력 (<span className="mono" style={{ color: 'var(--text)' }}>{requiredConfirm}</span>)
                   </label>
                   <input
                     type="text"
@@ -484,8 +484,8 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
                     alignItems: 'center',
                     gap: 7,
                     fontSize: 11.5,
-                    color: 'var(--err-fg)',
-                    background: 'var(--err-bg)',
+                    color: 'var(--warn-fg)',
+                    background: 'var(--warn-bg)',
                     padding: '8px 10px',
                     borderRadius: 8,
                   }}
@@ -504,7 +504,6 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
                 <button
                   type="submit"
                   className="studio-btn is-primary"
-                  style={hasProdSelected ? { background: 'var(--err-fg)', borderColor: 'var(--err-fg)' } : undefined}
                   disabled={!preflight?.can_execute || confirmText.trim() !== requiredConfirm || submitting}
                 >
                   <UploadCloud size={14} />
