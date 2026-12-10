@@ -78,6 +78,8 @@ export const StudioShell: React.FC = () => {
   const toast = useToast();
 
   const [activeTab, setActiveTab] = useState<NavTabId>('scenarios');
+  const [visitedTabs, setVisitedTabs] = useState<Partial<Record<NavTabId, boolean>>>({ scenarios: true });
+  const [tabResetKeys, setTabResetKeys] = useState<Partial<Record<NavTabId, number>>>({});
   const [collapsed, setCollapsed] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
@@ -107,11 +109,14 @@ export const StudioShell: React.FC = () => {
     refreshStatus();
   }, []);
 
-  // Global Escape key handler: closes the topmost open modal (.modal-backdrop) or account popover
+  // Global Escape key handler: closes the topmost visible modal (.modal-backdrop) or account popover
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing) return;
-      const backdrops = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop'));
+      const backdrops = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop')).filter((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
       if (backdrops.length > 0) {
         let top = backdrops[backdrops.length - 1];
         let topZ = Number.parseInt(window.getComputedStyle(top).zIndex || '0', 10) || 0;
@@ -153,9 +158,27 @@ export const StudioShell: React.FC = () => {
     setAudioTrack({ filePath, scriptText, recordCode });
   };
 
+  const switchTab = (tab: NavTabId) => {
+    setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
+    setActiveTab(tab);
+  };
+
+  const resetTabToInitial = (tab: NavTabId) => {
+    if (tab === 'scenarios') setJumpTarget(null);
+    setTabResetKeys((prev) => ({ ...prev, [tab]: (prev[tab] || 0) + 1 }));
+  };
+
+  const handleSidebarClick = (tab: NavTabId) => {
+    if (activeTab === tab) {
+      resetTabToInitial(tab);
+      return;
+    }
+    switchTab(tab);
+  };
+
   const handleJumpToScenario = (siteCode: number, scenarioCode: number, nodeKey?: string | null) => {
     setJumpTarget({ siteCode, scenarioCode, nodeKey });
-    setActiveTab('scenarios');
+    switchTab('scenarios');
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -212,7 +235,7 @@ export const StudioShell: React.FC = () => {
           <button
             type="button"
             className="studio-brand-btn"
-            onClick={() => setActiveTab('scenarios')}
+            onClick={() => handleSidebarClick('scenarios')}
             title="WISE IVR Studio · 시나리오로 이동"
           >
             <span className="studio-brand-mark">
@@ -244,8 +267,8 @@ export const StudioShell: React.FC = () => {
                         key={it.id}
                         type="button"
                         className={`studio-nav-item${active ? ' active' : ''}`}
-                        onClick={() => setActiveTab(it.id)}
-                        title={it.label}
+                        onClick={() => handleSidebarClick(it.id)}
+                        title={active ? `${it.label} (다시 클릭 시 초기화)` : it.label}
                       >
                         <span className="studio-nav-icon-badge">
                           <Icon size={15} strokeWidth={2.1} />
@@ -443,29 +466,55 @@ export const StudioShell: React.FC = () => {
         </div>
       </aside>
 
-      {/* Main Content Workspace */}
+      {/* Main Content Workspace (Keep-Alive Tabs: switching preserves state; re-clicking active tab resets) */}
       <div className="studio-main">
         <div className="studio-workspace">
-          {activeTab === 'scenarios' && (
-            <ScenariosPage
-              requestedTarget={jumpTarget}
-              activeAudioPath={audioTrack?.filePath ?? null}
-              onConsumeTarget={() => setJumpTarget(null)}
-              onPlayVoice={handlePlayVoice}
-            />
+          {visitedTabs.scenarios && (
+            <div style={{ display: activeTab === 'scenarios' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%' }}>
+              <ScenariosPage
+                key={tabResetKeys.scenarios || 0}
+                requestedTarget={jumpTarget}
+                activeAudioPath={audioTrack?.filePath ?? null}
+                onConsumeTarget={() => setJumpTarget(null)}
+                onPlayVoice={handlePlayVoice}
+              />
+            </div>
           )}
-          {activeTab === 'voices' && (
-            <VoicesPage
-              activeAudioPath={audioTrack?.filePath ?? null}
-              onPlayVoice={handlePlayVoice}
-              onOpenScenarioNode={handleJumpToScenario}
-            />
+          {visitedTabs.voices && (
+            <div style={{ display: activeTab === 'voices' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%' }}>
+              <VoicesPage
+                key={tabResetKeys.voices || 0}
+                activeAudioPath={audioTrack?.filePath ?? null}
+                onPlayVoice={handlePlayVoice}
+                onOpenScenarioNode={handleJumpToScenario}
+              />
+            </div>
           )}
-          {activeTab === 'holidays' && <HolidaysPage />}
-          {activeTab === 'masters' && <MastersPage />}
-          {activeTab === 'analyzer' && <AnalyzerPage onOpenScenario={handleJumpToScenario} />}
-          {activeTab === 'audit' && <AuditLogsPage />}
-          {activeTab === 'users' && user?.role === 'ADMIN' && <AdminUsersPage />}
+          {visitedTabs.holidays && (
+            <div style={{ display: activeTab === 'holidays' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%' }}>
+              <HolidaysPage key={tabResetKeys.holidays || 0} />
+            </div>
+          )}
+          {visitedTabs.masters && (
+            <div style={{ display: activeTab === 'masters' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%' }}>
+              <MastersPage key={tabResetKeys.masters || 0} />
+            </div>
+          )}
+          {visitedTabs.analyzer && (
+            <div style={{ display: activeTab === 'analyzer' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%' }}>
+              <AnalyzerPage key={tabResetKeys.analyzer || 0} onOpenScenario={handleJumpToScenario} />
+            </div>
+          )}
+          {visitedTabs.audit && (
+            <div style={{ display: activeTab === 'audit' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%' }}>
+              <AuditLogsPage key={tabResetKeys.audit || 0} />
+            </div>
+          )}
+          {visitedTabs.users && user?.role === 'ADMIN' && (
+            <div style={{ display: activeTab === 'users' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%' }}>
+              <AdminUsersPage key={tabResetKeys.users || 0} />
+            </div>
+          )}
         </div>
 
         <AudioMiniPlayer track={audioTrack} onClose={() => setAudioTrack(null)} />

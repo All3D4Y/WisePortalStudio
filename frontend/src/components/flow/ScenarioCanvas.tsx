@@ -1182,9 +1182,11 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     return Array.from(new Set(keys));
   }, [multiSelectedIds, selectedNodeKey, groupById]);
 
-  // Global Keyboard Shortcuts
+  // Global Keyboard Shortcuts (ignored when canvas tab is hidden via keep-alive)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const wrap = canvasWrapRef.current;
+      if (!wrap || wrap.getBoundingClientRect().width === 0) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 

@@ -136,7 +136,7 @@ export const LoginPage: React.FC = () => {
             style={{ width: '100%', height: 38, fontSize: 13.5, borderRadius: 10 }}
             disabled={submitting || !username.trim() || !password}
           >
-            {submitting ? '인증 확인 중...' : '스튜디오 로그인'}
+            {submitting ? '인증 확인 중...' : '로그인'}
           </button>
         </form>
       </div>
