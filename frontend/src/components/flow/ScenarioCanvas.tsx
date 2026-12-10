@@ -2086,7 +2086,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         />
       </ReactFlow>
 
-      {/* Unified Inside-Canvas Top Overlay Strip (Left: Search + Icon Layout, Center: Edit-Only Undo/Redo, Right: Prominent Edit/Save/Exit; flex-wrap guarantees 0px overlap even with both side panels open!) */}
+      {/* Unified Inside-Canvas Top Overlay Strip (3-column grid: Left Alignment/Search, Center Prominent Edit OR Edit-Mode Undo/Redo, Right Save/Exit) */}
       <div
         style={{
           position: 'absolute',
@@ -2095,16 +2095,15 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           right: rightOverlayInset,
           zIndex: 16,
           pointerEvents: 'none',
-          display: 'flex',
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
           alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '6px 8px',
+          gap: 8,
           transition: 'right 160ms ease',
         }}
       >
         {/* Top-Left (#6): Alignment on the LEFT, Search on the RIGHT, no duplicate viewport controls! */}
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5, pointerEvents: 'auto' }}>
+        <div style={{ justifySelf: 'start', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 5, pointerEvents: 'auto', minWidth: 0 }}>
           {/* Alignment + Orphan Visibility */}
           <div
             style={{
@@ -2289,9 +2288,27 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           )}
         </div>
 
-        {/* Top-Center Inside Editor (Requirement #4 & #7): Edit-Mode ONLY Icon-Only Undo / Redo */}
-        {isEditMode && (
-          <div style={{ margin: '0 auto', pointerEvents: 'auto' }}>
+        {/* Top-Center Inside Editor: Prominent Enlarged Edit Button (View Mode) OR Icon-Only Undo / Redo (Edit Mode) */}
+        <div style={{ justifySelf: 'center', pointerEvents: 'auto' }}>
+          {!isEditMode ? (
+            <button
+              type="button"
+              className="studio-btn is-primary"
+              style={{
+                height: 38,
+                padding: '0 22px',
+                fontSize: 13.5,
+                fontWeight: 700,
+                borderRadius: 11,
+                gap: 7,
+                boxShadow: 'var(--shadow-hover)',
+              }}
+              onClick={onEnterEditMode}
+            >
+              <Edit3 size={15} />
+              수정
+            </button>
+          ) : (
             <div
               style={{
                 display: 'inline-flex',
@@ -2329,27 +2346,12 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
                 <Redo2 size={14} />
               </button>
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
-        {/* Top-Right Inside Editor (Requirement #4 & #8): Prominent Edit Mode Entry / Save / Exit to View Mode */}
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 5, pointerEvents: 'auto' }}>
-          {!isEditMode ? (
-            <button
-              type="button"
-              className="studio-btn is-sm is-primary"
-              style={{
-                height: 30,
-                padding: '0 12px',
-                fontWeight: 700,
-                boxShadow: 'var(--shadow-hover)',
-              }}
-              onClick={onEnterEditMode}
-            >
-              <Edit3 size={12} />
-              수정
-            </button>
-          ) : (
+        {/* Top-Right Inside Editor: Save / Exit to View Mode (Edit Mode Only) */}
+        <div style={{ justifySelf: 'end', display: 'flex', alignItems: 'center', gap: 5, pointerEvents: isEditMode ? 'auto' : 'none' }}>
+          {isEditMode && (
             <div
               style={{
                 display: 'inline-flex',
