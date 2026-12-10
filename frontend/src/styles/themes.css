@@ -1133,6 +1133,88 @@ body,
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
 }
 
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--primary);
+}
+
+.studio-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+  background: linear-gradient(
+    to right,
+    var(--primary) 0%,
+    var(--primary) var(--range-pct, 50%),
+    color-mix(in srgb, var(--border) 88%, var(--surface-alt)) var(--range-pct, 50%),
+    color-mix(in srgb, var(--border) 88%, var(--surface-alt)) 100%
+  );
+  transition: box-shadow 140ms ease, opacity 140ms ease;
+}
+.studio-range:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+.studio-range:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.studio-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2.5px solid var(--surface);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--primary) 42%, rgba(0, 0, 0, 0.25));
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+.studio-range:hover:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 20%, transparent);
+}
+.studio-range:active:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 26%, transparent);
+}
+.studio-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2.5px solid var(--surface);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--primary) 42%, rgba(0, 0, 0, 0.25));
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+.studio-range:hover:not(:disabled)::-moz-range-thumb {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 20%, transparent);
+}
+.studio-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: transparent;
+}
+.studio-range.is-compact {
+  height: 5px;
+}
+.studio-range.is-compact::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+.studio-range.is-compact::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+
 .pill {
   display: inline-flex;
   align-items: center;

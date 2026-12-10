@@ -28,6 +28,7 @@ import {
   TtsVoiceItemDto,
 } from '../../types/studio';
 import { useToast } from '../Toast';
+import { TtsParamSlider } from './TtsParamSlider';
 
 const SAMPLE_PROMPTS: Array<{ label: string; text: string }> = [
   {
@@ -450,10 +451,14 @@ export const TtsStudioPanel: React.FC = () => {
   const pitchUnsupported = selectedVoiceMeta?.supports_pitch === false;
   const telUnsupported = selectedVoiceMeta?.supports_telephony === false;
 
+  const pitchSummaryStr = (() => {
+    const s = Number.isInteger(pitch * 10) ? pitch.toFixed(1) : pitch.toFixed(2);
+    return pitch > 0 ? `+${s}` : s;
+  })();
   const audioOptionSummary = [
     voiceName,
     `${speakingRate.toFixed(2)}x`,
-    pitchUnsupported ? '피치 미지원' : `피치 ${pitch > 0 ? `+${pitch.toFixed(1)}` : pitch.toFixed(1)}`,
+    pitchUnsupported ? '피치 미지원' : `피치 ${pitchSummaryStr}`,
     telUnsupported ? 'EQ 미지원' : telephonyOpt ? '전화망 EQ' : 'EQ 꺼짐',
   ].join(' · ');
 
@@ -874,41 +879,33 @@ export const TtsStudioPanel: React.FC = () => {
                     </select>
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
-                        <span style={{ color: 'var(--muted)', fontWeight: 600 }}>말하기 속도</span>
-                        <span className="mono" style={{ fontWeight: 700 }}>{speakingRate.toFixed(2)}x</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.6}
-                        max={1.4}
-                        step={0.05}
-                        value={speakingRate}
-                        onChange={(e) => setSpeakingRate(parseFloat(e.target.value))}
-                      />
-                    </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
+                    <TtsParamSlider
+                      label="말하기 속도"
+                      ariaLabel="말하기 속도"
+                      value={speakingRate}
+                      min={0.5}
+                      max={2.0}
+                      step={0.01}
+                      decimals={2}
+                      maxDecimals={2}
+                      suffix="x"
+                      onChange={setSpeakingRate}
+                    />
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, opacity: pitchUnsupported ? 0.45 : 1 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
-                        <span style={{ color: 'var(--muted)', fontWeight: 600 }}>
-                          음높이 (Pitch){pitchUnsupported ? ' · 미지원' : ''}
-                        </span>
-                        <span className="mono" style={{ fontWeight: 700 }}>
-                          {pitch > 0 ? `+${pitch.toFixed(1)}` : pitch.toFixed(1)}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-6}
-                        max={6}
-                        step={0.5}
-                        disabled={pitchUnsupported}
-                        value={pitchUnsupported ? 0 : pitch}
-                        onChange={(e) => setPitch(parseFloat(e.target.value))}
-                      />
-                    </div>
+                    <TtsParamSlider
+                      label={`음높이 (Pitch)${pitchUnsupported ? ' · 미지원' : ''}`}
+                      ariaLabel="음높이 (Pitch)"
+                      value={pitchUnsupported ? 0 : pitch}
+                      min={-12}
+                      max={12}
+                      step={0.1}
+                      decimals={1}
+                      maxDecimals={2}
+                      showPlus
+                      disabled={pitchUnsupported}
+                      onChange={setPitch}
+                    />
                   </div>
 
                   <label
@@ -1179,22 +1176,30 @@ export const TtsStudioPanel: React.FC = () => {
             <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32, textAlign: 'right' }}>
               {formatAudioTime(currentTime)}
             </span>
-            <input
-              type="range"
-              aria-label="오디오 트랙 슬라이더"
-              min={0}
-              max={duration > 0 ? duration : activeTrack?.durationSec || 1}
-              step={0.05}
-              disabled={!activeTrack}
-              value={Math.min(currentTime, duration > 0 ? duration : activeTrack?.durationSec || 1)}
-              onChange={(e) => handleSeekTrack(parseFloat(e.target.value))}
-              style={{
-                flex: 1,
-                height: 6,
-                accentColor: 'var(--primary)',
-                cursor: activeTrack ? 'pointer' : 'not-allowed',
-              }}
-            />
+            {(() => {
+              const maxDur = duration > 0 ? duration : activeTrack?.durationSec || 1;
+              const curVal = Math.min(currentTime, maxDur);
+              const trackPct = maxDur > 0 ? Math.max(0, Math.min(100, (curVal / maxDur) * 100)) : 0;
+              return (
+                <input
+                  type="range"
+                  aria-label="오디오 트랙 슬라이더"
+                  className="studio-range"
+                  min={0}
+                  max={maxDur}
+                  step={0.05}
+                  disabled={!activeTrack}
+                  value={curVal}
+                  onChange={(e) => handleSeekTrack(parseFloat(e.target.value))}
+                  style={
+                    {
+                      flex: 1,
+                      '--range-pct': `${trackPct}%`,
+                    } as React.CSSProperties
+                  }
+                />
+              );
+            })()}
             <span className="mono" style={{ fontSize: 11, color: 'var(--muted)', minWidth: 32 }}>
               {formatAudioTime(duration > 0 ? duration : activeTrack?.durationSec || 0)}
             </span>

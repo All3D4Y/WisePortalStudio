@@ -16,6 +16,7 @@ import {
   VoiceRefDto,
 } from '../../types/studio';
 import { useToast } from '../Toast';
+import { TtsParamSlider } from '../voices/TtsParamSlider';
 
 interface InlineTtsVoiceCreatorProps {
   siteCode: number;
@@ -225,7 +226,11 @@ export const InlineTtsVoiceCreator: React.FC<InlineTtsVoiceCreatorProps> = ({
     }
   };
 
-  const optionSummary = `${voiceName.replace('ko-KR-', '')} · ${speakingRate.toFixed(2)}x${telUnsupported ? '' : telephonyOpt ? ' · EQ' : ''}`;
+  const pitchSummary =
+    !pitchUnsupported && pitch !== 0
+      ? ` · ${pitch > 0 ? '+' : ''}${Number.isInteger(pitch * 10) ? pitch.toFixed(1) : pitch.toFixed(2)}`
+      : '';
+  const optionSummary = `${voiceName.replace('ko-KR-', '')} · ${speakingRate.toFixed(2)}x${pitchSummary}${telUnsupported ? '' : telephonyOpt ? ' · EQ' : ''}`;
 
   return (
     <div
@@ -412,36 +417,34 @@ export const InlineTtsVoiceCreator: React.FC<InlineTtsVoiceCreatorProps> = ({
               ))}
             </select>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--muted)' }}>
-                  <span>속도</span>
-                  <span className="mono">{speakingRate.toFixed(2)}x</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.6}
-                  max={1.4}
-                  step={0.05}
-                  value={speakingRate}
-                  onChange={(e) => setSpeakingRate(parseFloat(e.target.value))}
-                />
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, opacity: pitchUnsupported ? 0.45 : 1 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--muted)' }}>
-                  <span>피치</span>
-                  <span className="mono">{pitch > 0 ? `+${pitch.toFixed(1)}` : pitch.toFixed(1)}</span>
-                </div>
-                <input
-                  type="range"
-                  min={-6}
-                  max={6}
-                  step={0.5}
-                  disabled={pitchUnsupported}
-                  value={pitchUnsupported ? 0 : pitch}
-                  onChange={(e) => setPitch(parseFloat(e.target.value))}
-                />
-              </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <TtsParamSlider
+                label="속도"
+                ariaLabel="속도"
+                value={speakingRate}
+                min={0.5}
+                max={2.0}
+                step={0.01}
+                decimals={2}
+                maxDecimals={2}
+                suffix="x"
+                compact
+                onChange={setSpeakingRate}
+              />
+              <TtsParamSlider
+                label="피치"
+                ariaLabel="피치"
+                value={pitchUnsupported ? 0 : pitch}
+                min={-12}
+                max={12}
+                step={0.1}
+                decimals={1}
+                maxDecimals={2}
+                showPlus
+                disabled={pitchUnsupported}
+                compact
+                onChange={setPitch}
+              />
             </div>
 
             <label
