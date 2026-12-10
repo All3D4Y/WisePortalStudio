@@ -533,10 +533,10 @@ body,
 .studio-sidebar-brand-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 2px 14px;
-  margin-bottom: 4px;
+  justify-content: center;
+  padding: 4px 0 14px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
   flex-shrink: 0;
 }
 
@@ -546,61 +546,35 @@ body,
 }
 
 .studio-brand-btn {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  min-width: 0;
-  flex: 1;
-  border: none;
-  background: transparent;
-  padding: 2px;
-  cursor: pointer;
-  text-align: left;
-  font-family: inherit;
-  color: var(--text);
-}
-
-.studio-sidebar.is-collapsed .studio-brand-btn {
-  flex: 0 0 auto;
-  justify-content: center;
-}
-
-.studio-brand-mark {
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  background: var(--hero-grad);
-  color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
-  box-shadow: 0 6px 16px color-mix(in srgb, var(--primary) 30%, transparent);
+  border: none;
+  background: transparent;
+  padding: 4px;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: transform 160ms ease, background-color 160ms ease;
 }
 
-.studio-brand-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+.studio-brand-btn:hover {
+  transform: scale(1.04);
+  background: color-mix(in srgb, var(--primary) 6%, transparent);
 }
 
-.studio-brand-name {
-  font-size: 15.5px;
-  font-weight: 800;
-  letter-spacing: -0.025em;
-  color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.studio-brand-logo {
+  display: block;
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  user-select: none;
+  filter: drop-shadow(0 5px 12px color-mix(in srgb, var(--primary) 24%, transparent));
+  transition: width 180ms ease, height 180ms ease;
 }
 
-.studio-brand-sub {
-  font-size: 10.5px;
-  font-weight: 600;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.studio-sidebar.is-collapsed .studio-brand-logo {
+  width: 36px;
+  height: 36px;
 }
 
 .studio-sidebar-nav {
@@ -1014,10 +988,17 @@ body,
   box-shadow: var(--shadow-modal);
 }
 
-.studio-brand-mark.is-lg {
-  width: 42px;
-  height: 42px;
-  border-radius: 13px;
+.studio-login-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 22px;
+}
+
+.studio-brand-logo.is-login {
+  width: 64px;
+  height: 64px;
+  filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--primary) 28%, transparent));
 }
 
 .kpi-grid {

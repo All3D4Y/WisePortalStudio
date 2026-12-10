@@ -20,6 +20,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
+import brandIcon from '../assets/brand-icon.png';
 import { api } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -230,23 +231,16 @@ export const StudioShell: React.FC = () => {
     <div className="studio-shell">
       {/* Left Collapsible Grouped Sidebar (Call Infra Portal layout geometry, Studio colors & icons) */}
       <aside className={`studio-sidebar${collapsed ? ' is-collapsed' : ''}`}>
-        {/* Integrated Brand Header */}
+        {/* Integrated Icon-Only Brand Header */}
         <div className="studio-sidebar-brand-row">
           <button
             type="button"
             className="studio-brand-btn"
             onClick={() => handleSidebarClick('scenarios')}
-            title="WISE IVR Studio · 시나리오로 이동"
+            title="시나리오"
+            aria-label="시나리오"
           >
-            <span className="studio-brand-mark">
-              <Workflow size={17} />
-            </span>
-            {!collapsed && (
-              <span className="studio-brand-text">
-                <span className="studio-brand-name">WISE IVR Studio</span>
-                <span className="studio-brand-sub mono">WISEPORTAL 5.0.8</span>
-              </span>
-            )}
+            <img src={brandIcon} alt="WISE IVR Studio" className="studio-brand-logo" />
           </button>
         </div>
 

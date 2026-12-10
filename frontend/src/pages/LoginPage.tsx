@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Lock, Moon, Sun, User, Workflow } from 'lucide-react';
+import { Lock, Moon, Sun, User } from 'lucide-react';
+import brandIcon from '../assets/brand-icon.png';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
@@ -42,18 +43,8 @@ export const LoginPage: React.FC = () => {
       </button>
 
       <div className="studio-login-card">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 22 }}>
-          <div className="studio-brand-mark is-lg">
-            <Workflow size={20} />
-          </div>
-          <div>
-            <div style={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--text)' }}>
-              WISE IVR Studio
-            </div>
-            <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-              LBUcess · WISEPORTAL 5.0.8
-            </div>
-          </div>
+        <div className="studio-login-brand">
+          <img src={brandIcon} alt="WISE IVR Studio" className="studio-brand-logo is-login" />
         </div>
 
         <form onSubmit={onSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
