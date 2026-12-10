@@ -19,17 +19,19 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
   const [confirmText, setConfirmText] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const effectiveYear = year && year.toLowerCase() !== 'all' ? year : undefined;
+
   useEffect(() => {
     if (!open) return;
     setConfirmText('');
     setMemo('');
     setLoading(true);
     api
-      .preflightHolidaySync(year)
+      .preflightHolidaySync(effectiveYear)
       .then(setPreflight)
       .catch((err) => toast.push('err', err instanceof Error ? err.message : '휴일 사전 점검 실패'))
       .finally(() => setLoading(false));
-  }, [open, year, toast]);
+  }, [open, effectiveYear, toast]);
 
   if (!open) return null;
 
@@ -41,7 +43,7 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
     setSubmitting(true);
     try {
       const res = await api.executeHolidaySync({
-        year,
+        year: effectiveYear,
         memo: memo.trim(),
         confirm_text: confirmText.trim(),
       });
@@ -69,7 +71,9 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Database size={16} style={{ color: 'var(--primary)' }} />
-            <span style={{ fontWeight: 800, fontSize: 14.5 }}>Oracle 휴일 마스터 반영 ({year}년)</span>
+            <span style={{ fontWeight: 800, fontSize: 14.5 }}>
+              Oracle 휴일 마스터 반영 ({effectiveYear ? `${effectiveYear}년` : '전체 연도'})
+            </span>
           </div>
           <button type="button" className="studio-btn is-icon" onClick={onClose}>
             <X size={15} />

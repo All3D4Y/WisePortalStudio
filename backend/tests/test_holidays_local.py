@@ -77,16 +77,30 @@ def test_local_holiday_cell_and_bulk_overlay():
             assert e_res.status_code == 200
             assert e_res.json()["holiday_type"] == "1"
 
-            # Verify matrix reflects the local overlay cleanly
+            # Verify matrix reflects the local overlay cleanly, excludes site_code=0, and sorts descending
             m_res = client.get("/api/holidays/matrix?year=2099", headers=headers)
             assert m_res.status_code == 200
             m_data = m_res.json()
             if m_data.get("oracle_connected"):
+                assert all(s["site_code"] > 0 for s in m_data["sites"])
+                dates_order = [r["date"] for r in m_data["dates"]]
+                assert dates_order == sorted(dates_order, reverse=True)
                 row = next((r for r in m_data["dates"] if r["date"] == "20991231"), None)
                 assert row is not None
                 assert row["cells"]["1"]["holiday_type"] == "1"
                 assert row["cells"]["1"]["is_local"] is True
                 assert row["cells"]["2"]["holiday_type"] == "2"
+
+            # Verify year=all returns all years sorted newest-first without site_code=0
+            all_res = client.get("/api/holidays/matrix?year=all", headers=headers)
+            assert all_res.status_code == 200
+            all_data = all_res.json()
+            if all_data.get("oracle_connected"):
+                assert all_data["year"] == "all"
+                assert all(s["site_code"] > 0 for s in all_data["sites"])
+                all_dates = [r["date"] for r in all_data["dates"]]
+                assert all_dates == sorted(all_dates, reverse=True)
+                assert any(r["date"] == "20991231" for r in all_data["dates"])
 
             # Single cell soft delete
             d_res = client.put(

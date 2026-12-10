@@ -63,17 +63,19 @@ def holiday_matrix(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    target_year = (year or str(datetime.now().year)).strip()
+    raw_year = (year or "all").strip()
+    is_all_years = raw_year.lower() == "all"
+    target_year = "all" if is_all_years else raw_year
     if not oracle_repo.is_configured:
         return {
             "oracle_connected": False,
             "year": target_year,
             "sites": [],
             "dates": [],
-            "message": "ORACLE_PASSWORD 설정 시 22개 사이트 MASTER_HOLIDAY 비교 매트릭스가 실시간 표시됩니다.",
+            "message": "ORACLE_PASSWORD 설정 시 MASTER_HOLIDAY 매트릭스가 실시간 표시됩니다.",
         }
 
-    sites_raw, rows = oracle_repo.get_holidays(year=target_year)
+    sites_raw, rows = oracle_repo.get_holidays(year=None if is_all_years else target_year)
     available_years = list(oracle_repo.get_holiday_years() or [])
     sites = [
         {
@@ -81,6 +83,7 @@ def holiday_matrix(
             "site_name": s.get("site_name") or f"Site {s.get('site_code')}",
         }
         for s in sites_raw
+        if int(s.get("site_code") or 0) > 0
     ]
     site_codes = [s["site_code"] for s in sites]
     valid_site_set = set(site_codes)
@@ -91,7 +94,7 @@ def holiday_matrix(
         y = (ov.holiday_date or "")[:4]
         if y and y not in available_years:
             available_years.append(y)
-    if target_year not in available_years:
+    if not is_all_years and target_year not in available_years:
         available_years.append(target_year)
     available_years.sort(reverse=True)
 
@@ -101,6 +104,8 @@ def holiday_matrix(
         if not d:
             continue
         sc = int(r.get("site_code") or 0)
+        if sc <= 0 or (valid_site_set and sc not in valid_site_set):
+            continue
         htype = str(r.get("holiday_type") or "")
         desc = (r.get("holiday_desc") or "").strip()
         entry = by_date.setdefault(
@@ -118,17 +123,16 @@ def holiday_matrix(
             "is_local": False,
         }
 
-    # Overlay local edits / additions / soft-deletes for target_year
-    local_year_rows = (
-        db.query(LocalHolidayOverride)
-        .filter(LocalHolidayOverride.holiday_date.like(f"{target_year}%"))
-        .all()
-    )
+    # Overlay local edits / additions / soft-deletes (all years or target_year)
+    local_q = db.query(LocalHolidayOverride)
+    if not is_all_years:
+        local_q = local_q.filter(LocalHolidayOverride.holiday_date.like(f"{target_year}%"))
+    local_year_rows = local_q.all()
     local_change_count = 0
     for ov in local_year_rows:
         d = (ov.holiday_date or "").strip()
         sc = int(ov.site_code)
-        if not d or (valid_site_set and sc not in valid_site_set):
+        if not d or sc <= 0 or (valid_site_set and sc not in valid_site_set):
             continue
         local_change_count += 1
         if ov.is_deleted:
@@ -151,7 +155,7 @@ def holiday_matrix(
             }
 
     dates_list: List[Dict[str, Any]] = []
-    for d in sorted(by_date.keys()):
+    for d in sorted(by_date.keys(), reverse=True):
         item = by_date[d]
         if not item["cells"]:
             continue

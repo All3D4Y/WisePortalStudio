@@ -1069,16 +1069,17 @@ class DeployService:
     # ------------------------------------------------------------------
 
     def preflight_holidays(self, db: Session, year: Optional[str], user: User) -> Dict[str, Any]:
+        norm_year = None if (not year or year.strip().lower() == "all") else year.strip()
         q = db.query(LocalHolidayOverride)
-        if year:
-            q = q.filter(LocalHolidayOverride.holiday_date.like(f"{year.strip()}%"))
+        if norm_year:
+            q = q.filter(LocalHolidayOverride.holiday_date.like(f"{norm_year}%"))
         rows = q.order_by(LocalHolidayOverride.holiday_date.asc(), LocalHolidayOverride.site_code.asc()).all()
 
         # Compare against live Oracle MASTER_HOLIDAY to classify INSERT / UPDATE / DELETE
         live_map: Dict[Tuple[int, str], Dict[str, Any]] = {}
         site_names: Dict[int, str] = {}
         if self.oracle.is_configured:
-            sites_raw, live_rows = self.oracle.get_holidays(year=year)
+            sites_raw, live_rows = self.oracle.get_holidays(year=norm_year)
             for s in sites_raw:
                 site_names[int(s["site_code"])] = str(s.get("site_name") or f"Site {s['site_code']}")
             for r in live_rows:
@@ -1128,7 +1129,7 @@ class DeployService:
             block_reasons.append("Oracle DB 연결 정보가 설정되지 않았습니다.")
 
         return {
-            "year": year or "ALL",
+            "year": norm_year or "ALL",
             "deploy_mode": eff["mode"],
             "oracle_writes_active": eff["oracle_writes_active"],
             "can_execute": len(block_reasons) == 0,
@@ -1153,7 +1154,8 @@ class DeployService:
         if (confirm_text or "").strip() != "휴일반영":
             raise DeployGuardError("확인을 위해 '휴일반영'을 정확히 입력하세요.")
 
-        pf = self.preflight_holidays(db, year, user)
+        norm_year = None if (not year or year.strip().lower() == "all") else year.strip()
+        pf = self.preflight_holidays(db, norm_year, user)
         if not pf["changes"]:
             raise DeployValidationError("Oracle DB에 반영할 로컬 휴일 변경사항이 없습니다.")
 
@@ -1161,8 +1163,8 @@ class DeployService:
 
         # Clear applied local overrides
         q = db.query(LocalHolidayOverride)
-        if year:
-            q = q.filter(LocalHolidayOverride.holiday_date.like(f"{year.strip()}%"))
+        if norm_year:
+            q = q.filter(LocalHolidayOverride.holiday_date.like(f"{norm_year}%"))
         for ov in q.all():
             db.delete(ov)
 
@@ -1170,8 +1172,8 @@ class DeployService:
             actor=user.username,
             role=user.role,
             deploy_type="HOLIDAY",
-            target_id=f"holidays:{year or 'ALL'}",
-            target_name=f"휴일 {pf['total_changes']}건 ({year or '전체'})",
+            target_id=f"holidays:{norm_year or 'ALL'}",
+            target_name=f"휴일 {pf['total_changes']}건 ({norm_year or '전체'})",
             server_codes_json="[]",
             oracle_synced=True,
             readback_verified=True,
