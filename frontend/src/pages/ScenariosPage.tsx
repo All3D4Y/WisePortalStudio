@@ -198,7 +198,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     readStoredWidth(TREE_WIDTH_STORAGE_KEY, DEFAULT_TREE_WIDTH, 185, 480)
   );
   const [inspectorWidth, setInspectorWidth] = useState<number>(() =>
-    readStoredWidth(INSPECTOR_WIDTH_STORAGE_KEY, DEFAULT_INSPECTOR_WIDTH, 250, 620)
+    readStoredWidth(INSPECTOR_WIDTH_STORAGE_KEY, DEFAULT_INSPECTOR_WIDTH, 288, 620)
   );
   const [resizingPanel, setResizingPanel] = useState<'tree' | 'inspector' | null>(null);
   const [expandedSites, setExpandedSites] = useState<Record<number, boolean>>({});
@@ -371,7 +371,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       document.body.classList.add('is-resizing-panel');
       const onMove = (ev: MouseEvent) => {
         // Dragging the LEFT edge leftwards increases the right inspector's width
-        const next = Math.max(250, Math.min(maxAllowed, Math.round(startW - (ev.clientX - startX))));
+        const next = Math.max(288, Math.min(maxAllowed, Math.round(startW - (ev.clientX - startX))));
         setInspectorWidth(next);
       };
       const onUp = () => {

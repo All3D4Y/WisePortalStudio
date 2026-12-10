@@ -238,13 +238,28 @@ export const InlineTtsVoiceCreator: React.FC<InlineTtsVoiceCreatorProps> = ({
         display: 'flex',
         flexDirection: 'column',
         gap: 8,
+        minWidth: 0,
+        overflow: 'hidden',
       }}
     >
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 800, color: 'var(--primary)' }}>
-          <Sparkles size={12} />
-          TTS 즉시 생성 · 저장 · 적용
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, minWidth: 0 }}>
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            fontSize: 11.5,
+            fontWeight: 800,
+            color: 'var(--primary)',
+            minWidth: 0,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <Sparkles size={12} style={{ flexShrink: 0 }} />
+          TTS 생성 · 적용
         </span>
         <button
           type="button"
@@ -344,7 +359,7 @@ export const InlineTtsVoiceCreator: React.FC<InlineTtsVoiceCreatorProps> = ({
           type="text"
           className="studio-input mono"
           style={{ width: '100%', height: 28, fontSize: 11 }}
-          placeholder="파일명 (비우면 자동 생성 · .vce)"
+          placeholder="파일명 (자동 생성)"
           value={fileName}
           onChange={(e) => setFileName(e.target.value)}
         />
@@ -452,26 +467,30 @@ export const InlineTtsVoiceCreator: React.FC<InlineTtsVoiceCreatorProps> = ({
       </div>
 
       {/* Action Buttons: Preview + 1-Shot Create/Save/Apply */}
-      <div style={{ display: 'flex', gap: 6 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
         <button
           type="button"
           className="studio-btn is-sm"
-          style={{ flex: '0 0 auto', height: 30, fontSize: 11.5 }}
+          style={{ flex: '1 1 82px', minWidth: 0, height: 29, padding: '0 8px', fontSize: 11, justifyContent: 'center' }}
           disabled={ttsReady === false || previewing || applying || !scriptText.trim()}
           onClick={handlePreview}
         >
-          {validPreviewKey ? <Volume2 size={12} /> : <Play size={11} fill="currentColor" />}
-          {previewing ? '생성 중...' : validPreviewKey ? `다시 듣기 (${previewCache?.durationSec}초)` : '미리듣기'}
+          {validPreviewKey ? <Volume2 size={12} style={{ flexShrink: 0 }} /> : <Play size={11} fill="currentColor" style={{ flexShrink: 0 }} />}
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {previewing ? '생성 중...' : validPreviewKey ? `다시 듣기 (${previewCache?.durationSec}초)` : '미리듣기'}
+          </span>
         </button>
         <button
           type="button"
           className="studio-btn is-sm is-primary"
-          style={{ flex: 1, height: 30, fontSize: 11.5, fontWeight: 700, justifyContent: 'center' }}
+          style={{ flex: '1.3 1 96px', minWidth: 0, height: 29, padding: '0 8px', fontSize: 11, fontWeight: 700, justifyContent: 'center' }}
           disabled={ttsReady === false || previewing || applying || !scriptText.trim() || !targetDir}
           onClick={handleCreateAndApply}
         >
-          <Sparkles size={12} />
-          {applying ? '저장 · 적용 중...' : '생성 · 저장 · 적용'}
+          <Sparkles size={12} style={{ flexShrink: 0 }} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {applying ? '적용 중...' : '생성 · 적용'}
+          </span>
         </button>
       </div>
     </div>

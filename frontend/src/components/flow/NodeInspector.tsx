@@ -180,12 +180,12 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
   const renderVoiceList = (field: string, title: string, items: VoiceRefDto[]) => (
     <section>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 6 }}>
-        <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+        <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', whiteSpace: 'nowrap' }}>
           {title} ({items.length})
         </span>
         {!readOnly && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
             <button
               type="button"
               className={`studio-btn is-sm ${ttsCreatorField === field ? 'is-primary' : ''}`}
@@ -577,14 +577,14 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 />
               </div>
             </div>
-            {renderVoiceList('ErrInput', '전역 오입력 안내 (ErrInput)', node.voices.filter((v) => v.source_field === 'ErrInput'))}
-            {renderVoiceList('ErrTimeOver', '전역 미입력 안내 (ErrTimeOver)', node.voices.filter((v) => v.source_field === 'ErrTimeOver'))}
-            {renderVoiceList('ErrCountOver', '전역 횟수초과 안내 (ErrCountOver)', node.voices.filter((v) => v.source_field === 'ErrCountOver'))}
+            {renderVoiceList('ErrInput', '전역 오입력 안내', node.voices.filter((v) => v.source_field === 'ErrInput'))}
+            {renderVoiceList('ErrTimeOver', '전역 미입력 안내', node.voices.filter((v) => v.source_field === 'ErrTimeOver'))}
+            {renderVoiceList('ErrCountOver', '전역 횟수초과 안내', node.voices.filter((v) => v.source_field === 'ErrCountOver'))}
           </section>
         )}
 
         {/* Voice list (PLAYVOICE, FLOWDTMF, INPUTDTMF, CALLEND, CALLTRANS, PLAYMOBILE) */}
-        {hasVoiceSection && renderVoiceList('SelectVoice', '안내 음성 · TTS', selectVoices)}
+        {hasVoiceSection && renderVoiceList('SelectVoice', '안내 음성', selectVoices)}
 
         {/* INPUTDTMF (3) Essentials */}
         {tk === 3 && (
