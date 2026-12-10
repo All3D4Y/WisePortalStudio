@@ -541,7 +541,7 @@ export const TtsStudioPanel: React.FC = () => {
                         {status.key_source === 'db' ? '로컬 DB' : '.env'})
                       </>
                     ) : (
-                      'Google Cloud Text-to-Speech API 키를 등록하면 바로 테스트할 수 있습니다.'
+                      'Google Cloud TTS API 키를 등록하세요.'
                     )}
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
@@ -605,9 +605,6 @@ export const TtsStudioPanel: React.FC = () => {
                           키 삭제
                         </button>
                       )}
-                    </div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.45 }}>
-                      · 저장 전 무료 엔드포인트(<code className="mono">/v1/voices</code>, 0원)로 확인하며, 키는 <code className="mono">wise-240</code> 로컬 DB에만 보관됩니다.
                     </div>
                   </form>
                 )}
@@ -729,7 +726,7 @@ export const TtsStudioPanel: React.FC = () => {
                     handleSynthesize();
                   }
                 }}
-                placeholder="안내 멘트를 입력하세요. (Ctrl+Enter로 바로 생성)"
+                placeholder="안내 멘트를 입력하세요."
               />
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
@@ -802,7 +799,7 @@ export const TtsStudioPanel: React.FC = () => {
               onClick={handleSynthesize}
             >
               <Sparkles size={14} />
-              {synthesizing ? '생성 중...' : '음성 생성 · 미리듣기 (Ctrl+Enter)'}
+              {synthesizing ? '생성 중...' : '음성 생성 · 미리듣기'}
             </button>
 
             {/* Merged Collapsible Voice & Audio Options */}
@@ -931,7 +928,7 @@ export const TtsStudioPanel: React.FC = () => {
                       onChange={(e) => setTelephonyOpt(e.target.checked)}
                     />
                     <span>
-                      <strong>전화망 최적화 (Telephony EQ)</strong> — 8kHz 콜센터 전화 회선에서 또렷하게 들리도록 보정
+                      <strong>전화망 최적화 (Telephony EQ)</strong>
                     </span>
                   </label>
                 </div>
@@ -1023,7 +1020,7 @@ export const TtsStudioPanel: React.FC = () => {
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--muted)' }}>
                       <Clock size={11} />
-                      비교 클립은 저장 후 <strong>7일 뒤 자동 삭제</strong>됩니다. 우측 하단 <strong>비교 클립</strong>에서 언제든 다시 들을 수 있습니다.
+                      비교 클립은 저장 후 <strong>7일 뒤 자동 삭제</strong>됩니다.
                     </div>
                   </div>
                 )}
@@ -1128,7 +1125,6 @@ export const TtsStudioPanel: React.FC = () => {
           ) : (
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--muted)' }}>재생 대기 중</div>
-              <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>8kHz .vce 미리듣기</div>
             </div>
           )}
         </div>
@@ -1247,10 +1243,8 @@ export const TtsStudioPanel: React.FC = () => {
               </div>
 
               {clips.length === 0 ? (
-                <div style={{ padding: '18px 8px', textAlign: 'center', fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.5 }}>
+                <div style={{ padding: '18px 8px', textAlign: 'center', fontSize: 11.5, color: 'var(--muted)' }}>
                   저장된 비교 클립이 없습니다.
-                  <br />
-                  음성 생성 후 <strong>비교 클립 저장</strong>을 눌러 보세요.
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 300, overflowY: 'auto' }}>

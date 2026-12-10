@@ -308,7 +308,7 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
                       </span>
                     </div>
                     <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-                      {srv.device_ip} · 코드 {srv.device_code}
+                      {srv.device_ip}
                     </div>
                     <div style={{ fontSize: 10.5, display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
                       {!srv.can_deploy ? (
@@ -360,9 +360,6 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 11.5 }}>
                     <span className="pill pill-info mono" style={{ fontSize: 11 }}>
                       자동 스냅샷: {preflight.backup_name_preview}
-                    </span>
-                    <span className="pill pill-muted mono" style={{ fontSize: 11 }}>
-                      SHA-256: {preflight.xml_sha256.slice(0, 12)}…
                     </span>
                     <span className={`pill ${preflight.oracle_writes_active ? 'pill-ok' : 'pill-muted'}`} style={{ fontSize: 11 }}>
                       Oracle 메타: {preflight.oracle_writes_active ? '자동 반영' : '미반영 (DS 전용)'}

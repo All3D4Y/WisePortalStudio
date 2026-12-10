@@ -328,7 +328,6 @@ export const GroupInspector: React.FC<GroupInspectorProps> = ({
             <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
               그룹 내 세부 노드 ({members.length})
             </span>
-            <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>클릭하여 세부 편집</span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
             {members.map((m) => {

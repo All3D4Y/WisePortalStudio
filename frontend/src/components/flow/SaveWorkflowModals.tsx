@@ -58,9 +58,6 @@ export const SaveDecisionModal: React.FC<SaveDecisionModalProps> = ({
           <span className="pill pill-muted mono">분기 {edgeCount}</span>
           {groupCount > 0 && <span className="pill pill-chip mono">그룹 {groupCount}</span>}
         </div>
-        <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-          * 저장 전 <strong>비교보기</strong>로 Before / After 캔버스에서 실제 변경된 노드·속성·연결을 먼저 확인할 수 있습니다. (현재 읽기 전용 안전 모드로 로컬 초안에 저장됩니다.)
-        </div>
       </div>
       <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
         <button type="button" className="studio-btn" disabled={saving || comparing} onClick={onCompare}>
@@ -192,7 +189,7 @@ export const SaveCompareModal: React.FC<SaveCompareModalProps> = ({
         <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
           <button type="button" className="studio-btn" disabled={saving} onClick={onBackToDecision}>
             <ArrowLeft size={13} />
-            취소 (저장 알림창으로)
+            이전
           </button>
           <button type="button" className="studio-btn is-primary" disabled={saving} onClick={onSave}>
             <Save size={13} />

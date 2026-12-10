@@ -104,7 +104,7 @@ export const CreateScenarioModal: React.FC<CreateScenarioModalProps> = ({
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
             <FilePlus2 size={16} style={{ color: 'var(--primary)' }} />
-            새 시나리오 생성 (로컬 초안)
+            새 시나리오 생성
           </div>
           <button type="button" className="studio-btn is-icon" onClick={onClose}>
             <X size={15} />
@@ -317,7 +317,7 @@ export const CopyScenarioModal: React.FC<CopyScenarioModalProps> = ({
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
             <CopyPlus size={16} style={{ color: 'var(--primary)' }} />
-            시나리오 복제 (로컬 복사본 생성)
+            시나리오 복제
           </div>
           <button type="button" className="studio-btn is-icon" onClick={onClose}>
             <X size={15} />
@@ -561,10 +561,6 @@ export const ScenarioPropertiesModal: React.FC<ScenarioPropertiesModalProps> = (
               />
             </div>
 
-            <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-              * 현재 읽기 전용 운영 안전 모드에서는 로컬 스튜디오 DB에 우선 반영되며, Oracle/DS 실서버에는 영향을 주지 않습니다.
-            </div>
-
             {error && <div className="pill pill-err" style={{ borderRadius: 8 }}>{error}</div>}
           </div>
           <div className="modal-footer">
@@ -648,7 +644,7 @@ export const ScenarioGroupModal: React.FC<ScenarioGroupModalProps> = ({
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
             <FolderPlus size={16} style={{ color: 'var(--primary)' }} />
-            {editingGroup ? '로컬 시나리오 그룹 수정' : '새 시나리오 그룹 생성'}
+            {editingGroup ? '시나리오 그룹 수정' : '새 시나리오 그룹 생성'}
           </div>
           <button type="button" className="studio-btn is-icon" onClick={onClose}>
             <X size={15} />
@@ -703,10 +699,6 @@ export const ScenarioGroupModal: React.FC<ScenarioGroupModalProps> = ({
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="그룹 용도 메모"
               />
-            </div>
-
-            <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-              * 현재 읽기 전용 운영 안전 모드에서는 로컬 스튜디오 DB에 생성되며, 실서버 Oracle/DS에는 영향을 주지 않습니다.
             </div>
 
             {error && <div className="pill pill-err" style={{ borderRadius: 8 }}>{error}</div>}

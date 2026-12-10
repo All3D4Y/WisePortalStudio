@@ -287,7 +287,7 @@ export const InlineTtsVoiceCreator: React.FC<InlineTtsVoiceCreatorProps> = ({
             handleCreateAndApply();
           }
         }}
-        placeholder="안내할 멘트를 바로 입력하세요. (Ctrl+Enter로 즉시 생성·적용)"
+        placeholder="안내할 멘트를 입력하세요."
       />
 
       {/* Compact Folder & Filename */}
@@ -445,7 +445,7 @@ export const InlineTtsVoiceCreator: React.FC<InlineTtsVoiceCreatorProps> = ({
                 checked={telUnsupported ? false : telephonyOpt}
                 onChange={(e) => setTelephonyOpt(e.target.checked)}
               />
-              전화망 EQ (8kHz 보정)
+              전화망 EQ
             </label>
           </div>
         )}

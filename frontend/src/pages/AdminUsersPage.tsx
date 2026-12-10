@@ -134,7 +134,7 @@ export const AdminUsersPage: React.FC = () => {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <header className="studio-subheader">
         <div className="studio-subheader-title">
-          <span style={{ fontWeight: 800, fontSize: 15 }}>계정 · RBAC 관리</span>
+          <span style={{ fontWeight: 800, fontSize: 15 }}>계정 관리</span>
           <span className="pill pill-chip mono">{users.length}명</span>
         </div>
 
@@ -196,7 +196,7 @@ export const AdminUsersPage: React.FC = () => {
             <div>
               <span className="pill pill-chip mono">ADMIN</span>
               <div style={{ color: 'var(--muted)', marginTop: 5, lineHeight: 1.45 }}>
-                전체 시나리오·음성·휴일 편집, Google TTS API 키 설정, 계정 관리 및 향후 운영 배포
+                전체 시나리오·음성·휴일 편집, Google TTS API 키 설정, 계정 관리, 운영 배포
               </div>
             </div>
             <div>
@@ -221,7 +221,7 @@ export const AdminUsersPage: React.FC = () => {
                 <th style={{ width: 56 }}>ID</th>
                 <th style={{ minWidth: 110 }}>아이디</th>
                 <th style={{ minWidth: 130 }}>표시 이름</th>
-                <th style={{ width: 120 }}>권한 (RBAC)</th>
+                <th style={{ width: 120 }}>권한</th>
                 <th style={{ width: 84 }}>상태</th>
                 <th style={{ minWidth: 160 }}>최근 로그인</th>
                 <th style={{ width: 190 }}>작업</th>

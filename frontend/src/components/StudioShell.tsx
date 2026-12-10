@@ -581,16 +581,9 @@ export const StudioShell: React.FC = () => {
                                 background: status.deploy.test_mode ? 'var(--chip-bg)' : 'var(--surface-alt)',
                               }}
                             >
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)' }}>
-                                  테스트 모드 {status.deploy.test_mode ? 'ON' : 'OFF'}
-                                </span>
-                                <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-                                  {status.deploy.test_mode
-                                    ? '켜짐: IVR#TEST만 배포 가능, 운영 서버·Oracle 쓰기 자동 차단'
-                                    : '꺼짐: 운영 IVR#1·#2 배포 및 Oracle DB 반영 허용'}
-                                </span>
-                              </div>
+                              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)' }}>
+                                테스트 모드 {status.deploy.test_mode ? 'ON' : 'OFF'}
+                              </span>
                               <button
                                 type="button"
                                 role="switch"

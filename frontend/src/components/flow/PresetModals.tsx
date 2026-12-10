@@ -444,7 +444,7 @@ export const PresetManagerModal: React.FC<PresetManagerModalProps> = ({
                 {/* Preset Nodes inline editor */}
                 <div>
                   <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
-                    포함 노드 ({nodesDraft.length}) · 메모 / 전환번호 편집 가능
+                    포함 노드 ({nodesDraft.length})
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {nodesDraft.map((n, idx) => (
@@ -507,7 +507,7 @@ export const PresetManagerModal: React.FC<PresetManagerModalProps> = ({
                 {edgesDraft.length > 0 && (
                   <div>
                     <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
-                      내부 분기 ({edgesDraft.length}) · 조건/시간값 편집 가능
+                      내부 분기 ({edgesDraft.length})
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                       {edgesDraft.map((ed, idx) => (
@@ -704,7 +704,7 @@ export const GroupUngroupConfirmModal: React.FC<GroupUngroupConfirmModalProps> =
           반영할 변경: <strong style={{ color: 'var(--text)' }}>{actionSummary}</strong>
         </div>
         <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-          그룹을 해제하고 수정사항을 반영하시겠습니까? (Ctrl+Z로 다시 묶인 상태로 되돌릴 수 있습니다.)
+          그룹을 해제하고 수정사항을 반영하시겠습니까?
         </div>
       </div>
       <div className="modal-footer">

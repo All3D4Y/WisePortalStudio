@@ -158,7 +158,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
           ]}
         />
 
-        {subTab === 'catalog' ? (
+        {subTab === 'catalog' && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <SegmentedTabs
               value={usageFilter}
@@ -188,10 +188,6 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
               새로고침
             </button>
           </div>
-        ) : (
-          <span className="pill pill-muted" style={{ fontSize: 11 }}>
-            로컬 8kHz .vce 테스트 (운영 서버 미반영)
-          </span>
         )}
       </header>
 
@@ -282,8 +278,8 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
                 <th style={{ width: 64 }}>재생</th>
                 <th style={{ width: 130 }}>사이트</th>
                 <th style={{ width: 76 }}>코드</th>
-                <th style={{ width: 250 }}>음성 파일 (.vce)</th>
-                <th>멘트 원고 (RECORD_FILE_DESC)</th>
+                <th style={{ width: 250 }}>음성 파일</th>
+                <th>멘트 원고</th>
                 <th style={{ width: 106 }}>역추적</th>
                 <th style={{ width: 68 }}>관리</th>
               </tr>

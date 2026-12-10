@@ -123,9 +123,6 @@ export const VoiceFolderModal: React.FC<VoiceFolderModalProps> = ({
                 value={recordDir}
                 onChange={(e) => setRecordDir(e.target.value)}
               />
-              <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-                영문·숫자·한글·<code className="mono">_</code>·<code className="mono">-</code>·<code className="mono">/</code> 사용 가능 · 로컬 카탈로그에 즉시 반영됩니다.
-              </span>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>

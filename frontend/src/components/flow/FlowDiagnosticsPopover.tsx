@@ -187,26 +187,22 @@ export const FlowDiagnosticsPopover: React.FC<FlowDiagnosticsPopoverProps> = ({
             })}
           </div>
 
-          {/* Calm reassuring footer for intentionally disconnected standby nodes */}
-          <div
-            style={{
-              padding: '7px 11px',
-              borderTop: '1px solid var(--border)',
-              background: 'var(--surface-alt)',
-              fontSize: 10.5,
-              color: 'var(--muted)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-            }}
-          >
-            <span>
-              {diagnostics.standbyCount > 0
-                ? `미연결 대기 노드 ${diagnostics.standbyCount}개는 점검에서 제외됨`
-                : '편집·저장을 차단하지 않는 참고용 점검입니다.'}
-            </span>
-            {diagnostics.standbyCount > 0 && (
+          {/* Standby nodes visibility toggle footer (only shown when standby nodes exist) */}
+          {diagnostics.standbyCount > 0 && (
+            <div
+              style={{
+                padding: '7px 11px',
+                borderTop: '1px solid var(--border)',
+                background: 'var(--surface-alt)',
+                fontSize: 10.5,
+                color: 'var(--muted)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <span>미연결 대기 노드 {diagnostics.standbyCount}개 제외</span>
               <button
                 type="button"
                 onClick={onToggleOrphans}
@@ -223,8 +219,8 @@ export const FlowDiagnosticsPopover: React.FC<FlowDiagnosticsPopoverProps> = ({
               >
                 {showOrphans ? '대기 숨김' : '대기 표시'}
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
     </div>

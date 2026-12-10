@@ -588,11 +588,11 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       editor.markSaved();
       setSaveModalPhase('closed');
       setIsEditMode(false);
-      toast.push('ok', `로컬 초안 저장 완료 · 조회 모드로 전환됨 (${detail.file_name})`);
+      toast.push('ok', `저장 완료 (${detail.file_name})`);
       loadTree(search);
       return true;
     } catch (err) {
-      toast.push('err', err instanceof Error ? err.message : '로컬 초안 저장 실패');
+      toast.push('err', err instanceof Error ? err.message : '저장 실패');
       return false;
     } finally {
       setSavingDraft(false);
@@ -1818,7 +1818,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             className="studio-btn is-sm"
             disabled={!graph || compilingPreview}
             onClick={() => runPreviewCompile(isAdmin)}
-            title="현재 편집 내용을 메모리에서 XML 직렬화 + VXML 컴파일 검증 (서버 쓰기 없음)"
+            title="XML · VXML 컴파일 검증"
           >
             {previewResult?.valid ? (
               <CheckCircle2 size={13} style={{ color: 'var(--ok-fg)' }} />
@@ -2503,7 +2503,6 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             >
               <Network size={28} style={{ opacity: 0.35 }} />
               <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--text)' }}>선택된 시나리오가 없습니다</div>
-              <div style={{ fontSize: 12 }}>좌측 목록에서 그룹을 펼쳐 시나리오를 선택하거나 새 시나리오를 생성하세요.</div>
             </div>
           ) : viewMode === 'canvas' ? (
             <ScenarioCanvas
@@ -2531,7 +2530,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               hasClipboard={Boolean(editor.clipboard)}
               onEnterEditMode={() => {
                 setIsEditMode(true);
-                toast.push('ok', '편집 모드 활성화 · 우클릭 또는 선 드래그로 노드를 추가할 수 있습니다.');
+                toast.push('ok', '편집 모드');
               }}
               onRequestSave={() => setSaveModalPhase('confirm')}
               onRequestExitEditMode={() => {

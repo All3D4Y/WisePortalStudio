@@ -140,10 +140,6 @@ export const LoginPage: React.FC = () => {
           </button>
         </form>
       </div>
-
-      <div style={{ marginTop: 14, fontSize: 11.5, color: 'var(--muted)' }}>
-        LBUcess · WISE IVR Studio
-      </div>
     </div>
   );
 };

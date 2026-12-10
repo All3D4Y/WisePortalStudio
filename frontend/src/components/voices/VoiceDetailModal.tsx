@@ -305,7 +305,7 @@ export const VoiceDetailModal: React.FC<VoiceDetailModalProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
             <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1fr) minmax(180px, 1fr)', gap: 10 }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>폴더 (RECORD_DIR)</label>
+                <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>폴더</label>
                 <select
                   className="studio-select mono"
                   disabled={!canEdit}
@@ -321,7 +321,7 @@ export const VoiceDetailModal: React.FC<VoiceDetailModalProps> = ({
                 </select>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>파일명 (.vce)</label>
+                <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>파일명</label>
                 <input
                   type="text"
                   className="studio-input mono"
@@ -335,7 +335,7 @@ export const VoiceDetailModal: React.FC<VoiceDetailModalProps> = ({
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
-                멘트 설명 (RECORD_FILE_DESC)
+                멘트 설명
               </label>
               <textarea
                 className="studio-input"
@@ -378,13 +378,10 @@ export const VoiceDetailModal: React.FC<VoiceDetailModalProps> = ({
                         <div className="mono" style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {pendingAudio.name} ({(pendingAudio.size / 1024).toFixed(1)} KB)
                         </div>
-                        <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                          저장 시 8kHz G.711 A-law .vce로 로컬 교체됩니다.
-                        </div>
                       </div>
                     ) : (
                       <span style={{ color: 'var(--muted)', fontSize: 11.5 }}>
-                        <code className="mono">.vce</code> 또는 <code className="mono">.wav</code> 파일을 선택하면 8kHz IVR 규격으로 자동 변환해 교체합니다.
+                        <code className="mono">.vce</code> / <code className="mono">.wav</code> 파일 선택
                       </span>
                     )}
                   </div>
@@ -438,7 +435,7 @@ export const VoiceDetailModal: React.FC<VoiceDetailModalProps> = ({
               <div style={{ marginTop: 8 }}>
                 {voice.usage_count === 0 ? (
                   <div style={{ fontSize: 12, color: 'var(--muted)', padding: '6px 4px' }}>
-                    현재 캐시된 시나리오에서 이 음성 파일을 참조하는 노드가 없습니다.
+                    참조 중인 시나리오가 없습니다.
                   </div>
                 ) : (
                   <div className="studio-table-wrap" style={{ maxHeight: 200 }}>

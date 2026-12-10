@@ -526,7 +526,7 @@ export const VisualCompareModal: React.FC<VisualCompareModalProps> = ({
               </>
             ) : (
               <span className="pill pill-ok" style={{ fontSize: 11 }}>
-                위치·배치 변경만 있음 (실제 시나리오 로직 변경 없음)
+                위치 변경만 있음
               </span>
             )}
 
@@ -668,7 +668,6 @@ export const VisualCompareModal: React.FC<VisualCompareModalProps> = ({
                     }}
                   >
                     <span>실질 변경 항목 ({diff.allChanges.length})</span>
-                    <span style={{ fontSize: 10.5, color: 'var(--muted)', fontWeight: 500 }}>클릭하여 상세보기</span>
                   </div>
                   <div style={{ flex: 1, overflowY: 'auto', padding: 7, display: 'flex', flexDirection: 'column', gap: 5 }}>
                     {diff.allChanges.length === 0 ? (
@@ -762,8 +761,8 @@ export const VisualCompareModal: React.FC<VisualCompareModalProps> = ({
                   </div>
                   <div style={{ flex: 1, overflowY: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 9 }}>
                     {!selectedChange ? (
-                      <div style={{ padding: 16, textAlign: 'center', color: 'var(--muted)', fontSize: 12, lineHeight: 1.5 }}>
-                        좌우 캔버스에서 강조된 노드·연결선을 클릭하거나 위 목록에서 항목을 선택하면 Before → After 상세 내역을 확인할 수 있습니다.
+                      <div style={{ padding: 16, textAlign: 'center', color: 'var(--muted)', fontSize: 12 }}>
+                        변경 항목을 선택하세요.
                       </div>
                     ) : (
                       <>
@@ -832,7 +831,7 @@ export const VisualCompareModal: React.FC<VisualCompareModalProps> = ({
         <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
           <button type="button" className="studio-btn" disabled={saving} onClick={onBackToDecision}>
             <ArrowLeft size={13} />
-            취소 (저장 알림창으로)
+            이전
           </button>
           <button type="button" className="studio-btn is-primary" disabled={saving} onClick={onSave}>
             <Save size={13} />

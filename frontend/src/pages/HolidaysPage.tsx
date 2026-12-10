@@ -306,11 +306,6 @@ export const HolidaysPage: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {canEdit && (
-            <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-              셀 클릭으로 개별 수정 · <strong style={{ color: 'var(--err-fg)' }}>누락</strong> 클릭으로 일괄 보완
-            </span>
-          )}
           <div style={{ position: 'relative' }}>
             <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
             <input
@@ -516,9 +511,6 @@ export const HolidaysPage: React.FC = () => {
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
               <div style={{ fontSize: 12.5, fontWeight: 700 }}>
                 #{cellModal.siteCode} {cellModal.siteName}
-                <span className="pill pill-muted" style={{ marginLeft: 8, fontSize: 10.5 }}>
-                  로컬 반영 (운영 Oracle 미반영)
-                </span>
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
@@ -536,7 +528,7 @@ export const HolidaysPage: React.FC = () => {
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
-                  설명 (HOLIDAY_DESC)
+                  설명
                 </label>
                 <input
                   type="text"
@@ -593,7 +585,7 @@ export const HolidaysPage: React.FC = () => {
                 <Sparkles size={16} style={{ color: 'var(--primary)' }} />
                 {bulkModal.mode === 'fill-missing'
                   ? `누락 사이트 일괄 보완 (${bulkModal.date})`
-                  : '휴일 일괄 등록 (단일 · 기간)'}
+                  : '휴일 일괄 등록'}
               </div>
               <button type="button" className="studio-btn is-icon" onClick={() => setBulkModal(null)}>
                 <X size={15} />
@@ -624,7 +616,7 @@ export const HolidaysPage: React.FC = () => {
                   </div>
                   <div>
                     <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
-                      종료일 (연휴 시 선택)
+                      종료일
                     </label>
                     <input
                       type="date"
@@ -685,8 +677,7 @@ export const HolidaysPage: React.FC = () => {
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
                   <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
-                    적용 센터 ({bulkModal.selectedSites.length} / {data.sites.length}) ·{' '}
-                    <span style={{ fontWeight: 500 }}>연중무휴 센터 제외 가능</span>
+                    적용 센터 ({bulkModal.selectedSites.length} / {data.sites.length})
                   </label>
                   <div style={{ display: 'flex', gap: 5 }}>
                     <button
