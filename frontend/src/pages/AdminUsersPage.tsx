@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, KeyRound, Pencil, Plus, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 import { api } from '../api/client';
+import { TablePagination } from '../components/TablePagination';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { UserDto, UserRole } from '../types/studio';
@@ -12,7 +13,10 @@ export const AdminUsersPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'' | UserRole>('');
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [page, setPage] = useState(1);
   const [rbacGuideOpen, setRbacGuideOpen] = useState(false);
+  const tableWrapRef = useRef<HTMLDivElement>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [newUsername, setNewUsername] = useState('');
@@ -50,6 +54,17 @@ export const AdminUsersPage: React.FC = () => {
       return u.username.toLowerCase().includes(q) || (u.display_name || '').toLowerCase().includes(q);
     });
   }, [users, query, roleFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageItems = useMemo(
+    () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filtered, safePage, pageSize]
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [query, roleFilter]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -214,7 +229,7 @@ export const AdminUsersPage: React.FC = () => {
           </div>
         )}
 
-        <div className="studio-table-wrap">
+        <div ref={tableWrapRef} className="studio-table-wrap" style={{ flex: 1 }}>
           <table className="studio-table">
             <thead>
               <tr>
@@ -228,14 +243,14 @@ export const AdminUsersPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {filtered.length === 0 ? (
+              {pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={7} style={{ textAlign: 'center', padding: 26, color: 'var(--muted)' }}>
                     {loading ? '조회 중...' : '표시할 계정이 없습니다.'}
                   </td>
                 </tr>
               ) : (
-                filtered.map((u) => {
+                pageItems.map((u) => {
                   const isSelf = Boolean(currentUser && u.id === currentUser.id);
                   return (
                     <tr key={u.id}>
@@ -304,6 +319,21 @@ export const AdminUsersPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          totalItems={filtered.length}
+          page={safePage}
+          pageSize={pageSize}
+          unitLabel="명"
+          onPageChange={(nextPage) => {
+            setPage(nextPage);
+            if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+          }}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+            if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+          }}
+        />
       </div>
 
       {/* Create User Modal */}

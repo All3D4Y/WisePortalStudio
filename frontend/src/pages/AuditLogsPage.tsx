@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, RefreshCw, Search, X } from 'lucide-react';
 import { api, getAccessToken } from '../api/client';
 import { SegmentedTabs } from '../components/SegmentedTabs';
+import { TablePagination } from '../components/TablePagination';
 import { useToast } from '../components/Toast';
 import { AuditLogDto } from '../types/studio';
 
@@ -61,20 +62,25 @@ export const AuditLogsPage: React.FC = () => {
   const [actions, setActions] = useState<string[]>([]);
   const [total, setTotal] = useState(0);
   const [keyword, setKeyword] = useState('');
+  const [appliedKeyword, setAppliedKeyword] = useState('');
   const [action, setAction] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [diffRow, setDiffRow] = useState<AuditLogDto | null>(null);
   const [copiedDiff, setCopiedDiff] = useState(false);
+  const tableWrapRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.auditLogs({
-        keyword,
+        keyword: appliedKeyword,
         action,
         status: statusFilter || undefined,
-        limit: 200,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
       });
       setItems(res.items);
       setActions(res.actions);
@@ -84,7 +90,7 @@ export const AuditLogsPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [action, keyword, statusFilter, toast]);
+  }, [action, appliedKeyword, statusFilter, pageSize, page, toast]);
 
   useEffect(() => {
     load();
@@ -136,14 +142,25 @@ export const AuditLogsPage: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <SegmentedTabs
             value={statusFilter}
-            onChange={setStatusFilter}
+            onChange={(v) => {
+              setStatusFilter(v);
+              setPage(1);
+            }}
             items={[
               { value: '', label: '전체' },
               { value: 'OK', label: '성공' },
               { value: 'ERROR', label: '오류' },
             ]}
           />
-          <select className="studio-select" style={{ maxWidth: 210 }} value={action} onChange={(e) => setAction(e.target.value)}>
+          <select
+            className="studio-select"
+            style={{ maxWidth: 210 }}
+            value={action}
+            onChange={(e) => {
+              setAction(e.target.value);
+              setPage(1);
+            }}
+          >
             <option value="">전체 액션 ({actions.length})</option>
             {actions.map((a) => (
               <option key={a} value={a}>
@@ -156,7 +173,8 @@ export const AuditLogsPage: React.FC = () => {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            load();
+            setPage(1);
+            setAppliedKeyword(keyword);
           }}
           style={{ display: 'flex', gap: 6, flex: '1 1 220px', maxWidth: 340, justifyContent: 'flex-end' }}
         >
@@ -177,8 +195,8 @@ export const AuditLogsPage: React.FC = () => {
         </form>
       </div>
 
-      <div className="studio-scroll">
-        <div className="studio-table-wrap">
+      <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div ref={tableWrapRef} className="studio-table-wrap" style={{ flex: 1 }}>
           <table className="studio-table">
             <thead>
               <tr>
@@ -241,6 +259,20 @@ export const AuditLogsPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          totalItems={total}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={(nextPage) => {
+            setPage(nextPage);
+            if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+          }}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+            if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+          }}
+        />
       </div>
 
       {diffRow && (

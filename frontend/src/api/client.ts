@@ -493,12 +493,13 @@ export const api = {
     request<MasterTableResponse>(`/api/masters/${encodeURIComponent(kind)}?search=${encodeURIComponent(search)}`),
 
   // Audit
-  auditLogs: (params: { keyword?: string; action?: string; status?: string; limit?: number }) => {
+  auditLogs: (params: { keyword?: string; action?: string; status?: string; limit?: number; offset?: number }) => {
     const qs = new URLSearchParams();
     if (params.keyword) qs.set('keyword', params.keyword);
     if (params.action) qs.set('action', params.action);
     if (params.status) qs.set('status', params.status);
-    qs.set('limit', String(params.limit ?? 200));
+    qs.set('limit', String(params.limit ?? 50));
+    if (params.offset && params.offset > 0) qs.set('offset', String(params.offset));
     return request<{ total: number; actions: string[]; items: AuditLogDto[] }>(`/api/audit?${qs.toString()}`);
   },
 

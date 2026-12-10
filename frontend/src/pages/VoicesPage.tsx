@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, FolderPlus, Mic, Pencil, Play, RefreshCw, Search, UploadCloud, Volume2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FolderPlus, Mic, Pencil, Play, RefreshCw, Search, UploadCloud, Volume2 } from 'lucide-react';
 import { api } from '../api/client';
 import { VoiceSyncModal } from '../components/deploy/VoiceSyncModal';
 import { SegmentedTabs } from '../components/SegmentedTabs';
+import { TablePagination } from '../components/TablePagination';
 import { useToast } from '../components/Toast';
 import { TtsStudioPanel } from '../components/voices/TtsStudioPanel';
 import { VoiceDetailModal } from '../components/voices/VoiceDetailModal';
@@ -18,7 +19,6 @@ interface VoicesPageProps {
 
 type UsageFilter = 'all' | 'used' | 'unused';
 type VoicesSubTab = 'catalog' | 'tts';
-const PAGE_SIZE = 50;
 
 export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayVoice, onOpenScenarioNode }) => {
   const toast = useToast();
@@ -30,11 +30,13 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
   const [usageFilter, setUsageFilter] = useState<UsageFilter>('all');
   const [siteFilter, setSiteFilter] = useState<string>('');
   const [dirFilter, setDirFilter] = useState<string>('');
+  const [pageSize, setPageSize] = useState<number>(50);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [selectedVoice, setSelectedVoice] = useState<VoiceCatalogItem | null>(null);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const tableWrapRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
     async (q = '') => {
@@ -110,7 +112,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
     });
   }, [data, usageFilter, siteFilter, dirFilter]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pendingLocalVoiceCount = useMemo(() => {
     if (!data) return 0;
@@ -119,8 +121,8 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
     return itemChanges + folderChanges;
   }, [data]);
   const pageItems = useMemo(
-    () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
-    [filtered, safePage]
+    () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filtered, safePage, pageSize]
   );
 
   return (
@@ -292,7 +294,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
       </div>
 
       <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div className="studio-table-wrap" style={{ flex: 1 }}>
+        <div ref={tableWrapRef} className="studio-table-wrap" style={{ flex: 1 }}>
           <table className="studio-table">
             <thead>
               <tr>
@@ -391,37 +393,20 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
           </table>
         </div>
 
-        {/* Compact Pagination Bar */}
-        {totalPages > 1 && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-            <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-              {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filtered.length)} / {filtered.length.toLocaleString()}건
-            </span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <button
-                type="button"
-                className="studio-btn is-sm"
-                disabled={safePage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                <ChevronLeft size={13} />
-                이전
-              </button>
-              <span className="mono" style={{ fontSize: 12, fontWeight: 700, padding: '0 6px' }}>
-                {safePage} / {totalPages}
-              </span>
-              <button
-                type="button"
-                className="studio-btn is-sm"
-                disabled={safePage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              >
-                다음
-                <ChevronRight size={13} />
-              </button>
-            </div>
-          </div>
-        )}
+        <TablePagination
+          totalItems={filtered.length}
+          page={safePage}
+          pageSize={pageSize}
+          onPageChange={(nextPage) => {
+            setPage(nextPage);
+            if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+          }}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+            if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+          }}
+        />
       </div>
 
       {/* Voice Detail + Edit + Delete Modal */}

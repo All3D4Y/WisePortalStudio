@@ -1,19 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-  Copy,
-  Database,
-  Download,
-  RefreshCw,
-  Search,
-  X,
-} from 'lucide-react';
+import { Check, Copy, Database, Download, RefreshCw, Search, X } from 'lucide-react';
 import { api } from '../api/client';
 import { SegmentedTabs } from '../components/SegmentedTabs';
+import { TablePagination } from '../components/TablePagination';
 import { useToast } from '../components/Toast';
 import { MasterTableResponse } from '../types/studio';
 
@@ -85,22 +74,6 @@ const COLUMN_LABELS: Record<string, string> = {
   table_name: '테이블',
 };
 
-const PAGE_SIZE_OPTIONS = [25, 50, 100, 200, 500];
-
-function buildPageNumbers(current: number, total: number): Array<number | 'ellipsis'> {
-  if (total <= 7) {
-    return Array.from({ length: total }, (_, i) => i + 1);
-  }
-  const pages: Array<number | 'ellipsis'> = [1];
-  const start = Math.max(2, current - 2);
-  const end = Math.min(total - 1, current + 2);
-  if (start > 2) pages.push('ellipsis');
-  for (let p = start; p <= end; p += 1) pages.push(p);
-  if (end < total - 1) pages.push('ellipsis');
-  pages.push(total);
-  return pages;
-}
-
 export const MastersPage: React.FC = () => {
   const toast = useToast();
   const [kind, setKind] = useState<MasterKind>('devices');
@@ -108,7 +81,6 @@ export const MastersPage: React.FC = () => {
   const [siteFilter, setSiteFilter] = useState('');
   const [pageSize, setPageSize] = useState<number>(100);
   const [page, setPage] = useState(1);
-  const [pageJump, setPageJump] = useState('1');
   const [data, setData] = useState<MasterTableResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [detailRow, setDetailRow] = useState<Record<string, unknown> | null>(null);
@@ -159,16 +131,15 @@ export const MastersPage: React.FC = () => {
     () => filtered.slice((safePage - 1) * pageSize, safePage * pageSize),
     [filtered, safePage, pageSize]
   );
-  const pageNumbers = useMemo(() => buildPageNumbers(safePage, totalPages), [safePage, totalPages]);
 
-  useEffect(() => {
-    setPageJump(String(safePage));
-  }, [safePage]);
+  const handlePageChange = (nextPage: number) => {
+    setPage(nextPage);
+    if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+  };
 
-  const goToPage = (nextPage: number) => {
-    const clamped = Math.max(1, Math.min(totalPages, Math.floor(nextPage)));
-    setPage(clamped);
-    setPageJump(String(clamped));
+  const handlePageSizeChange = (nextSize: number) => {
+    setPageSize(nextSize);
+    setPage(1);
     if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
   };
 
@@ -362,142 +333,13 @@ export const MastersPage: React.FC = () => {
               </table>
             </div>
 
-            {filtered.length > 0 && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: 8,
-                  flexShrink: 0,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                    {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filtered.length)} / {filtered.length.toLocaleString()}건
-                  </span>
-                  <select
-                    aria-label="페이지당 행 수"
-                    className="studio-select mono"
-                    style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
-                    value={pageSize}
-                    onChange={(e) => {
-                      const nextSize = Number(e.target.value) || 100;
-                      setPageSize(nextSize);
-                      setPage(1);
-                      if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
-                    }}
-                  >
-                    {PAGE_SIZE_OPTIONS.map((sz) => (
-                      <option key={sz} value={sz}>
-                        {sz}행씩
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {totalPages > 1 && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="studio-btn is-sm is-icon"
-                      style={{ width: 28, height: 28 }}
-                      disabled={safePage <= 1}
-                      onClick={() => goToPage(1)}
-                      title="첫 페이지"
-                      aria-label="첫 페이지"
-                    >
-                      <ChevronsLeft size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="studio-btn is-sm is-icon"
-                      style={{ width: 28, height: 28 }}
-                      disabled={safePage <= 1}
-                      onClick={() => goToPage(safePage - 1)}
-                      title="이전 페이지"
-                      aria-label="이전 페이지"
-                    >
-                      <ChevronLeft size={13} />
-                    </button>
-
-                    {pageNumbers.map((item, idx) =>
-                      item === 'ellipsis' ? (
-                        <span
-                          key={`el-${idx}`}
-                          className="mono"
-                          style={{ padding: '0 4px', fontSize: 11.5, color: 'var(--muted)', userSelect: 'none' }}
-                        >
-                          …
-                        </span>
-                      ) : (
-                        <button
-                          key={item}
-                          type="button"
-                          className={`studio-btn is-sm mono ${item === safePage ? 'is-primary' : ''}`}
-                          style={{ minWidth: 28, height: 28, padding: '0 7px', fontSize: 11.5 }}
-                          onClick={() => goToPage(item)}
-                          aria-current={item === safePage ? 'page' : undefined}
-                        >
-                          {item}
-                        </button>
-                      )
-                    )}
-
-                    <button
-                      type="button"
-                      className="studio-btn is-sm is-icon"
-                      style={{ width: 28, height: 28 }}
-                      disabled={safePage >= totalPages}
-                      onClick={() => goToPage(safePage + 1)}
-                      title="다음 페이지"
-                      aria-label="다음 페이지"
-                    >
-                      <ChevronRight size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="studio-btn is-sm is-icon"
-                      style={{ width: 28, height: 28 }}
-                      disabled={safePage >= totalPages}
-                      onClick={() => goToPage(totalPages)}
-                      title="마지막 페이지"
-                      aria-label="마지막 페이지"
-                    >
-                      <ChevronsRight size={13} />
-                    </button>
-
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const parsed = Number.parseInt(pageJump, 10);
-                        if (Number.isFinite(parsed)) goToPage(parsed);
-                        else setPageJump(String(safePage));
-                      }}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 6 }}
-                    >
-                      <input
-                        type="number"
-                        aria-label="페이지 번호 이동"
-                        min={1}
-                        max={totalPages}
-                        className="studio-input mono"
-                        style={{ width: 52, height: 28, padding: '0 6px', fontSize: 11.5, textAlign: 'center' }}
-                        value={pageJump}
-                        onChange={(e) => setPageJump(e.target.value)}
-                      />
-                      <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                        / {totalPages}
-                      </span>
-                      <button type="submit" className="studio-btn is-sm" style={{ height: 28, padding: '0 8px', fontSize: 11.5 }}>
-                        이동
-                      </button>
-                    </form>
-                  </div>
-                )}
-              </div>
-            )}
+            <TablePagination
+              totalItems={filtered.length}
+              page={safePage}
+              pageSize={pageSize}
+              onPageChange={handlePageChange}
+              onPageSizeChange={handlePageSizeChange}
+            />
           </>
         )}
       </div>

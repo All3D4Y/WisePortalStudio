@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { SegmentedTabs } from '../components/SegmentedTabs';
+import { TablePagination } from '../components/TablePagination';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { ScanProgressDto, ScanReportDto } from '../types/studio';
@@ -34,8 +35,16 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
   const [holidayQuery, setHolidayQuery] = useState('');
   const [issueKind, setIssueKind] = useState<IssueKindFilter>('all');
   const [issueQuery, setIssueQuery] = useState('');
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const canScan = user?.role === 'ADMIN' || user?.role === 'EDITOR';
+  const tableWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setPage(1);
+    if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+  }, [tab, goldenFilter, goldenQuery, holidayQuery, issueKind, issueQuery]);
 
   const loadLatest = useCallback(async () => {
     setLoading(true);
@@ -136,6 +145,40 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
     () => (report?.tablekind_stats || []).reduce((acc, t) => acc + t.node_count, 0) || 1,
     [report]
   );
+
+  const activeTabTotal =
+    tab === 'tablekinds'
+      ? report?.tablekind_stats.length || 0
+      : tab === 'golden'
+      ? filteredGolden.length
+      : tab === 'holidays'
+      ? filteredHolidayWarnings.length
+      : filteredIssues.length;
+  const totalPages = Math.max(1, Math.ceil(activeTabTotal / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const sliceStart = (safePage - 1) * pageSize;
+  const sliceEnd = safePage * pageSize;
+  const pageTableKinds = useMemo(
+    () => (report?.tablekind_stats || []).slice(sliceStart, sliceEnd),
+    [report, sliceStart, sliceEnd]
+  );
+  const pageGolden = useMemo(() => filteredGolden.slice(sliceStart, sliceEnd), [filteredGolden, sliceStart, sliceEnd]);
+  const pageHolidayWarnings = useMemo(
+    () => filteredHolidayWarnings.slice(sliceStart, sliceEnd),
+    [filteredHolidayWarnings, sliceStart, sliceEnd]
+  );
+  const pageIssues = useMemo(() => filteredIssues.slice(sliceStart, sliceEnd), [filteredIssues, sliceStart, sliceEnd]);
+
+  const handlePageChange = (nextPage: number) => {
+    setPage(nextPage);
+    if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+  };
+
+  const handlePageSizeChange = (nextSize: number) => {
+    setPageSize(nextSize);
+    setPage(1);
+    if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+  };
 
   const isScanning = Boolean(progress?.running);
   const scanPct =
@@ -266,7 +309,8 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
           <>
             {/* Tab 1: Node Type Distribution */}
             {tab === 'tablekinds' && (
-              <div className="studio-table-wrap">
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div ref={tableWrapRef} className="studio-table-wrap" style={{ flex: 1 }}>
                 <table className="studio-table">
                   <thead>
                     <tr>
@@ -280,7 +324,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                     </tr>
                   </thead>
                   <tbody>
-                    {report.tablekind_stats.map((tk) => {
+                    {pageTableKinds.map((tk) => {
                       const pctBar = Math.max(2, Math.round((tk.node_count / maxNodes) * 100));
                       const share = ((tk.node_count / totalNodeSum) * 100).toFixed(1);
                       return (
@@ -307,12 +351,20 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                     })}
                   </tbody>
                 </table>
+                </div>
+                <TablePagination
+                  totalItems={report.tablekind_stats.length}
+                  page={safePage}
+                  pageSize={pageSize}
+                  onPageChange={handlePageChange}
+                  onPageSizeChange={handlePageSizeChange}
+                />
               </div>
             )}
 
             {/* Tab 2: Golden Test per Scenario */}
             {tab === 'golden' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                   <SegmentedTabs
                     value={goldenFilter}
@@ -339,7 +391,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                   </div>
                 </div>
 
-                <div className="studio-table-wrap">
+                <div ref={tableWrapRef} className="studio-table-wrap" style={{ flex: 1 }}>
                   <table className="studio-table">
                     <thead>
                       <tr>
@@ -353,7 +405,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredGolden.map((g) => (
+                      {pageGolden.map((g) => (
                         <tr key={g.file_name}>
                           <td className="mono" style={{ fontWeight: 700 }}>
                             {g.file_name}
@@ -395,12 +447,19 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  totalItems={filteredGolden.length}
+                  page={safePage}
+                  pageSize={pageSize}
+                  onPageChange={handlePageChange}
+                  onPageSizeChange={handlePageSizeChange}
+                />
               </div>
             )}
 
             {/* Tab 3: Holiday Omissions */}
             {tab === 'holidays' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                   <div style={{ position: 'relative' }}>
                     <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
@@ -414,7 +473,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                     />
                   </div>
                 </div>
-                <div className="studio-table-wrap">
+                <div ref={tableWrapRef} className="studio-table-wrap" style={{ flex: 1 }}>
                   <table className="studio-table">
                     <thead>
                       <tr>
@@ -426,14 +485,14 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredHolidayWarnings.length === 0 ? (
+                      {pageHolidayWarnings.length === 0 ? (
                         <tr>
                           <td colSpan={5} style={{ textAlign: 'center', padding: 26, color: 'var(--muted)' }}>
                             휴일 분기 누락 없음
                           </td>
                         </tr>
                       ) : (
-                        filteredHolidayWarnings.map((w, i) => (
+                        pageHolidayWarnings.map((w, i) => (
                           <tr key={i}>
                             <td className="mono" style={{ fontWeight: 700 }}>
                               {w.file_name}
@@ -459,12 +518,19 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  totalItems={filteredHolidayWarnings.length}
+                  page={safePage}
+                  pageSize={pageSize}
+                  onPageChange={handlePageChange}
+                  onPageSizeChange={handlePageSizeChange}
+                />
               </div>
             )}
 
             {/* Tab 4: Missing Voices & Orphans (Separated Filter) */}
             {tab === 'orphans' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                   <SegmentedTabs
                     value={issueKind}
@@ -487,7 +553,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                     />
                   </div>
                 </div>
-                <div className="studio-table-wrap">
+                <div ref={tableWrapRef} className="studio-table-wrap" style={{ flex: 1 }}>
                   <table className="studio-table">
                     <thead>
                       <tr>
@@ -499,14 +565,14 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredIssues.length === 0 ? (
+                      {pageIssues.length === 0 ? (
                         <tr>
                           <td colSpan={5} style={{ textAlign: 'center', padding: 26, color: 'var(--muted)' }}>
                             해당 항목 없음
                           </td>
                         </tr>
                       ) : (
-                        filteredIssues.map((w, i) => (
+                        pageIssues.map((w, i) => (
                           <tr key={i}>
                             <td className="mono" style={{ fontWeight: 700 }}>
                               {w.file_name}
@@ -534,6 +600,13 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  totalItems={filteredIssues.length}
+                  page={safePage}
+                  pageSize={pageSize}
+                  onPageChange={handlePageChange}
+                  onPageSizeChange={handlePageSizeChange}
+                />
               </div>
             )}
           </>

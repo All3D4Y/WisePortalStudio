@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { HolidaySyncModal } from '../components/deploy/HolidaySyncModal';
+import { TablePagination } from '../components/TablePagination';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { HolidayMatrixResponse } from '../types/studio';
@@ -55,6 +56,8 @@ export const HolidaysPage: React.FC = () => {
   const [year, setYear] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [siteQuery, setSiteQuery] = useState('');
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [page, setPage] = useState(1);
   const [data, setData] = useState<HolidayMatrixResponse | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -62,12 +65,14 @@ export const HolidaysPage: React.FC = () => {
   const [bulkModal, setBulkModal] = useState<BulkTarget | null>(null);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const tableWrapRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
     async (y: string) => {
       setLoading(true);
       try {
         setData(await api.holidayMatrix(y));
+        setPage(1);
       } catch (err) {
         toast.push('err', err instanceof Error ? err.message : '휴일 조회 실패');
       } finally {
@@ -108,6 +113,13 @@ export const HolidaysPage: React.FC = () => {
     );
     return list;
   }, [data, sortOrder]);
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageRows = useMemo(
+    () => rows.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [rows, safePage, pageSize]
+  );
 
   const kpis = useMemo(() => {
     if (!data) return { dates: 0, type1: 0, type2: 0 };
@@ -231,7 +243,11 @@ export const HolidaysPage: React.FC = () => {
     });
   };
 
-  const toggleSortOrder = () => setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+  const toggleSortOrder = () => {
+    setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    setPage(1);
+    if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -345,7 +361,8 @@ export const HolidaysPage: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div className="studio-table-wrap" style={{ flex: 1 }}>
+          <>
+          <div ref={tableWrapRef} className="studio-table-wrap" style={{ flex: 1 }}>
             <table className="studio-table">
               <thead>
                 <tr>
@@ -403,7 +420,7 @@ export const HolidaysPage: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  rows.map((row) => (
+                  pageRows.map((row) => (
                     <tr key={row.date}>
                       <td
                         className="mono"
@@ -494,6 +511,22 @@ export const HolidaysPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            totalItems={rows.length}
+            page={safePage}
+            pageSize={pageSize}
+            unitLabel="일"
+            onPageChange={(nextPage) => {
+              setPage(nextPage);
+              if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+            }}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+              if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
+            }}
+          />
+          </>
         )}
       </div>
 
