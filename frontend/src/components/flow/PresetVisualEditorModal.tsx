@@ -833,6 +833,8 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
               sourceNode={selectedEdgeSource}
               allNodes={graph.nodes}
               dnisList={dnisList}
+              variables={masters.variableItems}
+              siteName={masters.siteName}
               onUpdate={(id, patch, lbl) => editor.execute(new UpdateEdgeCommand(id, patch, lbl))}
               onDelete={(id) => {
                 editor.execute(new DeleteEdgesCommand([id]));

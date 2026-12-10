@@ -58,6 +58,7 @@ import { ScenarioEdgeDto, ScenarioGroupMeta, ScenarioNodeDto, ScenarioPresetDto 
 import { applyFlowLayout } from '../../utils/layout';
 import { CanvasContextMenu, ContextMenuTarget } from './CanvasContextMenu';
 import { EdgeInlineEditor, InlineEdgeTarget } from './EdgeInlineEditor';
+import { MasterVariableItem } from './VariableInput';
 import { WiseGroupFrame, WiseGroupFrameData } from './WiseGroupFrame';
 import { WiseGroupFlowNodeData, WiseGroupNodeCard } from './WiseGroupNodeCard';
 import { WiseFlowNodeData, WiseNodeCard } from './WiseNodeCard';
@@ -256,6 +257,8 @@ interface ScenarioCanvasInnerProps {
   graph: EditorGraphState;
   presets: ScenarioPresetDto[];
   dnisList?: string[];
+  variableItems?: MasterVariableItem[];
+  siteName?: string;
   cardWarningsByNode?: Record<string, string[]>;
   simTrace?: SimTraceResult | null;
   simActiveNodeKey?: string | null;
@@ -408,6 +411,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   graph,
   presets,
   dnisList = [],
+  variableItems = [],
+  siteName,
   cardWarningsByNode,
   simTrace = null,
   simActiveNodeKey = null,
@@ -2507,6 +2512,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         <EdgeInlineEditor
           target={inlineEdgeTarget}
           dnisList={dnisList}
+          variables={variableItems}
+          siteName={siteName}
           onCommit={onUpdateEdge}
           onClose={() => setInlineEdgeTarget(null)}
         />

@@ -2,11 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { Play, Search, Volume2, X } from 'lucide-react';
 import { VoiceCatalogItem, VoiceRefDto } from '../../types/studio';
 import { SegmentedTabs } from '../SegmentedTabs';
+import { MasterVariableItem, VariableInput } from './VariableInput';
 
 interface VoicePickerModalProps {
   siteCode: number;
+  siteName?: string;
   voicesCatalog: VoiceCatalogItem[];
   variables: string[];
+  variableItems?: MasterVariableItem[];
   sourceField: string;
   onSelect: (voice: VoiceRefDto) => void;
   onPlayVoice: (filePath: string, scriptText?: string | null, recordCode?: number | null) => void;
@@ -17,13 +20,19 @@ type PickerTab = 'file' | 'tts';
 
 export const VoicePickerModal: React.FC<VoicePickerModalProps> = ({
   siteCode,
+  siteName,
   voicesCatalog,
   variables,
+  variableItems,
   sourceField,
   onSelect,
   onPlayVoice,
   onClose,
 }) => {
+  const resolvedVars = useMemo<MasterVariableItem[]>(
+    () => (variableItems && variableItems.length > 0 ? variableItems : variables.map((name) => ({ name }))),
+    [variableItems, variables]
+  );
   const [tab, setTab] = useState<PickerTab>('file');
   const [query, setQuery] = useState('');
   const [onlySite, setOnlySite] = useState(true);
@@ -236,20 +245,14 @@ export const VoicePickerModal: React.FC<VoicePickerModalProps> = ({
                       <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 5 }}>
                         변수명
                       </label>
-                      <input
-                        type="text"
-                        list="wise-voice-var-list"
-                        className="studio-input mono"
-                        style={{ width: '100%' }}
+                      <VariableInput
+                        mode="identifier"
+                        variables={resolvedVars}
+                        siteName={siteName}
                         value={varName}
-                        onChange={(e) => setVarName(e.target.value)}
+                        onChange={setVarName}
                         placeholder="예: input_ani12"
                       />
-                      <datalist id="wise-voice-var-list">
-                        {variables.slice(0, 200).map((vn) => (
-                          <option key={vn} value={vn} />
-                        ))}
-                      </datalist>
                     </div>
                     <div>
                       <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 5 }}>

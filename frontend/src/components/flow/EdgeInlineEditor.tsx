@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { DAY_BRANCH_OPTIONS, DTMF_KEY_OPTIONS } from '../../editor/nodeFactory';
 import { ScenarioEdgeDto, ScenarioNodeDto } from '../../types/studio';
+import { MasterVariableItem, VariableInput } from './VariableInput';
 
 export interface InlineEdgeTarget {
   edge: ScenarioEdgeDto;
@@ -13,6 +14,8 @@ export interface InlineEdgeTarget {
 interface EdgeInlineEditorProps {
   target: InlineEdgeTarget;
   dnisList: string[];
+  variables?: MasterVariableItem[];
+  siteName?: string;
   onCommit: (edgeId: string, patch: Partial<ScenarioEdgeDto>, label?: string) => void;
   onClose: () => void;
 }
@@ -27,6 +30,8 @@ const TIME_PRESETS = [
 export const EdgeInlineEditor: React.FC<EdgeInlineEditorProps> = ({
   target,
   dnisList,
+  variables = [],
+  siteName,
   onCommit,
   onClose,
 }) => {
@@ -63,6 +68,8 @@ export const EdgeInlineEditor: React.FC<EdgeInlineEditorProps> = ({
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('[data-var-picker-portal="true"]')) return;
       if (popRef.current && !popRef.current.contains(e.target as Node)) onClose();
     };
     const onKey = (e: KeyboardEvent) => {
@@ -153,7 +160,7 @@ export const EdgeInlineEditor: React.FC<EdgeInlineEditorProps> = ({
         position: 'fixed',
         left: pos.left,
         top: pos.top,
-        width: 264,
+        width: tt === 'C' ? 286 : 264,
         padding: 10,
         borderRadius: 12,
         background: 'var(--surface)',
@@ -356,13 +363,14 @@ export const EdgeInlineEditor: React.FC<EdgeInlineEditorProps> = ({
           }}
           style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
         >
-          <input
-            ref={firstInputRef}
-            type="text"
-            className="studio-input mono"
-            style={{ height: 30, fontSize: 12 }}
+          <VariableInput
+            inputRef={firstInputRef}
+            mode="expression"
+            variables={variables}
+            siteName={siteName}
             value={condExpr}
-            onChange={(e) => setCondExpr(e.target.value)}
+            onChange={setCondExpr}
+            inputStyle={{ height: 30, fontSize: 12 }}
             placeholder="조건식 (예: RET_CD == '0000')"
           />
           <input

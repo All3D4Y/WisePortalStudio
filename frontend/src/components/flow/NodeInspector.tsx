@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -24,6 +24,7 @@ import {
   VoiceRefDto,
 } from '../../types/studio';
 import { InlineTtsVoiceCreator } from './InlineTtsVoiceCreator';
+import { MasterVariableItem, VariableInput } from './VariableInput';
 import { VoicePickerModal } from './VoicePickerModal';
 
 export interface EditorMasterPickers {
@@ -32,6 +33,7 @@ export interface EditorMasterPickers {
   siteName?: string;
   onVoiceCreated?: (item: VoiceCatalogItem) => void;
   variables: string[];
+  variableItems?: MasterVariableItem[];
   uuis: Array<{ code: string; name: string }>;
   packets: Array<{ code: string; name: string }>;
   serviceCodes: Array<{ code: string; name: string }>;
@@ -88,6 +90,96 @@ const AccordionSection: React.FC<{
 function cloneNode(n: ScenarioNodeDto): ScenarioNodeDto {
   return JSON.parse(JSON.stringify(n));
 }
+
+const VariableAssignRow: React.FC<{
+  item: ScenarioNodeDto['variables'][number];
+  readOnly: boolean;
+  variables: MasterVariableItem[];
+  siteName?: string;
+  onChangeMode: (nextMode: 'assign' | 'append' | 'init') => void;
+  onCommitName: (nextName: string) => void;
+  onCommitExpr: (nextExpr: string) => void;
+  onDelete: () => void;
+}> = ({ item, readOnly, variables, siteName, onChangeMode, onCommitName, onCommitExpr, onDelete }) => {
+  const mode: 'assign' | 'append' | 'init' =
+    item.flag1 === 'initValueNew' ? 'init' : item.flag1 === 'append' ? 'append' : 'assign';
+  const [nameDraft, setNameDraft] = useState(mode === 'init' ? item.expr : item.name);
+  const [exprDraft, setExprDraft] = useState(item.expr);
+
+  useEffect(() => {
+    setNameDraft(mode === 'init' ? item.expr : item.name);
+    setExprDraft(item.expr);
+  }, [item.name, item.expr, item.flag1, mode]);
+
+  return (
+    <div
+      style={{
+        padding: 8,
+        borderRadius: 9,
+        background: 'var(--surface-alt)',
+        border: '1px solid var(--border)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+      }}
+    >
+      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+        <select
+          className="studio-select"
+          style={{ height: 28, fontSize: 11, width: 84, flexShrink: 0 }}
+          disabled={readOnly}
+          value={mode}
+          onChange={(e) => onChangeMode(e.target.value as 'assign' | 'append' | 'init')}
+        >
+          <option value="assign">할당(=)</option>
+          <option value="append">이어붙임</option>
+          <option value="init">초기화</option>
+        </select>
+        <VariableInput
+          mode="identifier"
+          disabled={readOnly}
+          variables={variables}
+          siteName={siteName}
+          value={nameDraft}
+          onChange={setNameDraft}
+          onCommit={(next) => {
+            const val = next.trim();
+            if ((mode === 'init' ? item.expr : item.name) !== val) onCommitName(val);
+          }}
+          placeholder="변수명"
+          style={{ flex: 1, minWidth: 0 }}
+          inputStyle={{ height: 28, fontSize: 11.5 }}
+        />
+        {!readOnly && (
+          <button
+            type="button"
+            className="studio-btn is-sm is-icon"
+            style={{ height: 26, width: 26, color: 'var(--err-fg)', flexShrink: 0 }}
+            onClick={onDelete}
+          >
+            <Trash2 size={11} />
+          </button>
+        )}
+      </div>
+      {mode !== 'init' && (
+        <VariableInput
+          mode="expression"
+          disabled={readOnly}
+          variables={variables}
+          siteName={siteName}
+          value={exprDraft}
+          onChange={setExprDraft}
+          onCommit={(next) => {
+            const val = next.trim();
+            if (item.expr !== val) onCommitExpr(val);
+          }}
+          placeholder="값 또는 수식 (예: 73001, ANI, TRIM(var))"
+          inputStyle={{ height: 28, fontSize: 11.5 }}
+        />
+      )}
+    </div>
+  );
+};
 
 export const NodeInspector: React.FC<NodeInspectorProps> = ({
   siteCode,
@@ -158,6 +250,13 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
   const tk = node.tablekind;
   const hasVoiceSection = [1, 2, 3, 5, 6, 45].includes(tk);
+  const resolvedVariables = useMemo<MasterVariableItem[]>(
+    () =>
+      masters.variableItems && masters.variableItems.length > 0
+        ? masters.variableItems
+        : masters.variables.map((name) => ({ name })),
+    [masters.variableItems, masters.variables]
+  );
   const selectVoices = node.voices.filter((v) => v.source_field === 'SelectVoice');
   const missingHoliday = warnings.some((w) => w.code === 'MISSING_HOLIDAY_BRANCH');
 
@@ -593,19 +692,21 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
                 입력 저장 변수
               </label>
-              <input
-                type="text"
-                list="wise-node-vars"
-                className="studio-input mono"
-                style={{ width: '100%' }}
+              <VariableInput
+                mode="identifier"
                 disabled={readOnly}
+                variables={resolvedVariables}
+                siteName={masters.siteName}
                 value={varNameDraft}
-                onChange={(e) => setVarNameDraft(e.target.value)}
-                onBlur={() =>
-                  commit((d) => {
-                    d.properties.INPUTDTMF = { ...(d.properties.INPUTDTMF || {}), VarName: varNameDraft.trim() };
-                  }, `[${node.key}] 입력 변수 수정`)
-                }
+                onChange={setVarNameDraft}
+                onCommit={(next) => {
+                  const val = next.trim();
+                  if (val !== (node.properties.INPUTDTMF?.VarName || '')) {
+                    commit((d) => {
+                      d.properties.INPUTDTMF = { ...(d.properties.INPUTDTMF || {}), VarName: val };
+                    }, `[${node.key}] 입력 변수 수정`);
+                  }
+                }}
                 placeholder="예: input_jumin"
               />
             </div>
@@ -812,107 +913,49 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                {node.variables.map((v, idx) => {
-                  const mode =
-                    v.flag1 === 'initValueNew' ? 'init' : v.flag1 === 'append' ? 'append' : 'assign';
-                  return (
-                    <div
-                      key={idx}
-                      style={{
-                        padding: 8,
-                        borderRadius: 9,
-                        background: 'var(--surface-alt)',
-                        border: '1px solid var(--border)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6,
-                      }}
-                    >
-                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                        <select
-                          className="studio-select"
-                          style={{ height: 28, fontSize: 11, width: 88, flexShrink: 0 }}
-                          disabled={readOnly}
-                          value={mode}
-                          onChange={(e) => {
-                            const m = e.target.value;
-                            commit((d) => {
-                              const row = { ...d.variables[idx] };
-                              if (m === 'init') {
-                                row.flag1 = 'initValueNew';
-                                row.expr = row.expr || row.name;
-                                row.name = '';
-                              } else if (m === 'append') {
-                                row.flag1 = 'append';
-                                row.flag2 = '0';
-                              } else {
-                                row.flag1 = '0';
-                              }
-                              d.variables[idx] = row;
-                            }, `[${node.key}] 변수 연산 변경`);
-                          }}
-                        >
-                          <option value="assign">할당(=)</option>
-                          <option value="append">이어붙임</option>
-                          <option value="init">초기화</option>
-                        </select>
-                        <input
-                          type="text"
-                          list="wise-node-vars"
-                          className="studio-input mono"
-                          style={{ height: 28, fontSize: 11.5, flex: 1, minWidth: 0 }}
-                          disabled={readOnly}
-                          defaultValue={mode === 'init' ? v.expr : v.name}
-                          key={`vn-${idx}-${v.name}-${v.flag1}`}
-                          placeholder="변수명"
-                          onBlur={(e) => {
-                            const val = e.target.value.trim();
-                            if ((mode === 'init' ? v.expr : v.name) === val) return;
-                            commit((d) => {
-                              const row = { ...d.variables[idx] };
-                              if (mode === 'init') row.expr = val;
-                              else row.name = val;
-                              d.variables[idx] = row;
-                            }, `[${node.key}] 변수명 수정`);
-                          }}
-                        />
-                        {!readOnly && (
-                          <button
-                            type="button"
-                            className="studio-btn is-sm is-icon"
-                            style={{ height: 26, width: 26, color: 'var(--err-fg)', flexShrink: 0 }}
-                            onClick={() =>
-                              commit((d) => {
-                                d.variables = d.variables.filter((_, i) => i !== idx);
-                              }, `[${node.key}] 변수 행 삭제`)
-                            }
-                          >
-                            <Trash2 size={11} />
-                          </button>
-                        )}
-                      </div>
-                      {mode !== 'init' && (
-                        <input
-                          type="text"
-                          list="wise-node-vars"
-                          className="studio-input mono"
-                          style={{ height: 28, fontSize: 11.5, width: '100%' }}
-                          disabled={readOnly}
-                          defaultValue={v.expr}
-                          key={`ve-${idx}-${v.expr}`}
-                          placeholder="값 또는 수식 (예: 73001, ANI, TRIM(var), plus(x))"
-                          onBlur={(e) => {
-                            const val = e.target.value.trim();
-                            if (v.expr === val) return;
-                            commit((d) => {
-                              d.variables[idx] = { ...d.variables[idx], expr: val };
-                            }, `[${node.key}] 변수 값 수정`);
-                          }}
-                        />
-                      )}
-                    </div>
-                  );
-                })}
+                {node.variables.map((v, idx) => (
+                  <VariableAssignRow
+                    key={idx}
+                    item={v}
+                    readOnly={readOnly}
+                    variables={resolvedVariables}
+                    siteName={masters.siteName}
+                    onChangeMode={(m) =>
+                      commit((d) => {
+                        const row = { ...d.variables[idx] };
+                        if (m === 'init') {
+                          row.flag1 = 'initValueNew';
+                          row.expr = row.expr || row.name;
+                          row.name = '';
+                        } else if (m === 'append') {
+                          row.flag1 = 'append';
+                          row.flag2 = '0';
+                        } else {
+                          row.flag1 = '0';
+                        }
+                        d.variables[idx] = row;
+                      }, `[${node.key}] 변수 연산 변경`)
+                    }
+                    onCommitName={(val) =>
+                      commit((d) => {
+                        const row = { ...d.variables[idx] };
+                        if (row.flag1 === 'initValueNew') row.expr = val;
+                        else row.name = val;
+                        d.variables[idx] = row;
+                      }, `[${node.key}] 변수명 수정`)
+                    }
+                    onCommitExpr={(val) =>
+                      commit((d) => {
+                        d.variables[idx] = { ...d.variables[idx], expr: val };
+                      }, `[${node.key}] 변수 값 수정`)
+                    }
+                    onDelete={() =>
+                      commit((d) => {
+                        d.variables = d.variables.filter((_, i) => i !== idx);
+                      }, `[${node.key}] 변수 행 삭제`)
+                    }
+                  />
+                ))}
               </div>
             )}
           </section>
@@ -1423,20 +1466,16 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             </div>
           )}
         </AccordionSection>
-
-        <datalist id="wise-node-vars">
-          {masters.variables.slice(0, 250).map((vn) => (
-            <option key={vn} value={vn} />
-          ))}
-        </datalist>
       </div>
 
       {/* Voice / TTS Picker Modal */}
       {voicePickerField && (
         <VoicePickerModal
           siteCode={siteCode}
+          siteName={masters.siteName}
           voicesCatalog={masters.voices}
           variables={masters.variables}
+          variableItems={resolvedVariables}
           sourceField={voicePickerField}
           onPlayVoice={onPlayVoice}
           onClose={() => setVoicePickerField(null)}

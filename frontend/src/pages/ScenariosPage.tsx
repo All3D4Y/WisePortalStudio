@@ -35,6 +35,7 @@ import { FlowDiagnosticsPopover } from '../components/flow/FlowDiagnosticsPopove
 import { FlowSimulatorPanel } from '../components/flow/FlowSimulatorPanel';
 import { GroupInspector } from '../components/flow/GroupInspector';
 import { EditorMasterPickers, NodeInspector } from '../components/flow/NodeInspector';
+import { MasterVariableItem } from '../components/flow/VariableInput';
 import {
   GroupUngroupConfirmModal,
   PresetManagerModal,
@@ -1449,16 +1450,43 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   // Scoped master pickers for the currently open site
   const siteMasters = useMemo<EditorMasterPickers>(() => {
     const sc = detail?.site_code ?? 0;
+    const resolvedSiteName =
+      detail?.site_name ||
+      tree?.sites.find((s) => s.site_code === sc)?.site_name ||
+      (sc ? `사이트 #${sc}` : '');
     const uuis = rawUuis
       .filter((r) => Number(r.site_code) === sc)
       .map((r) => ({ code: String(r.uui_code || ''), name: String(r.uui_name || '') }));
     const packets = rawPackets
       .filter((r) => Number(r.site_code) === sc)
       .map((r) => ({ code: String(r.packet_code || ''), name: String(r.packet_name || '') }));
-    const variables = rawVars
-      .filter((r) => Number(r.site_code) === sc)
-      .map((r) => String(r.variable_name || ''))
-      .filter(Boolean);
+    const varMap = new Map<string, MasterVariableItem>();
+    for (const r of rawVars) {
+      if (Number(r.site_code) !== sc) continue;
+      const name = String(r.variable_name || '').trim();
+      if (!name || varMap.has(name)) continue;
+      varMap.set(name, {
+        name,
+        type: String(r.variable_type || '').trim() || undefined,
+        length: r.variable_length != null ? String(r.variable_length) : undefined,
+        desc: String(r.variable_desc || '').trim() || undefined,
+      });
+    }
+    // Also surface any variables referenced in the open scenario nodes that aren't in MASTER_VARIABLE
+    for (const n of editor.graph?.nodes || []) {
+      const dtmfVar = (n.properties.INPUTDTMF?.VarName || n.properties.FLOWDTMF?.VarName || '').trim();
+      if (dtmfVar && !varMap.has(dtmfVar)) {
+        varMap.set(dtmfVar, { name: dtmfVar, desc: '시나리오 내 사용' });
+      }
+      for (const v of n.variables || []) {
+        const vn = (v.flag1 === 'initValueNew' ? v.expr : v.name || '').trim();
+        if (vn && !varMap.has(vn)) {
+          varMap.set(vn, { name: vn, desc: '시나리오 내 사용' });
+        }
+      }
+    }
+    const variableItems = Array.from(varMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+    const variables = variableItems.map((v) => v.name);
     const serviceCodes = rawSvcCodes
       .filter((r) => Number(r.site_code) === sc)
       .map((r) => ({ code: String(r.service_code || ''), name: String(r.service_name || '') }));
@@ -1476,7 +1504,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     return {
       voices: voicesCatalog,
       voiceFolders,
-      siteName: detail?.site_name || '',
+      siteName: resolvedSiteName,
       onVoiceCreated: (createdItem) => {
         setVoicesCatalog((prev) => [
           createdItem,
@@ -1509,12 +1537,13 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         }
       },
       variables,
+      variableItems,
       uuis,
       packets,
       serviceCodes,
       scenarioFiles,
     };
-  }, [detail?.site_code, detail?.site_name, voicesCatalog, voiceFolders, rawUuis, rawPackets, rawVars, rawSvcCodes, tree]);
+  }, [detail?.site_code, detail?.site_name, editor.graph?.nodes, voicesCatalog, voiceFolders, rawUuis, rawPackets, rawVars, rawSvcCodes, tree]);
 
   const siteDnisList = useMemo(() => {
     const sc = detail?.site_code ?? 0;
@@ -2517,6 +2546,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               graph={graph}
               presets={presets}
               dnisList={siteDnisList}
+              variableItems={siteMasters.variableItems}
+              siteName={siteMasters.siteName}
               cardWarningsByNode={flowDiagnostics?.cardWarningsByNode}
               simTrace={simTrace}
               simActiveNodeKey={simActiveNodeKey}
@@ -2732,6 +2763,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               sourceNode={selectedEdgeSource}
               allNodes={graph.nodes}
               dnisList={siteDnisList}
+              variables={siteMasters.variableItems}
+              siteName={siteMasters.siteName}
               readOnly={!isEditMode}
               width={inspectorWidth}
               onResizeStart={startInspectorResize}

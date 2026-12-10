@@ -2,12 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Eye, EyeOff, Lock, Trash2, X } from 'lucide-react';
 import { DAY_BRANCH_OPTIONS, DTMF_KEY_OPTIONS } from '../../editor/nodeFactory';
 import { ScenarioEdgeDto, ScenarioNodeDto } from '../../types/studio';
+import { MasterVariableItem, VariableInput } from './VariableInput';
 
 interface EdgeInspectorProps {
   edge: ScenarioEdgeDto;
   sourceNode: ScenarioNodeDto | null;
   allNodes: ScenarioNodeDto[];
   dnisList: string[];
+  variables?: MasterVariableItem[];
+  siteName?: string;
   readOnly?: boolean;
   width?: number;
   onResizeStart?: (e: React.MouseEvent) => void;
@@ -23,6 +26,8 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
   sourceNode,
   allNodes,
   dnisList,
+  variables = [],
+  siteName,
   readOnly = false,
   width = 308,
   onResizeStart,
@@ -376,13 +381,18 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
                 조건외(else)
               </button>
             </div>
-            <input
-              type="text"
+            <VariableInput
+              mode="expression"
               disabled={readOnly}
-              className="studio-input mono"
               value={condExpr}
-              onChange={(e) => setCondExpr(e.target.value)}
-              onBlur={() => commitCondition(condExpr, textLabel)}
+              variables={variables}
+              siteName={siteName}
+              onChange={setCondExpr}
+              onCommit={(next) => {
+                if (next.trim() !== edge.condition_expr.trim()) {
+                  commitCondition(next, textLabel);
+                }
+              }}
               placeholder="예: rt_code == '00'"
             />
             <div>
