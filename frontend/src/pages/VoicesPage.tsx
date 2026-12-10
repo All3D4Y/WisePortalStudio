@@ -125,8 +125,15 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      <header className="studio-subheader">
-        <div className="studio-subheader-title">
+      <header
+        className="studio-subheader"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
+          alignItems: 'center',
+        }}
+      >
+        <div className="studio-subheader-title" style={{ justifySelf: 'start' }}>
           <span style={{ fontWeight: 800, fontSize: 15.5, letterSpacing: '-0.02em' }}>멘트</span>
           {subTab === 'catalog' && data && (
             <span className="pill pill-chip mono">
@@ -135,60 +142,74 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
           )}
         </div>
 
-        <SegmentedTabs
-          value={subTab}
-          onChange={setSubTab}
-          items={[
-            {
-              value: 'catalog',
-              label: (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Volume2 size={12} /> 음성
-                </span>
-              ),
-            },
-            {
-              value: 'tts',
-              label: (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Mic size={12} /> TTS
-                </span>
-              ),
-            },
-          ]}
-        />
+        <div style={{ justifySelf: 'center' }}>
+          <SegmentedTabs
+            value={subTab}
+            onChange={setSubTab}
+            items={[
+              {
+                value: 'catalog',
+                label: (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Volume2 size={12} /> 음성
+                  </span>
+                ),
+              },
+              {
+                value: 'tts',
+                label: (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Mic size={12} /> TTS
+                  </span>
+                ),
+              },
+            ]}
+          />
+        </div>
 
-        {subTab === 'catalog' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <SegmentedTabs
-              value={usageFilter}
-              onChange={(v) => {
-                setUsageFilter(v);
-                setPage(1);
-              }}
-              items={[
-                { value: 'all', label: '전체' },
-                { value: 'used', label: '사용 중' },
-                { value: 'unused', label: '미사용' },
-              ]}
-            />
-            {canEdit && pendingLocalVoiceCount > 0 && (
-              <button
-                type="button"
-                className="studio-btn is-sm is-primary"
-                onClick={() => setSyncModalOpen(true)}
-                title="로컬에서 생성·수정한 음성(.vce)과 폴더를 IVR 서버에 반영"
-              >
-                <UploadCloud size={13} />
-                서버 반영 ({pendingLocalVoiceCount})
+        <div
+          style={{
+            justifySelf: 'end',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            flexWrap: 'wrap',
+            gap: 6,
+            minWidth: 0,
+          }}
+        >
+          {subTab === 'catalog' && (
+            <>
+              <SegmentedTabs
+                value={usageFilter}
+                onChange={(v) => {
+                  setUsageFilter(v);
+                  setPage(1);
+                }}
+                items={[
+                  { value: 'all', label: '전체' },
+                  { value: 'used', label: '사용 중' },
+                  { value: 'unused', label: '미사용' },
+                ]}
+              />
+              {canEdit && pendingLocalVoiceCount > 0 && (
+                <button
+                  type="button"
+                  className="studio-btn is-sm is-primary"
+                  onClick={() => setSyncModalOpen(true)}
+                  title="로컬에서 생성·수정한 음성(.vce)과 폴더를 IVR 서버에 반영"
+                >
+                  <UploadCloud size={13} />
+                  서버 반영 ({pendingLocalVoiceCount})
+                </button>
+              )}
+              <button type="button" className="studio-btn is-sm" onClick={() => load(search)} disabled={loading}>
+                <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                새로고침
               </button>
-            )}
-            <button type="button" className="studio-btn is-sm" onClick={() => load(search)} disabled={loading}>
-              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-              새로고침
-            </button>
-          </div>
-        )}
+            </>
+          )}
+        </div>
       </header>
 
       {subTab === 'tts' ? (
