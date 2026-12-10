@@ -314,6 +314,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({
 
   const hasVars = uniqueVars.length > 0;
   const showAutocomplete = !disabled && acOpen && !pickerOpen && acMatches.length > 0;
+  const btnHeight = inputStyle?.height ?? 34;
 
   return (
     <div
@@ -322,6 +323,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({
         position: 'relative',
         display: 'flex',
         alignItems: 'center',
+        gap: 5,
         width: '100%',
         minWidth: 0,
         ...style,
@@ -338,9 +340,8 @@ export const VariableInput: React.FC<VariableInputProps> = ({
         value={value}
         placeholder={placeholder}
         style={{
-          width: '100%',
+          flex: 1,
           minWidth: 0,
-          paddingRight: !disabled && hasVars ? 30 : undefined,
           ...inputStyle,
         }}
         onChange={(e) => {
@@ -417,13 +418,15 @@ export const VariableInput: React.FC<VariableInputProps> = ({
         }}
       />
 
-      {/* Trailing {x} Variable List Picker Button */}
+      {/* Prominent Bold Variable List Picker Button */}
       {!disabled && hasVars && (
         <button
           type="button"
           tabIndex={-1}
+          className={`var-picker-trigger${pickerOpen ? ' is-open' : ''}`}
           aria-label="변수 목록 열기"
-          title={`변수 목록 (${uniqueVars.length}개) · 입력 중 Ctrl+Space 자동완성`}
+          aria-expanded={pickerOpen}
+          title={`변수 선택 (${uniqueVars.length}개) · 입력 중 Ctrl+Space 자동완성`}
           onMouseDown={(e) => {
             // Keep input caret position intact before opening picker
             syncCaret();
@@ -435,26 +438,10 @@ export const VariableInput: React.FC<VariableInputProps> = ({
             setPickerQuery('');
             setPickerOpen((v) => !v);
           }}
-          style={{
-            position: 'absolute',
-            right: 4,
-            top: '50%',
-            transform: 'translateY(-50%)',
-            width: 22,
-            height: 22,
-            borderRadius: 6,
-            border: pickerOpen ? '1px solid var(--primary)' : '1px solid transparent',
-            background: pickerOpen ? 'var(--chip-bg)' : 'transparent',
-            color: pickerOpen ? 'var(--primary)' : 'var(--muted)',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            padding: 0,
-            transition: 'color 120ms ease, background-color 120ms ease',
-          }}
+          style={{ height: btnHeight }}
         >
-          <Braces size={12.5} />
+          <Braces size={14} strokeWidth={2.6} />
+          <span>변수</span>
         </button>
       )}
 

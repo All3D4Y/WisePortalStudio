@@ -123,10 +123,10 @@ const VariableAssignRow: React.FC<{
         gap: 6,
       }}
     >
-      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'space-between' }}>
         <select
           className="studio-select"
-          style={{ height: 28, fontSize: 11, width: 84, flexShrink: 0 }}
+          style={{ height: 26, fontSize: 11.5, width: 96, flexShrink: 0 }}
           disabled={readOnly}
           value={mode}
           onChange={(e) => onChangeMode(e.target.value as 'assign' | 'append' | 'init')}
@@ -135,32 +135,32 @@ const VariableAssignRow: React.FC<{
           <option value="append">이어붙임</option>
           <option value="init">초기화</option>
         </select>
-        <VariableInput
-          mode="identifier"
-          disabled={readOnly}
-          variables={variables}
-          siteName={siteName}
-          value={nameDraft}
-          onChange={setNameDraft}
-          onCommit={(next) => {
-            const val = next.trim();
-            if ((mode === 'init' ? item.expr : item.name) !== val) onCommitName(val);
-          }}
-          placeholder="변수명"
-          style={{ flex: 1, minWidth: 0 }}
-          inputStyle={{ height: 28, fontSize: 11.5 }}
-        />
         {!readOnly && (
           <button
             type="button"
             className="studio-btn is-sm is-icon"
             style={{ height: 26, width: 26, color: 'var(--err-fg)', flexShrink: 0 }}
             onClick={onDelete}
+            title="변수 행 삭제"
           >
             <Trash2 size={11} />
           </button>
         )}
       </div>
+      <VariableInput
+        mode="identifier"
+        disabled={readOnly}
+        variables={variables}
+        siteName={siteName}
+        value={nameDraft}
+        onChange={setNameDraft}
+        onCommit={(next) => {
+          const val = next.trim();
+          if ((mode === 'init' ? item.expr : item.name) !== val) onCommitName(val);
+        }}
+        placeholder="변수명"
+        inputStyle={{ height: 30, fontSize: 12 }}
+      />
       {mode !== 'init' && (
         <VariableInput
           mode="expression"
@@ -174,7 +174,7 @@ const VariableAssignRow: React.FC<{
             if (item.expr !== val) onCommitExpr(val);
           }}
           placeholder="값 또는 수식 (예: 73001, ANI, TRIM(var))"
-          inputStyle={{ height: 28, fontSize: 11.5 }}
+          inputStyle={{ height: 30, fontSize: 12 }}
         />
       )}
     </div>

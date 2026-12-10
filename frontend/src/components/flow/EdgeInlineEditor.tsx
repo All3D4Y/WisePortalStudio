@@ -160,7 +160,7 @@ export const EdgeInlineEditor: React.FC<EdgeInlineEditorProps> = ({
         position: 'fixed',
         left: pos.left,
         top: pos.top,
-        width: tt === 'C' ? 286 : 264,
+        width: tt === 'C' ? 316 : 264,
         padding: 10,
         borderRadius: 12,
         background: 'var(--surface)',
