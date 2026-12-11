@@ -62,6 +62,7 @@ import { MasterVariableItem } from './VariableInput';
 import { WiseGroupFrame, WiseGroupFrameData } from './WiseGroupFrame';
 import { WiseGroupFlowNodeData, WiseGroupNodeCard } from './WiseGroupNodeCard';
 import { WiseFlowNodeData, WiseNodeCard } from './WiseNodeCard';
+import { WISE_EDGE_TYPES } from './WiseSmoothStepEdge';
 
 const SnapGuideOverlay: React.FC<{ guides: ActiveSnapGuides }> = ({ guides }) => {
   const { x: vx, y: vy, zoom } = useViewport();
@@ -1915,6 +1916,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
+        edgeTypes={WISE_EDGE_TYPES}
         onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onSelectionChange={handleSelectionChange}

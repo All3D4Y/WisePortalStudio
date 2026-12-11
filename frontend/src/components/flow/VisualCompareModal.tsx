@@ -36,6 +36,7 @@ import {
 import { PreviewCompileResponse, ScenarioEdgeDto } from '../../types/studio';
 import { applyFlowLayout } from '../../utils/layout';
 import { WiseFlowNodeData, WiseNodeCard } from './WiseNodeCard';
+import { WISE_EDGE_TYPES } from './WiseSmoothStepEdge';
 
 // =====================================================================
 // Diff-Decorated Node Card (Highlights ONLY semantic additions/edits/deletions)
@@ -267,6 +268,7 @@ const DiffCanvasPaneInner: React.FC<DiffCanvasPaneProps> = ({
           nodes={layoutNodes}
           edges={layoutEdges}
           nodeTypes={DIFF_NODE_TYPES}
+          edgeTypes={WISE_EDGE_TYPES}
           onNodeClick={(_e, n) => onPickNode(n.id)}
           onEdgeClick={(_e, ed) => onPickEdge(ed.id)}
           nodesDraggable={false}

@@ -54,6 +54,7 @@ import { CanvasContextMenu, ContextMenuTarget } from './CanvasContextMenu';
 import { EdgeInspector } from './EdgeInspector';
 import { EditorMasterPickers, NodeInspector } from './NodeInspector';
 import { WiseFlowNodeData, WiseNodeCard } from './WiseNodeCard';
+import { WISE_EDGE_TYPES } from './WiseSmoothStepEdge';
 
 const NODE_TYPES = { wiseNode: WiseNodeCard };
 const SCALE_X = 1.45;
@@ -540,6 +541,7 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
             nodes={nodes}
             edges={edges}
             nodeTypes={NODE_TYPES}
+            edgeTypes={WISE_EDGE_TYPES}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={handleConnect}
