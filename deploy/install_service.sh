@@ -52,9 +52,9 @@ nginx -t
 systemctl reload nginx
 echo "NGINX_RELOADED_OK"
 
-# 5. firewalld rich-rules for 9444 matching existing 9443 policy
+# 5. firewalld rich-rules for 9444 matching existing 9443 policy (+ EMS 150.50.10.101)
 if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-  for subnet in 10.62.130.0/24 10.62.146.0/24; do
+  for subnet in 10.62.130.0/24 10.62.146.0/24 150.50.10.101; do
     rule="rule family=\"ipv4\" source address=\"${subnet}\" port port=\"9444\" protocol=\"tcp\" accept"
     if ! firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1; then
       firewall-cmd --permanent --add-rich-rule="$rule" >/dev/null
