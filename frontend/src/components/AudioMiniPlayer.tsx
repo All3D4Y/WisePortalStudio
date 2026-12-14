@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Volume2, X } from 'lucide-react';
-import { buildVoiceStreamUrl } from '../api/client';
+import { buildVoiceStreamUrl, refreshAccessToken } from '../api/client';
+import { useToast } from './Toast';
 
 export interface ActiveAudioTrack {
   filePath: string;
@@ -14,15 +15,35 @@ interface AudioMiniPlayerProps {
 }
 
 export const AudioMiniPlayer: React.FC<AudioMiniPlayerProps> = ({ track, onClose }) => {
+  const toast = useToast();
   const audioRef = useRef<HTMLAudioElement>(null);
+  const retriedAuthRef = useRef(false);
 
   useEffect(() => {
     if (!track || !audioRef.current) return;
-    audioRef.current.src = buildVoiceStreamUrl(track.filePath);
+    retriedAuthRef.current = false;
+    audioRef.current.src = buildVoiceStreamUrl(track.filePath, false, String(Date.now()));
+    audioRef.current.load();
     audioRef.current.play().catch(() => {
       // Browser autoplay policy fallback: user can press native play button
     });
   }, [track]);
+
+  const handleAudioError = async () => {
+    const el = audioRef.current;
+    if (!track || !el) return;
+    if (!retriedAuthRef.current) {
+      retriedAuthRef.current = true;
+      const refreshed = await refreshAccessToken();
+      if (refreshed && audioRef.current) {
+        audioRef.current.src = buildVoiceStreamUrl(track.filePath, false, String(Date.now()));
+        audioRef.current.load();
+        audioRef.current.play().catch(() => {});
+        return;
+      }
+    }
+    toast.push('err', `음성 재생 실패: ${track.filePath}`);
+  };
 
   if (!track) return null;
 
@@ -70,7 +91,7 @@ export const AudioMiniPlayer: React.FC<AudioMiniPlayerProps> = ({ track, onClose
           </div>
         )}
       </div>
-      <audio ref={audioRef} controls style={{ height: 32, width: 320, maxWidth: '42vw' }} />
+      <audio ref={audioRef} controls onError={handleAudioError} style={{ height: 32, width: 320, maxWidth: '42vw' }} />
       <button type="button" className="studio-btn is-icon" onClick={onClose} aria-label="플레이어 닫기">
         <X size={14} />
       </button>

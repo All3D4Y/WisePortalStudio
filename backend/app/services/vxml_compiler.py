@@ -919,6 +919,57 @@ def compile_node_form(
     return "\n".join(lines)
 
 
+def find_unresolved_vxml_references(
+    parsed: ParsedScenario,
+    compiled_vxml: str,
+    uui_resolver: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
+    packet_resolver: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
+) -> List[str]:
+    """Detect unresolved UUI/Packet codes or placeholder tokens in compiled VXML that would break live IVR."""
+    issues: List[str] = []
+    outgoing = _extract_outgoing(parsed)
+    exec_nodes = _reachable_order(parsed, outgoing)
+
+    for node in exec_nodes:
+        tk = node.tablekind
+        if tk == 6:  # CALLTRANS4
+            pop_data = ((node.transfer_info or {}).get("pop_data") or "").strip()
+            if pop_data:
+                resolved = uui_resolver(pop_data) if uui_resolver else None
+                if not resolved or not (resolved.get("expr") or "").strip():
+                    issues.append(
+                        f"노드 #{node.key} (콜전환): 미등록 UUI 코드 '{pop_data}' — 상담사 팝업 UUI 누락 위험"
+                    )
+        elif tk == 13:  # SERVERTCPIP4
+            sc = node.server_comm or {}
+            for role_lbl, pkt_key in (("송신", "send_packet"), ("수신", "recv_packet")):
+                pkt = sc.get(pkt_key) or {}
+                pcode = str(pkt.get("packet_code") or "").strip()
+                if pcode:
+                    resolved = packet_resolver(pcode) if packet_resolver else None
+                    if not resolved or not (resolved.get("expr") or "").strip():
+                        issues.append(
+                            f"노드 #{node.key} (서버통신): 미등록 {role_lbl} 전문 코드 '{pcode}' — 더미 전문/IP 생성 위험"
+                        )
+        elif tk == 46:  # SERVERMOBILE4
+            ms = node.mobile_server or {}
+            recv_pkt = ms.get("recv_packet") or {}
+            pcode = str(recv_pkt.get("packet_code") or "").strip()
+            if pcode:
+                resolved = packet_resolver(pcode) if packet_resolver else None
+                if not resolved or not (resolved.get("expr") or "").strip():
+                    issues.append(
+                        f"노드 #{node.key} (모바일수신): 미등록 수신 전문 코드 '{pcode}' — 더미 전문 생성 위험"
+                    )
+
+    if not issues:
+        for m in re.finditer(r"__(PACKET|UUI_CODE)_([^\"<>\s]+)__", compiled_vxml or ""):
+            kind_lbl = "전문" if m.group(1) == "PACKET" else "UUI"
+            issues.append(f"컴파일된 VXML에 미해결 {kind_lbl} 플레이스홀더({m.group(0)})가 남아 있습니다.")
+
+    return issues
+
+
 def compile_scenario_to_vxml(
     parsed: ParsedScenario,
     uui_resolver: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,

@@ -734,6 +734,22 @@ class ScenarioStudioService:
             ),
         )
 
+    def _lookup_oracle_scenario_meta(self, site_code: int, scenario_code: int) -> Dict[str, Any]:
+        if not self.oracle.is_configured:
+            return {}
+        try:
+            for row in self.oracle.get_scenarios():
+                if int(row.get("site_code") or -1) == site_code and int(row.get("scenario_code") or -1) == scenario_code:
+                    return {
+                        "group_code": int(row.get("scenario_group_code") or 0),
+                        "group_name": str(row.get("scenario_group_name") or ""),
+                        "site_name": str(row.get("site_name") or ""),
+                        "scenario_name": str(row.get("scenario_name") or ""),
+                    }
+        except Exception:
+            pass
+        return {}
+
     def update_local_properties(
         self,
         db: Session,
@@ -754,12 +770,13 @@ class ScenarioStudioService:
             .first()
         )
         if not rec:
+            ora_meta = self._lookup_oracle_scenario_meta(site_code, scenario_code)
             rec = LocalScenarioRecord(
                 site_code=site_code,
                 scenario_code=scenario_code,
-                group_code=group_code or 0,
-                group_name=group_name or "",
-                site_name="",
+                group_code=group_code if group_code is not None else ora_meta.get("group_code", 0),
+                group_name=group_name if group_name is not None else ora_meta.get("group_name", ""),
+                site_name=ora_meta.get("site_name", ""),
                 scenario_name=(scenario_name or "").strip(),
                 description=(description or "").strip(),
                 is_local_draft=False,
@@ -821,9 +838,13 @@ class ScenarioStudioService:
         _, new_xml_text = apply_graph_edits_to_xml(base_bytes, edited_graph)
         locked_json = json.dumps([str(k) for k in (locked_node_keys or [])], ensure_ascii=False)
         if not rec:
+            ora_meta = self._lookup_oracle_scenario_meta(site_code, scenario_code)
             rec = LocalScenarioRecord(
                 site_code=site_code,
                 scenario_code=scenario_code,
+                group_code=ora_meta.get("group_code", 0),
+                group_name=ora_meta.get("group_name", ""),
+                site_name=ora_meta.get("site_name", ""),
                 is_local_draft=False,
                 xml_content=new_xml_text,
                 groups_json=json.dumps(groups, ensure_ascii=False),
@@ -1424,9 +1445,15 @@ class ScenarioStudioService:
                 or q in (it.get("record_dir") or "").lower()
             ]
 
+        # Authoritative unfiltered pending local change count (includes soft-deleted voices & new folders!)
+        pending_deleted_count = sum(1 for ov in local_overrides if ov.is_deleted)
+        pending_change_count = len(local_overrides) + len(local_folders)
+
         return {
             "source_mode": source_mode,
             "total": len(items),
+            "pending_change_count": pending_change_count,
+            "pending_deleted_count": pending_deleted_count,
             "folders": folders,
             "items": items,
         }

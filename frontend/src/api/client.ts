@@ -37,6 +37,10 @@ export function getAccessToken(): string | null {
   return localStorage.getItem(ACCESS_KEY);
 }
 
+export function hasRefreshToken(): boolean {
+  return Boolean(localStorage.getItem(REFRESH_KEY));
+}
+
 export function setTokens(access: string, refresh: string) {
   localStorage.setItem(ACCESS_KEY, access);
   localStorage.setItem(REFRESH_KEY, refresh);
@@ -47,65 +51,135 @@ export function clearTokens() {
   localStorage.removeItem(REFRESH_KEY);
 }
 
-export function buildVoiceStreamUrl(filePath: string, forceRefresh = false): string {
+export function buildVoiceStreamUrl(filePath: string, forceRefresh = false, cacheBust?: string): string {
   const token = getAccessToken() || '';
   const qs = new URLSearchParams({
     path: filePath,
     token,
     ...(forceRefresh ? { force_refresh: 'true' } : {}),
+    ...(cacheBust ? { _v: cacheBust } : {}),
   });
   return `/api/voices/stream?${qs.toString()}`;
 }
 
-export function buildTtsAudioUrl(cacheKey: string, fmt: 'ivr' | 'orig' | 'vce' = 'ivr', download = false): string {
+export function buildTtsAudioUrl(
+  cacheKey: string,
+  fmt: 'ivr' | 'orig' | 'vce' = 'ivr',
+  download = false,
+  cacheBust?: string
+): string {
   const token = getAccessToken() || '';
   const qs = new URLSearchParams({
     fmt,
     token,
     ...(download ? { download: 'true' } : {}),
+    ...(cacheBust ? { _v: cacheBust } : {}),
   });
   return `/api/tts/audio/${encodeURIComponent(cacheKey)}?${qs.toString()}`;
 }
 
+let refreshInFlight: Promise<boolean> | null = null;
+
 async function tryRefresh(): Promise<boolean> {
-  const rt = localStorage.getItem(REFRESH_KEY);
-  if (!rt) return false;
-  try {
-    const res = await fetch('/api/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: rt }),
-    });
-    if (!res.ok) return false;
-    const data = await res.json();
-    setTokens(data.access_token, data.refresh_token);
-    return true;
-  } catch {
-    return false;
-  }
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    const rt = localStorage.getItem(REFRESH_KEY);
+    if (!rt) return false;
+    try {
+      const res = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: rt }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json();
+      setTokens(data.access_token, data.refresh_token);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
 }
 
-async function request<T>(path: string, init: RequestInit = {}, retryAuth = true): Promise<T> {
-  const token = getAccessToken();
+export function refreshAccessToken(): Promise<boolean> {
+  return tryRefresh();
+}
+
+async function fetchWithAuth(path: string, init: RequestInit = {}, retryAuth = true): Promise<Response> {
+  const usedToken = getAccessToken();
   const headers: Record<string, string> = {
     ...(init.headers as Record<string, string>),
   };
   if (init.body && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  if (usedToken) {
+    headers.Authorization = `Bearer ${usedToken}`;
   }
 
   const res = await fetch(path, { ...init, headers });
-  if (res.status === 401 && retryAuth && !path.startsWith('/api/auth/')) {
+  const isRefreshExcluded = path === '/api/auth/login' || path === '/api/auth/refresh';
+  if (res.status === 401 && retryAuth && !isRefreshExcluded) {
+    const latestToken = getAccessToken();
+    if (latestToken && latestToken !== usedToken) {
+      return fetchWithAuth(path, init, false);
+    }
     const refreshed = await tryRefresh();
     if (refreshed) {
-      return request<T>(path, init, false);
+      return fetchWithAuth(path, init, false);
     }
-    clearTokens();
-    window.dispatchEvent(new Event('wise-auth-expired'));
+    if (getAccessToken() === usedToken) {
+      clearTokens();
+      window.dispatchEvent(new Event('wise-auth-expired'));
+    }
   }
+  return res;
+}
+
+export async function downloadAuthenticatedFile(path: string, fallbackFilename: string): Promise<void> {
+  const res = await fetchWithAuth(path, { method: 'GET' });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const err = await res.json();
+      if (err?.detail) msg = String(err.detail);
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(msg);
+  }
+  const cd = res.headers.get('Content-Disposition') || '';
+  const mUtf = cd.match(/filename\*=UTF-8''([^;]+)/i);
+  const mStd = cd.match(/filename="?([^";]+)"?/i);
+  let filename = fallbackFilename;
+  if (mUtf && mUtf[1]) {
+    try {
+      filename = decodeURIComponent(mUtf[1].trim());
+    } catch {
+      filename = mUtf[1].trim();
+    }
+  } else if (mStd && mStd[1]) {
+    filename = mStd[1].trim();
+  }
+  const blob = await res.blob();
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}, retryAuth = true): Promise<T> {
+  const res = await fetchWithAuth(path, init, retryAuth);
 
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;

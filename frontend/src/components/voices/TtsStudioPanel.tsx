@@ -19,7 +19,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { api, buildTtsAudioUrl } from '../../api/client';
+import { api, buildTtsAudioUrl, downloadAuthenticatedFile, refreshAccessToken } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import {
   TtsClipDto,
@@ -132,6 +132,7 @@ export const TtsStudioPanel: React.FC = () => {
   // Unified single-play audio element ref & custom wide player state
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const pendingAutoPlayUrlRef = useRef<string | null>(null);
+  const audioRetriedAuthRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const clipsDropupRef = useRef<HTMLDivElement>(null);
 
@@ -141,6 +142,7 @@ export const TtsStudioPanel: React.FC = () => {
   const [duration, setDuration] = useState(0);
 
   const playTrackExplicitly = useCallback((url: string) => {
+    audioRetriedAuthRef.current = false;
     const el = previewAudioRef.current;
     if (!el) {
       pendingAutoPlayUrlRef.current = url;
@@ -156,6 +158,42 @@ export const TtsStudioPanel: React.FC = () => {
       setIsPlaying(false);
     });
   }, []);
+
+  const handleDownloadTts = useCallback(
+    async (cacheKey: string, fmt: 'vce' | 'ivr', fallbackName: string) => {
+      try {
+        await downloadAuthenticatedFile(
+          `/api/tts/audio/${encodeURIComponent(cacheKey)}?fmt=${fmt}&download=true`,
+          fallbackName
+        );
+      } catch (err) {
+        toast.push('err', err instanceof Error ? err.message : '음성 파일 다운로드 실패');
+      }
+    },
+    [toast]
+  );
+
+  const handlePreviewAudioError = useCallback(async () => {
+    const el = previewAudioRef.current;
+    if (!activeTrack || !el) return;
+    if (!audioRetriedAuthRef.current) {
+      audioRetriedAuthRef.current = true;
+      const refreshed = await refreshAccessToken();
+      if (refreshed && previewAudioRef.current) {
+        previewAudioRef.current.src = buildTtsAudioUrl(
+          activeTrack.cacheKey,
+          previewFmt,
+          false,
+          String(Date.now())
+        );
+        previewAudioRef.current.load();
+        previewAudioRef.current.play().catch(() => setIsPlaying(false));
+        return;
+      }
+    }
+    setIsPlaying(false);
+    toast.push('err', 'TTS 음성 스트림 재생에 실패했습니다. (캐시 만료 또는 인증 확인)');
+  }, [activeTrack, previewFmt, toast]);
 
   const handleTogglePlayPause = () => {
     const el = previewAudioRef.current;
@@ -944,24 +982,26 @@ export const TtsStudioPanel: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
-                  <a
-                    href={buildTtsAudioUrl(result.cache_key, 'vce', true)}
+                  <button
+                    type="button"
                     className="studio-btn"
-                    style={{ height: 34, justifyContent: 'center', textDecoration: 'none', fontWeight: 600 }}
+                    style={{ height: 34, justifyContent: 'center', fontWeight: 600 }}
                     title="8kHz G.711 A-law .vce 다운로드"
+                    onClick={() => handleDownloadTts(result.cache_key, 'vce', `tts_${result.cache_key.slice(0, 10)}.vce`)}
                   >
                     <Download size={13} />
                     .vce 다운로드
-                  </a>
-                  <a
-                    href={buildTtsAudioUrl(result.cache_key, 'ivr', true)}
+                  </button>
+                  <button
+                    type="button"
                     className="studio-btn"
-                    style={{ height: 34, justifyContent: 'center', textDecoration: 'none', fontWeight: 600 }}
+                    style={{ height: 34, justifyContent: 'center', fontWeight: 600 }}
                     title="8kHz PCM .wav 다운로드"
+                    onClick={() => handleDownloadTts(result.cache_key, 'ivr', `tts_${result.cache_key.slice(0, 10)}.wav`)}
                   >
                     <Download size={13} />
                     .wav 다운로드
-                  </a>
+                  </button>
                   <button
                     type="button"
                     className={`studio-btn ${saveClipFormOpen ? 'is-primary' : ''}`}
@@ -1056,6 +1096,7 @@ export const TtsStudioPanel: React.FC = () => {
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
           onEnded={() => setIsPlaying(false)}
+          onError={handlePreviewAudioError}
           style={{ display: 'none' }}
         />
 
@@ -1311,14 +1352,15 @@ export const TtsStudioPanel: React.FC = () => {
                             {c.voice_name} · {c.speaking_rate.toFixed(2)}x · {c.duration_sec}초
                           </div>
                         </div>
-                        <a
-                          href={buildTtsAudioUrl(c.cache_key, 'vce', true)}
+                        <button
+                          type="button"
                           className="studio-btn is-sm is-icon"
-                          style={{ width: 26, height: 26, textDecoration: 'none' }}
+                          style={{ width: 26, height: 26 }}
                           title=".vce 다운로드"
+                          onClick={() => handleDownloadTts(c.cache_key, 'vce', `clip_${c.id}.vce`)}
                         >
                           <Download size={12} />
-                        </a>
+                        </button>
                         <button
                           type="button"
                           className="studio-btn is-sm is-icon"

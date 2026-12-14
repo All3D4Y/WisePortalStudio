@@ -116,6 +116,9 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
   const safePage = Math.min(page, totalPages);
   const pendingLocalVoiceCount = useMemo(() => {
     if (!data) return 0;
+    if (typeof data.pending_change_count === 'number') {
+      return data.pending_change_count;
+    }
     const itemChanges = data.items.filter((i) => i.is_locally_modified || i.has_local_audio).length;
     const folderChanges = (data.folders || []).filter((f) => f.is_local_folder).length;
     return itemChanges + folderChanges;

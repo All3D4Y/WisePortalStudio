@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -73,10 +73,13 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
   const [rollbackMemo, setRollbackMemo] = useState('');
 
   const targetId = `${siteCode}-${scenarioCode}`;
+  const preflightReqIdRef = useRef(0);
+  const historyReqIdRef = useRef(0);
 
   const runPreflight = useCallback(
     async (servers: number[]) => {
       if (servers.length === 0) return;
+      const reqId = ++preflightReqIdRef.current;
       setLoadingPf(true);
       try {
         const res = await api.preflightScenarioDeploy({
@@ -84,67 +87,96 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
           scenario_code: scenarioCode,
           server_codes: servers,
         });
+        if (reqId !== preflightReqIdRef.current) return;
         setPreflight(res);
       } catch (err) {
+        if (reqId !== preflightReqIdRef.current) return;
+        setPreflight(null);
         toast.push('err', err instanceof Error ? err.message : '배포 사전 점검 실패');
       } finally {
-        setLoadingPf(false);
+        if (reqId === preflightReqIdRef.current) {
+          setLoadingPf(false);
+        }
       }
     },
     [siteCode, scenarioCode, toast]
   );
 
   const loadHistory = useCallback(async () => {
+    const reqId = ++historyReqIdRef.current;
     setLoadingHist(true);
     try {
       const [hRes, bRes] = await Promise.all([
         api.deployHistory({ target_id: targetId, limit: 40 }),
         api.scenarioBackups(siteCode, scenarioCode).catch(() => ({ items: [] as BackupSnapshotItem[] })),
       ]);
+      if (reqId !== historyReqIdRef.current) return;
       setHistory(hRes.items);
       setOracleBackups(bRes.items || []);
     } catch (err) {
+      if (reqId !== historyReqIdRef.current) return;
       toast.push('err', err instanceof Error ? err.message : '배포·백업 이력 조회 실패');
     } finally {
-      setLoadingHist(false);
+      if (reqId === historyReqIdRef.current) {
+        setLoadingHist(false);
+      }
     }
   }, [siteCode, scenarioCode, targetId, toast]);
 
   useEffect(() => {
     if (!open) return;
+    let active = true;
     setTab('deploy');
     setSelectedServers([2]);
+    setPreflight(null);
+    setHistory([]);
+    setOracleBackups([]);
     setConfirmText('');
     setMemo('');
     setLastResult(null);
     setRollbackTarget(null);
     setRollbackConfirm('');
+    setRollbackMemo('');
     api
       .deployConfig()
       .then((cfg) => {
+        if (!active) return;
         setConfig(cfg);
         runPreflight([2]);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!active) return;
+        toast.push('err', err instanceof Error ? err.message : '배포 설정 조회 실패');
+      });
     loadHistory();
-  }, [open, runPreflight, loadHistory]);
+    return () => {
+      active = false;
+    };
+  }, [open, runPreflight, loadHistory, toast]);
 
   if (!open) return null;
 
   const toggleServer = (code: number) => {
     setLastResult(null);
     setConfirmText('');
-    setSelectedServers((prev) => {
-      const next = prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code];
-      const safe = next.length > 0 ? next : [code];
-      runPreflight(safe);
-      return safe;
-    });
+    const next = selectedServers.includes(code)
+      ? selectedServers.filter((c) => c !== code)
+      : [...selectedServers, code];
+    const safe = next.length > 0 ? next : [code];
+    setSelectedServers(safe);
+    runPreflight(safe);
   };
 
   const hasProdSelected = selectedServers.some((c) => c === 0 || c === 1);
   const requiredConfirm = preflight?.required_confirm_text || (hasProdSelected ? `운영배포 ${targetId}` : '배포한다');
   const requiredRollbackConfirm = hasProdSelected ? `운영복원 ${targetId}` : '복원한다';
+  const canRollbackOnSelected = Boolean(
+    config &&
+      !config.wise_read_only &&
+      config.ds_deploy_active &&
+      selectedServers.length > 0 &&
+      selectedServers.every((code) => config.servers.find((s) => s.device_code === code)?.can_deploy)
+  );
 
   const handleExecuteDeploy = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,7 +260,7 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
   const mb = modeBadge();
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={() => !submitting && onClose()}>
       <div
         className="modal-card"
         style={{ maxWidth: 740, maxHeight: '88vh', display: 'flex', flexDirection: 'column' }}
@@ -252,7 +284,7 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
                 { value: 'history', label: `이력 · 롤백 (${history.length + oracleBackups.length})` },
               ]}
             />
-            <button type="button" className="studio-btn is-icon" onClick={onClose}>
+            <button type="button" className="studio-btn is-icon" disabled={submitting} onClick={() => !submitting && onClose()}>
               <X size={15} />
             </button>
           </div>
@@ -495,13 +527,13 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
               )}
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 4 }}>
-                <button type="button" className="studio-btn" onClick={onClose}>
+                <button type="button" className="studio-btn" disabled={submitting} onClick={() => !submitting && onClose()}>
                   닫기
                 </button>
                 <button
                   type="submit"
                   className="studio-btn is-primary"
-                  disabled={!preflight?.can_execute || confirmText.trim() !== requiredConfirm || submitting}
+                  disabled={loadingPf || !preflight?.can_execute || confirmText.trim() !== requiredConfirm || submitting}
                 >
                   <UploadCloud size={14} />
                   {submitting ? '업로드 · 검증 중...' : hasProdSelected ? '운영 서버 배포 실행' : '테스트 서버 배포 실행'}
@@ -562,7 +594,7 @@ export const ScenarioDeployModal: React.FC<ScenarioDeployModalProps> = ({
                     <button
                       type="submit"
                       className="studio-btn is-sm is-primary"
-                      disabled={!preflight?.can_execute || rollbackConfirm.trim() !== requiredRollbackConfirm || submitting}
+                      disabled={!canRollbackOnSelected || rollbackConfirm.trim() !== requiredRollbackConfirm || submitting}
                     >
                       <RotateCcw size={12} />
                       {submitting ? '복원 중...' : '스냅샷 복원 실행'}

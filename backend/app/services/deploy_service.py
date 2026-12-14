@@ -45,7 +45,7 @@ from app.services.ds_client import (
     ReadOnlyViolationError,
 )
 from app.services.runtime_mode import effective_deploy_state
-from app.services.vxml_compiler import compile_scenario_to_vxml
+from app.services.vxml_compiler import compile_scenario_to_vxml, find_unresolved_vxml_references
 from app.services.xml_parser import decode_wise_xml, encode_wise_xml, parse_scenario_xml
 
 PROD_SERVER_CODES = {0, 1}
@@ -220,7 +220,12 @@ class DeployService:
             packet_resolver=pkt_res,
             known_vars=known_vars,
         )
-        compile_warnings: List[str] = []
+        compile_warnings: List[str] = find_unresolved_vxml_references(
+            parsed,
+            vxml_text,
+            uui_resolver=uui_res,
+            packet_resolver=pkt_res,
+        )
         try:
             ET.fromstring(vxml_text.strip())
         except ET.ParseError as exc:
@@ -263,12 +268,14 @@ class DeployService:
                             }
                         )
 
+        local_gc = int(local_rec.group_code or 0) if local_rec else 0
+        resolved_group_code = local_gc if local_gc > 0 else self._lookup_oracle_group_code(site_code, scenario_code)
         meta = {
             "source_kind": source_kind,
             "scenario_name": (local_rec.scenario_name if local_rec and local_rec.scenario_name else "")
             or self._lookup_oracle_scenario_name(site_code, scenario_code)
             or f"{site_code}-{scenario_code}",
-            "group_code": int(local_rec.group_code) if local_rec else self._lookup_oracle_group_code(site_code, scenario_code),
+            "group_code": resolved_group_code,
             "group_name": (local_rec.group_name if local_rec and local_rec.group_name else ""),
             "node_count": len(parsed.nodes),
             "edge_count": len(parsed.edges),
@@ -371,6 +378,8 @@ class DeployService:
             block_reasons.append("WISE_READ_ONLY=true (전역 읽기 전용 안전 잠금 상태)")
         elif not self.settings.wise_deploy_enabled:
             block_reasons.append("WISE_DEPLOY_ENABLED=false (DS 배포 스위치 비활성)")
+        for cw in meta["compile_warnings"]:
+            block_reasons.append(cw)
 
         for sc in codes:
             sinfo = dev_map.get(sc, {"device_code": sc, "device_desc": f"IVR#{sc}", "device_ip": "", "is_prod": sc in PROD_SERVER_CODES, "env_allowed": False, "user_allowed": False, "can_deploy": False})
@@ -456,6 +465,10 @@ class DeployService:
         xml_text, xml_bytes, vxml_bytes, meta, local_rec = self._resolve_candidate_scenario(
             db, site_code, scenario_code
         )
+        if meta["compile_warnings"]:
+            raise DeployValidationError(
+                "미등록 UUI/전문 코드가 포함되어 배포할 수 없습니다: " + "; ".join(meta["compile_warnings"][:3])
+            )
         xml_sha = hashlib.sha256(xml_bytes).hexdigest()
         vxml_sha = hashlib.sha256(vxml_bytes).hexdigest()
 
@@ -540,12 +553,13 @@ class DeployService:
         )
         batch_dict = _serialize_batch_result(batch_res)
 
-        # Step 4: Optional Oracle DB metadata sync (only if effective oracle_writes_active=True)
+        # Step 4: Production Oracle DB metadata sync (STRICTLY requires prod server target + ADMIN + oracle_writes_active)
         eff = effective_deploy_state(self.settings, db)
+        has_prod = any(c in PROD_SERVER_CODES for c in codes)
         oracle_result: Optional[Dict[str, Any]] = None
         oracle_synced = False
         oracle_error: Optional[str] = None
-        if batch_res.all_ok and eff["oracle_writes_active"] and self.oracle.is_configured:
+        if batch_res.all_ok and has_prod and user.role == "ADMIN" and eff["oracle_writes_active"] and self.oracle.is_configured:
             try:
                 group_name = meta["group_name"]
                 if not group_name and meta["group_code"] > 0:
@@ -665,39 +679,62 @@ class DeployService:
         self.ds._assert_deploy_allowed(codes)
 
         # Resolve backup XML bytes from local DeployHistory or DS backupvxml/
+        # STRICTLY validate that requested history/backup belongs to target (site_code, scenario_code)!
+        expected_target_id = f"{site_code}-{scenario_code}"
+        expected_backup_prefix = f"{site_code}-{scenario_code}_"
         restored_xml_text: Optional[str] = None
         source_label = ""
         if deploy_history_id is not None:
             src_hist = db.query(DeployHistory).filter(DeployHistory.id == deploy_history_id).first()
             if not src_hist or not src_hist.backup_xml:
                 raise DeployValidationError("선택한 배포 이력에 복원 가능한 백업 XML 스냅샷이 없습니다.")
+            if src_hist.target_id != expected_target_id or src_hist.deploy_type not in ("SCENARIO", "ROLLBACK"):
+                raise DeployValidationError(
+                    f"선택한 배포 이력(#{deploy_history_id}, 대상={src_hist.target_id})이 "
+                    f"요청 시나리오({expected_target_id})와 일치하지 않습니다."
+                )
             restored_xml_text = src_hist.backup_xml
             source_label = src_hist.backup_name or f"history#{src_hist.id}"
         elif backup_name:
-            # First check local DeployHistory matching backup_name
+            clean_bname = backup_name.strip()
+            if (
+                not clean_bname
+                or "/" in clean_bname
+                or "\\" in clean_bname
+                or ".." in clean_bname
+                or not clean_bname.lower().startswith(expected_backup_prefix.lower())
+            ):
+                raise DeployValidationError(
+                    f"백업 파일({backup_name})이 대상 시나리오({expected_target_id})와 일치하지 않습니다."
+                )
+            # First check local DeployHistory matching backup_name AND target_id
             src_hist = (
                 db.query(DeployHistory)
-                .filter(DeployHistory.backup_name == backup_name, DeployHistory.backup_xml.isnot(None))
+                .filter(
+                    DeployHistory.target_id == expected_target_id,
+                    DeployHistory.backup_name == clean_bname,
+                    DeployHistory.backup_xml.isnot(None),
+                )
                 .order_by(DeployHistory.id.desc())
                 .first()
             )
             if src_hist and src_hist.backup_xml:
                 restored_xml_text = src_hist.backup_xml
-                source_label = backup_name
+                source_label = clean_bname
             else:
                 # Download from DS backupvxml/ (try selected server, then IVR#1)
                 dl_body = None
                 for sc in list(codes) + ([0] if 0 not in codes else []):
                     try:
-                        dl = self.ds.download_backup_xml(backup_name, scenario_code=scenario_code, server_code=sc)
+                        dl = self.ds.download_backup_xml(clean_bname, scenario_code=scenario_code, server_code=sc)
                         dl_body = dl.body
                         break
                     except Exception:
                         continue
                 if not dl_body:
-                    raise DeployValidationError(f"DS 서버에서 백업 파일({backup_name})을 찾을 수 없습니다.")
+                    raise DeployValidationError(f"DS 서버에서 백업 파일({clean_bname})을 찾을 수 없습니다.")
                 restored_xml_text, _ = decode_wise_xml(dl_body)
-                source_label = backup_name
+                source_label = clean_bname
         else:
             raise DeployValidationError("복원할 백업 이력 ID 또는 백업 파일명(.xmlback)을 지정하세요.")
 
@@ -718,6 +755,11 @@ class DeployService:
         )
         uui_res, pkt_res, known_vars = self.studio._make_resolvers(site_code)
         vxml_text, _ = compile_scenario_to_vxml(parsed, uui_resolver=uui_res, packet_resolver=pkt_res, known_vars=known_vars)
+        rb_unresolved = find_unresolved_vxml_references(parsed, vxml_text, uui_resolver=uui_res, packet_resolver=pkt_res)
+        if rb_unresolved:
+            raise DeployValidationError(
+                "백업 시나리오에 미등록 UUI/전문 코드가 포함되어 복원할 수 없습니다: " + "; ".join(rb_unresolved[:3])
+            )
         vxml_bytes = encode_wise_xml(vxml_text, "euc-kr")
 
         # Create pre-rollback safety snapshot before overwriting!
@@ -786,9 +828,10 @@ class DeployService:
             local_rec.updated_at = utcnow()
 
         eff = effective_deploy_state(self.settings, db)
+        has_prod = any(c in PROD_SERVER_CODES for c in codes)
         oracle_synced = False
         oracle_error: Optional[str] = None
-        if batch_res.all_ok and eff["oracle_writes_active"] and self.oracle.is_configured:
+        if batch_res.all_ok and has_prod and user.role == "ADMIN" and eff["oracle_writes_active"] and self.oracle.is_configured:
             try:
                 self.oracle.record_scenario_deployment(
                     site_code=site_code,
@@ -898,7 +941,9 @@ class DeployService:
             )
 
         has_prod = any(c in PROD_SERVER_CODES for c in codes)
-        required_confirm = "운영음성반영" if has_prod else "반영한다"
+        metadata_only = (binary_count == 0)
+        needs_prod_oracle = has_prod or metadata_only
+        required_confirm = "운영음성반영" if needs_prod_oracle else "반영한다"
         eff = effective_deploy_state(self.settings, db)
         block_reasons: List[str] = []
         if not pending_folders and not pending_items:
@@ -907,12 +952,16 @@ class DeployService:
             block_reasons.append("WISE_READ_ONLY=true (읽기 전용 잠금)")
         elif binary_count > 0 and not eff["ds_deploy_active"]:
             block_reasons.append("WISE_DEPLOY_ENABLED=false (DS .vce 업로드 비활성)")
-        elif binary_count == 0 and not eff["oracle_writes_active"]:
+        elif metadata_only and not eff["oracle_writes_active"]:
             block_reasons.append(
                 "테스트 모드가 켜져 있어 Oracle 음성 메타데이터 쓰기가 차단되어 있습니다."
                 if eff["test_mode"]
                 else "WISE_ORACLE_WRITE_ENABLED=false (Oracle 음성 메타데이터 쓰기 비활성)"
             )
+        if metadata_only and not self.oracle.is_configured:
+            block_reasons.append("Oracle DB 연결 정보가 설정되지 않았습니다.")
+        if needs_prod_oracle and user.role != "ADMIN":
+            block_reasons.append("운영 서버 및 Oracle 음성 메타데이터 반영은 ADMIN 권한만 실행할 수 있습니다.")
 
         dev_map = {int(s["device_code"]): s for s in cfg["servers"]}
         for sc in codes:
@@ -923,8 +972,10 @@ class DeployService:
                     if eff["test_mode"]
                     else f"서버 코드 {sc}: 환경변수 허용 목록 외"
                 )
-            if sinfo and not sinfo["user_allowed"]:
-                block_reasons.append(f"{sinfo['device_desc']}: ADMIN 권한 필요")
+            if binary_count > 0 and sinfo and not sinfo["user_allowed"]:
+                reason = f"{sinfo['device_desc']}: ADMIN 권한 필요"
+                if reason not in block_reasons:
+                    block_reasons.append(reason)
 
         return {
             "deploy_mode": cfg["deploy_mode"],
@@ -932,7 +983,7 @@ class DeployService:
             "can_execute": len(block_reasons) == 0,
             "block_reasons": block_reasons,
             "required_confirm_text": required_confirm,
-            "has_prod_target": has_prod,
+            "has_prod_target": needs_prod_oracle,
             "folder_count": len(pending_folders),
             "item_count": len(pending_items),
             "binary_upload_count": binary_count,
@@ -951,10 +1002,6 @@ class DeployService:
         client_ip: Optional[str] = None,
     ) -> Dict[str, Any]:
         codes = sorted({int(c) for c in server_codes})
-        has_prod = any(c in PROD_SERVER_CODES for c in codes)
-        required_confirm = "운영음성반영" if has_prod else "반영한다"
-        self._check_rbac_and_confirm(user, codes, confirm_text, required_confirm)
-
         folders = db.query(LocalVoiceFolder).order_by(LocalVoiceFolder.id.asc()).all()
         overrides = db.query(LocalVoiceOverride).order_by(LocalVoiceOverride.id.asc()).all()
         if not folders and not overrides:
@@ -978,6 +1025,25 @@ class DeployService:
                     )
                 )
 
+        has_prod = any(c in PROD_SERVER_CODES for c in codes)
+        metadata_only = (len(ds_items) == 0)
+        needs_prod_oracle = has_prod or metadata_only
+        required_confirm = "운영음성반영" if needs_prod_oracle else "반영한다"
+
+        if needs_prod_oracle and user.role != "ADMIN":
+            raise DeployGuardError(
+                "운영 서버 및 Oracle 음성 메타데이터 반영은 ADMIN 권한만 실행할 수 있습니다."
+            )
+        self._check_rbac_and_confirm(user, codes, confirm_text, required_confirm)
+
+        eff = effective_deploy_state(self.settings, db)
+        if metadata_only and not eff["oracle_writes_active"]:
+            raise ReadOnlyViolationError(
+                "테스트 모드가 켜져 있거나 Oracle 쓰기가 비활성화되어 있어 음성 메타데이터를 반영할 수 없습니다."
+            )
+        if metadata_only and not self.oracle.is_configured:
+            raise DeployValidationError("Oracle DB 연결 정보가 설정되지 않아 메타데이터를 반영할 수 없습니다.")
+
         ds_report: Optional[Dict[str, Any]] = None
         readback_ok = True
         if ds_items:
@@ -990,11 +1056,10 @@ class DeployService:
             if not res.all_ok:
                 raise DsProtocolError("일부 .vce 음성 파일의 DS 동기화에 실패했습니다.")
 
-        eff = effective_deploy_state(self.settings, db)
         oracle_res: Optional[Dict[str, Any]] = None
         oracle_synced = False
         oracle_error: Optional[str] = None
-        if eff["oracle_writes_active"] and self.oracle.is_configured:
+        if needs_prod_oracle and user.role == "ADMIN" and eff["oracle_writes_active"] and self.oracle.is_configured:
             try:
                 oracle_res = self.oracle.sync_voice_metadata(
                     folders=[
@@ -1018,9 +1083,9 @@ class DeployService:
             except Exception as exc:
                 oracle_error = str(exc)
 
-        # Clear local overlay ONLY when production + Oracle synced cleanly (keep staged on TEST-only runs!)
+        # Clear local overlay ONLY when production/metadata Oracle sync succeeded cleanly (keep staged on TEST-only runs!)
         cleared_local = False
-        if oracle_synced and has_prod and readback_ok:
+        if oracle_synced and needs_prod_oracle and readback_ok:
             for ov in overrides:
                 db.delete(ov)
             for f in folders:

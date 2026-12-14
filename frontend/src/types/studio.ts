@@ -354,6 +354,8 @@ export interface VoiceCatalogItem {
 export interface VoiceCatalogResponse {
   source_mode: string;
   total: number;
+  pending_change_count?: number;
+  pending_deleted_count?: number;
   folders?: VoiceFolderItem[];
   items: VoiceCatalogItem[];
 }

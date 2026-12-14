@@ -583,15 +583,20 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         scenario_flow: editor.graph.scenario_flow,
         nodes: editor.graph.nodes,
         edges: editor.graph.edges,
-        start_err_defaults: editor.graph.start_err_defaults,
         groups: editor.graph.groups,
         locked_node_keys: editor.graph.lockedNodeKeys,
       });
-      // Update metadata without resetting Undo/Redo history!
+      // Update full detail snapshot (including nodes/edges/warnings/stats) without resetting Undo/Redo history!
       setDetail((prev) =>
         prev
           ? {
               ...prev,
+              scenario_flow: saved.scenario_flow,
+              nodes: saved.nodes,
+              edges: saved.edges,
+              warnings: saved.warnings,
+              stats: saved.stats,
+              start_err_defaults: saved.start_err_defaults,
               raw_xml: saved.raw_xml,
               compiled_vxml: saved.compiled_vxml,
               compiled_forms: saved.compiled_forms,
@@ -1306,7 +1311,6 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           scenario_flow: editor.graph.scenario_flow,
           nodes: editor.graph.nodes,
           edges: editor.graph.edges,
-          start_err_defaults: editor.graph.start_err_defaults,
         });
         setPreviewResult(res);
         if (switchToCode) {
@@ -2887,7 +2891,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       {saveModalPhase === 'confirm' && detail && graph && (
         <SaveDecisionModal
           fileName={detail.file_name}
-          editCount={editor.undoCount}
+          editCount={editor.unsavedEditCount}
           nodeCount={graph.nodes.length}
           edgeCount={graph.edges.length}
           groupCount={graph.groups.length}
@@ -2942,7 +2946,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       {exitConfirmOpen && detail && (
         <ExitEditConfirmModal
           fileName={detail.file_name}
-          editCount={editor.undoCount}
+          editCount={editor.unsavedEditCount}
           onDiscardAndExit={() => {
             editor.resetToBaseline();
             setLoadToken((t) => t + 1);

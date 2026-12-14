@@ -588,67 +588,85 @@ class DsClient:
             for item in files
         ]
 
+        # Partition files into collision-free batches because DS staging (0x16/0x0B)
+        # is keyed solely by file_name without server_path. Distinct filenames stay in
+        # a single batch; duplicate filenames across folders upload+sync sequentially.
+        batches: List[List[Tuple[DsUploadItem, DsFileDeployReport]]] = []
+        current_batch: List[Tuple[DsUploadItem, DsFileDeployReport]] = []
+        seen_names: set[str] = set()
+        for item, rep in zip(files, reports):
+            fname_key = item.file_name.strip().lower()
+            if fname_key in seen_names:
+                batches.append(current_batch)
+                current_batch = []
+                seen_names = set()
+            seen_names.add(fname_key)
+            current_batch.append((item, rep))
+        if current_batch:
+            batches.append(current_batch)
+
         timeout = max(15.0, float(self.settings.ds_timeout_seconds) * 2.0)
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(timeout)
         try:
             sock.connect((self.settings.ds_host, self.settings.ds_port))
 
-            # Phase 1: Sequential Upload of all files onto DS staging
-            for item, rep in zip(files, reports):
-                pkt = build_upload_packet(
-                    user_id=user_id,
-                    scenario_code=item.scenario_code,
-                    file_type=item.file_type,
-                    file_name=item.file_name,
-                    file_body=item.body,
-                )
-                sock.sendall(pkt)
-
-                _magic, svc, func, _flag, payload = _recv_frame(sock)
-                if svc != SCP_UPDOWN_RESPONSE or func != PTRF_UPLOAD_RESPONSE:
-                    raise DsProtocolError(
-                        f"Unexpected upload response for {item.file_name}: svc=0x{svc:02X}, func=0x{func:02X}"
+            for batch in batches:
+                # Phase 1: Sequential Upload of collision-free batch onto DS staging
+                for item, rep in batch:
+                    pkt = build_upload_packet(
+                        user_id=user_id,
+                        scenario_code=item.scenario_code,
+                        file_type=item.file_type,
+                        file_name=item.file_name,
+                        file_body=item.body,
                     )
-                _resp_sce, res_code = parse_upload_response(payload)
-                if res_code != 0:
-                    raise DsProtocolError(
-                        f"DS upload rejected for {item.file_name}: result_code={res_code}"
-                    )
-                rep.upload_ok = True
+                    sock.sendall(pkt)
 
-            # Phase 2: Sync each uploaded file to target IVR server(s) & collect per-device events
-            # Note: DS responds to each Sync request with 1 ACK (0x17/0x0D) + N per-device events (0x17/0x0E)
-            for item, rep in zip(files, reports):
-                pkt = build_sync_packet(
-                    scenario_code=item.scenario_code,
-                    file_type=item.file_type,
-                    server_path=item.server_path,
-                    file_name=item.file_name,
-                    device_sync_mask=mask,
-                )
-                sock.sendall(pkt)
-
-                expected_devices = set(codes)
-                received_devices: set[int] = set()
-
-                while not rep.sync_ack_ok or not expected_devices.issubset(received_devices):
                     _magic, svc, func, _flag, payload = _recv_frame(sock)
-                    if svc == SCP_UPDOWN_SYNCEVENT and func == PTSEF_SYNC_REQUEST_RESPONSE:
-                        _resp_sce, res_code = parse_sync_ack_response(payload)
-                        if res_code != 0:
-                            raise DsProtocolError(
-                                f"DS sync request failed for {item.server_path}/{item.file_name}: result_code={res_code}"
-                            )
-                        rep.sync_ack_ok = True
-                    elif svc == SCP_UPDOWN_SYNCEVENT and func == PTSEF_SYNC_RESULT_EVENT:
-                        ev = parse_sync_event(payload)
-                        rep.device_events.append(ev)
-                        received_devices.add(ev.device_code)
-                    else:
+                    if svc != SCP_UPDOWN_RESPONSE or func != PTRF_UPLOAD_RESPONSE:
                         raise DsProtocolError(
-                            f"Unexpected DS frame during sync of {item.file_name}: svc=0x{svc:02X}, func=0x{func:02X}"
+                            f"Unexpected upload response for {item.file_name}: svc=0x{svc:02X}, func=0x{func:02X}"
                         )
+                    _resp_sce, res_code = parse_upload_response(payload)
+                    if res_code != 0:
+                        raise DsProtocolError(
+                            f"DS upload rejected for {item.file_name}: result_code={res_code}"
+                        )
+                    rep.upload_ok = True
+
+                # Phase 2: Sync each uploaded file in batch to target IVR server(s) & collect per-device events
+                # Note: DS responds to each Sync request with 1 ACK (0x17/0x0D) + N per-device events (0x17/0x0E)
+                for item, rep in batch:
+                    pkt = build_sync_packet(
+                        scenario_code=item.scenario_code,
+                        file_type=item.file_type,
+                        server_path=item.server_path,
+                        file_name=item.file_name,
+                        device_sync_mask=mask,
+                    )
+                    sock.sendall(pkt)
+
+                    expected_devices = set(codes)
+                    received_devices: set[int] = set()
+
+                    while not rep.sync_ack_ok or not expected_devices.issubset(received_devices):
+                        _magic, svc, func, _flag, payload = _recv_frame(sock)
+                        if svc == SCP_UPDOWN_SYNCEVENT and func == PTSEF_SYNC_REQUEST_RESPONSE:
+                            _resp_sce, res_code = parse_sync_ack_response(payload)
+                            if res_code != 0:
+                                raise DsProtocolError(
+                                    f"DS sync request failed for {item.server_path}/{item.file_name}: result_code={res_code}"
+                                )
+                            rep.sync_ack_ok = True
+                        elif svc == SCP_UPDOWN_SYNCEVENT and func == PTSEF_SYNC_RESULT_EVENT:
+                            ev = parse_sync_event(payload)
+                            rep.device_events.append(ev)
+                            received_devices.add(ev.device_code)
+                        else:
+                            raise DsProtocolError(
+                                f"Unexpected DS frame during sync of {item.file_name}: svc=0x{svc:02X}, func=0x{func:02X}"
+                            )
         finally:
             sock.close()
 

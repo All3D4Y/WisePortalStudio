@@ -1035,15 +1035,25 @@ def apply_graph_edits_to_xml(
                 updated = _update_component_in_place(fresh, n, orig_parsed_memo=None, is_new=True)
                 new_components.append(updated)
 
-    # Optional top-level start_err_defaults override onto START4
+    # Optional top-level start_err_defaults override onto START4:
+    # Only fill keys NOT already carried on START4's own properties.ERR / error voices so
+    # explicit edits made on START4 in NodeInspector are never reverted by a stale top-level map.
     start_err_override = edited_graph.get("start_err_defaults")
     if isinstance(start_err_override, dict) and start_err_override:
-        start_key = next((str(n["key"]).strip() for n in incoming_nodes if int(n.get("tablekind", -1)) == 0), None)
-        if start_key:
+        start_node = next((n for n in incoming_nodes if int(n.get("tablekind", -1)) == 0), None)
+        start_key = str(start_node["key"]).strip() if start_node else None
+        if start_key and start_node is not None:
             sidx = comp_by_key_kind.get((start_key, 0))
             if sidx is not None and sidx in updated_by_index:
+                node_err_props = (start_node.get("properties") or {}).get("ERR") or {}
+                has_node_voices_field = "voices" in start_node and isinstance(start_node.get("voices"), list)
+                err_voice_fields = {"ErrInput", "ErrTimeOver", "ErrCountOver"}
                 err_el = _ensure_child(updated_by_index[sidx], "ERR")
                 for ek, ev in start_err_override.items():
+                    if ek in node_err_props:
+                        continue
+                    if has_node_voices_field and ek in err_voice_fields:
+                        continue
                     if ev is not None and _get_kv(err_el, ek) != str(ev):
                         _set_kv(err_el, ek, str(ev))
 

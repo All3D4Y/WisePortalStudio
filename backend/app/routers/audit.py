@@ -45,7 +45,11 @@ def _filtered_query(
     if action:
         q = q.filter(AuditLog.action == action.strip())
     if status:
-        q = q.filter(AuditLog.status == status.strip())
+        st = status.strip().upper()
+        if st == "ERROR":
+            q = q.filter(AuditLog.status != "OK")
+        else:
+            q = q.filter(AuditLog.status == status.strip())
     if keyword:
         kw = f"%{keyword.strip()}%"
         q = q.filter(

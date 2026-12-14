@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api, clearTokens, getAccessToken, setTokens } from '../api/client';
+import { api, clearTokens, getAccessToken, hasRefreshToken, setTokens } from '../api/client';
 import { UserDto } from '../types/studio';
 
 interface AuthContextValue {
@@ -33,7 +33,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     const token = getAccessToken();
-    if (!token) {
+    if (!token && !hasRefreshToken()) {
       setLoading(false);
       return;
     }

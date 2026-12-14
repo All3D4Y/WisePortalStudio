@@ -855,11 +855,15 @@ export function useScenarioEditor(detail: ScenarioDetailDto | null, loadToken = 
       if (!prev) return prev;
       const nextPresent = cmd.execute(prev.present);
       if (nextPresent === prev.present) return prev;
-      const nextUndo = [...prev.undoStack, cmd];
       let nextSaved = prev.savedIndex;
+      // If the saved state was on the pruned redo branch, mark it unreachable so isDirty stays true
+      if (prev.undoStack.length < prev.savedIndex) {
+        nextSaved = -1;
+      }
+      const nextUndo = [...prev.undoStack, cmd];
       if (nextUndo.length > MAX_HISTORY) {
         nextUndo.shift();
-        nextSaved -= 1;
+        if (nextSaved >= 0) nextSaved -= 1;
       }
       return {
         present: nextPresent,
@@ -937,11 +941,17 @@ export function useScenarioEditor(detail: ScenarioDetailDto | null, loadToken = 
   const undoStack = bundle?.undoStack ?? [];
   const redoStack = bundle?.redoStack ?? [];
   const isDirty = bundle ? bundle.undoStack.length !== bundle.savedIndex : false;
+  const unsavedEditCount = bundle
+    ? bundle.savedIndex < 0
+      ? Math.max(1, bundle.undoStack.length)
+      : Math.abs(bundle.undoStack.length - bundle.savedIndex)
+    : 0;
 
   return {
     graph: present,
     baseline: baselineRef.current,
     isDirty,
+    unsavedEditCount,
     canUndo: undoStack.length > 0,
     canRedo: redoStack.length > 0,
     undoCount: undoStack.length,
