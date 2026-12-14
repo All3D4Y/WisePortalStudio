@@ -86,17 +86,24 @@ export const MastersPage: React.FC = () => {
   const [detailRow, setDetailRow] = useState<Record<string, unknown> | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const tableWrapRef = useRef<HTMLDivElement>(null);
+  const loadReqIdRef = useRef(0);
 
   const load = useCallback(
     async (k: MasterKind, q = '', refresh = false) => {
+      const reqId = ++loadReqIdRef.current;
       setLoading(true);
       try {
-        setData(await api.masterTable(k, q, refresh));
+        const res = await api.masterTable(k, q, refresh);
+        if (reqId !== loadReqIdRef.current) return;
+        setData(res);
         setPage(1);
       } catch (err) {
+        if (reqId !== loadReqIdRef.current) return;
         toast.push('err', err instanceof Error ? err.message : '마스터 테이블 조회 실패');
       } finally {
-        setLoading(false);
+        if (reqId === loadReqIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [toast]
@@ -146,11 +153,36 @@ export const MastersPage: React.FC = () => {
   const columns = data && data.items.length > 0 ? Object.keys(data.items[0]).filter((c) => c !== 'fields') : [];
   const hasFields = Boolean(data?.items.some((r) => Array.isArray(r.fields)));
 
-  const handleCopy = (key: string, value: string) => {
-    navigator.clipboard?.writeText(value).then(() => {
+  const handleCopy = async (key: string, value: string) => {
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(value);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        ta.remove();
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
       setCopiedKey(key);
       window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1400);
-    });
+    } else {
+      toast.push('err', '클립보드 복사에 실패했습니다.');
+    }
   };
 
   const handleExportCsv = () => {

@@ -465,33 +465,45 @@ def build_condition_raw(edge: Dict[str, Any]) -> str:
     if not expr:
         return ""
     # Preserve existing raw string if its 8th field already matches expr
-    if raw:
-        parts = raw.split("|")
-        if len(parts) >= 8 and parts[7].strip() == expr:
-            return raw
-    label = (edge.get("text") or edge.get("label") or expr).strip()
-    # Best-effort decomposition for simple `var op 'val'` expressions
-    m = re.fullmatch(r"([a-zA-Z_][a-zA-Z0-9_]*)\s*(==|!=|>=|<=|>|<)\s*'([^']*)'", expr)
+    raw_parts = raw.split("|") if raw else []
+    if len(raw_parts) >= 8 and raw_parts[7].strip() == expr:
+        return raw
+    label = (edge.get("text") or edge.get("label") or (raw_parts[0] if raw_parts else "") or expr).strip()
+    # Best-effort decomposition for simple `var op 'val'` or numeric `var op num` expressions
+    m = re.fullmatch(r"([a-zA-Z_][a-zA-Z0-9_]*)\s*(==|!=|>=|<=|>|<)\s*(?:'([^']*)'|(-?\d+(?:\.\d+)?))", expr)
     if m:
-        var_name, op, val = m.group(1), m.group(2), m.group(3)
-        return f"{label}|{var_name}||0|0|{op}|{val}|{expr}|"
+        var_name = m.group(1)
+        op = m.group(2)
+        val = m.group(3) if m.group(3) is not None else (m.group(4) or "")
+        # Preserve legacy flags/columns (indices 2..4) when original structured condition existed
+        p2 = raw_parts[2] if len(raw_parts) >= 8 else ""
+        p3 = raw_parts[3] if len(raw_parts) >= 8 else "0"
+        p4 = raw_parts[4] if len(raw_parts) >= 8 else "0"
+        tail = "|".join(raw_parts[8:]) if len(raw_parts) > 8 else ""
+        return f"{label}|{var_name}|{p2}|{p3}|{p4}|{op}|{val}|{expr}|{tail}"
+    # Complex expression: preserve existing structured slots when present instead of zeroing them out
+    if len(raw_parts) >= 8:
+        patched = list(raw_parts)
+        patched[0] = label
+        patched[7] = expr
+        return "|".join(patched)
     return f"{label}|||||||{expr}|"
 
 
-def build_edge_tag(edge: Dict[str, Any], link_idx: int) -> str:
+def build_edge_tag(edge: Dict[str, Any], link_idx: int, force_idx: bool = False) -> str:
     """Build or preserve Deotis `<Link Tag="...">` string."""
     tag_type = (edge.get("tag_type") or "N").strip().upper()
     tag_value = (edge.get("tag_value") or "").strip()
     orig_tag = (edge.get("tag") or "").strip()
 
-    if orig_tag:
+    if orig_tag and not force_idx:
         parts = orig_tag.split("|")
         ot = parts[0].strip().upper() if len(parts) > 0 else ""
         ov = parts[2].strip() if len(parts) > 2 else ""
         if ot == tag_type and ov == tag_value:
             return orig_tag
 
-    idx_str = str(edge.get("tag_index") or link_idx).strip()
+    idx_str = str(link_idx) if force_idx else str(edge.get("tag_index") or link_idx).strip()
     if not idx_str.isdigit():
         idx_str = str(link_idx)
     if tag_type == "N":
@@ -745,8 +757,11 @@ def _update_component_in_place(
                 _sync_voice_field(err_el, ef, cf, voices_by_field.get(ef, []))
 
         ct_el = comp_el.find("CALLTANS")
+        if ct_el is None and tk == 6 and "WaitSound" in voices_by_field:
+            ct_el = _ensure_child(comp_el, "CALLTANS")
         if ct_el is not None and ("WaitSound" in voices_by_field or _get_kv(ct_el, "WaitSound")):
-            _sync_voice_field(ct_el, "WaitSound", None, voices_by_field.get("WaitSound", []))
+            ws_count_key = "WaitSoundCount" if ct_el.find("WaitSoundCount") is not None else None
+            _sync_voice_field(ct_el, "WaitSound", ws_count_key, voices_by_field.get("WaitSound", []))
 
     # 4. Structured variables (INPUTVARIABLE4)
     if tk == 15 and "variables" in node_dict and node_dict["variables"] is not None:
@@ -1016,16 +1031,25 @@ def apply_graph_edits_to_xml(
     for n in incoming_nodes:
         k = str(n["key"]).strip()
         tk = int(n.get("tablekind", -1))
-        if tk in TABLE_ONLY_TABLEKINDS:
-            continue
         base_node = baseline_nodes.get(k)
         orig_memo = base_node.memo if base_node is not None else None
 
+        # If an existing key changed its tablekind, remove its old mismatched <Components> element
+        if base_node is not None and base_node.tablekind != tk:
+            old_idx = comp_by_key_kind.get((k, base_node.tablekind))
+            if old_idx is None:
+                old_idx = comp_by_key.get(k)
+            if old_idx is not None:
+                deleted_indices.add(old_idx)
+
+        if tk in TABLE_ONLY_TABLEKINDS:
+            continue
+
         cidx = comp_by_key_kind.get((k, tk))
-        if cidx is None and base_node is not None:
+        if cidx is None and base_node is not None and base_node.tablekind == tk:
             cidx = comp_by_key.get(k)
 
-        if cidx is not None:
+        if cidx is not None and cidx not in deleted_indices:
             el = orig_comp_list[cidx]
             updated = _update_component_in_place(el, n, orig_parsed_memo=orig_memo, is_new=False)
             updated_by_index[cidx] = updated
@@ -1113,15 +1137,25 @@ def apply_graph_edits_to_xml(
                     return el
         return None
 
-    # Find highest numeric link index to allocate clean fresh tag indices
+    # Find highest numeric link index to allocate clean fresh tag indices without collisions
     max_link_idx = 0
+    baseline_link_indices: Set[int] = set()
     for lk in orig_links:
         tp = lk.attrib.get("Tag", "").split("|")
         if len(tp) > 1 and tp[1].strip().isdigit():
-            max_link_idx = max(max_link_idx, int(tp[1].strip()))
+            v_idx = int(tp[1].strip())
+            baseline_link_indices.add(v_idx)
+            max_link_idx = max(max_link_idx, v_idx)
 
+    emitted_link_indices: Set[int] = set()
     rebuilt_links: List[ET.Element] = []
     cond_edges_by_src: Dict[str, List[Tuple[str, str]]] = {}
+
+    def _extract_tag_idx(tag_str: str) -> Optional[int]:
+        tp = (tag_str or "").split("|")
+        if len(tp) > 1 and tp[1].strip().isdigit():
+            return int(tp[1].strip())
+        return None
 
     for e in incoming_edges:
         src = str(e.get("source") or "").strip()
@@ -1138,6 +1172,10 @@ def apply_graph_edits_to_xml(
             final_tag = build_edge_tag(e, max_link_idx + 1)
             if final_tag != orig_tag_str and not orig_tag_str:
                 max_link_idx += 1
+            t_idx = _extract_tag_idx(final_tag)
+            if t_idx is not None:
+                emitted_link_indices.add(t_idx)
+                max_link_idx = max(max_link_idx, t_idx)
             lk_el.attrib["Org"] = f"F|{src}"
             lk_el.attrib["Dst"] = f"H|{dst}"
             if src in tk_by_key:
@@ -1150,10 +1188,23 @@ def apply_graph_edits_to_xml(
             if tag_type == "C":
                 cond_raw = build_condition_raw(e)
                 lk_el.attrib["Condition"] = cond_raw
+            elif lk_el.attrib.get("Condition"):
+                lk_el.attrib["Condition"] = ""
             lk_el.attrib["Enabled"] = "true" if e.get("enabled", True) else "false"
         else:
-            max_link_idx += 1
-            final_tag = build_edge_tag(e, max_link_idx)
+            # Ensure newly added/pasted edges never reuse an existing <Link Tag> index
+            cand_idx = _extract_tag_idx(orig_tag_str)
+            if cand_idx is None:
+                raw_ti = str(e.get("tag_index") or "").strip()
+                cand_idx = int(raw_ti) if raw_ti.isdigit() else None
+            if cand_idx is None or cand_idx in emitted_link_indices or cand_idx in baseline_link_indices:
+                max_link_idx += 1
+                final_tag = build_edge_tag(e, max_link_idx, force_idx=True)
+                emitted_link_indices.add(max_link_idx)
+            else:
+                final_tag = build_edge_tag(e, cand_idx)
+                emitted_link_indices.add(cand_idx)
+                max_link_idx = max(max_link_idx, cand_idx)
             cond_raw = build_condition_raw(e) if tag_type == "C" else ""
             text_val = (e.get("text") or "").strip() or _default_edge_text(
                 tag_type, tag_value, (e.get("condition_expr") or "").strip()
@@ -1187,19 +1238,12 @@ def apply_graph_edits_to_xml(
         root.insert(first_link_pos + offset, lk_el)
 
     # ------------------------------------------------------------------
-    # 4. Keep <FLOWCONDITION> metadata synced when C edges changed on a node
+    # 4. Keep <FLOWCONDITION> metadata synced whenever C edges changed (expr, label, or link index)
     # ------------------------------------------------------------------
-    orig_cond_by_src: Dict[str, List[str]] = {}
+    orig_cond_sig_by_src: Dict[str, List[Tuple[str, str]]] = {}
     for be in baseline.edges:
-        if be.tag_type == "C" and be.condition_expr:
-            orig_cond_by_src.setdefault(be.source, []).append(be.condition_expr)
-
-    new_cond_exprs_by_src: Dict[str, List[str]] = {}
-    for e in incoming_edges:
-        if (e.get("tag_type") or "").upper() == "C" and (e.get("condition_expr") or "").strip():
-            new_cond_exprs_by_src.setdefault(str(e["source"]).strip(), []).append(
-                (e.get("condition_expr") or "").strip()
-            )
+        if be.tag_type == "C" and (be.condition or be.condition_expr):
+            orig_cond_sig_by_src.setdefault(be.source, []).append((be.condition or "", be.tag_index or ""))
 
     for c in comp_root:
         cm = c.find("COMMON")
@@ -1207,8 +1251,8 @@ def apply_graph_edits_to_xml(
         fc = c.find("FLOWCONDITION")
         if fc is None or not ck:
             continue
-        if orig_cond_by_src.get(ck, []) != new_cond_exprs_by_src.get(ck, []):
-            items = cond_edges_by_src.get(ck, [])
+        items = cond_edges_by_src.get(ck, [])
+        if orig_cond_sig_by_src.get(ck, []) != items:
             cond_str = "".join(f"@{cond_raw}|{l_idx}" for cond_raw, l_idx in items)
             _set_kv(fc, "Condition", cond_str)
             _set_kv(fc, "ConditionCount", str(len(items)))

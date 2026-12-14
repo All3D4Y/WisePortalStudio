@@ -115,6 +115,7 @@ interface ScenariosPageProps {
   activeAudioPath?: string | null;
   onConsumeTarget?: () => void;
   onPlayVoice: (filePath: string, scriptText?: string | null, recordCode?: number | null) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 type ViewMode = 'canvas' | 'code';
@@ -187,6 +188,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   activeAudioPath,
   onConsumeTarget,
   onPlayVoice,
+  onDirtyChange,
 }) => {
   const toast = useToast();
   const { user } = useAuth();
@@ -221,6 +223,11 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
   // Command-Pattern Editor Engine
   const editor = useScenarioEditor(detail, loadToken);
+
+  // Sync dirty status upward to StudioShell so active-tab reset prompts before discarding unsaved edits
+  useEffect(() => {
+    onDirtyChange?.(editor.isDirty);
+  }, [editor.isDirty, onDirtyChange]);
 
   // Selection, views, popovers
   const [viewMode, setViewMode] = useState<ViewMode>('canvas');
@@ -822,15 +829,15 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       nodeKey: string,
       fromPos: { x: number; y: number },
       toPos: { x: number; y: number }
-    ) => {
-      if (!editor.graph || !isEditMode) return;
+    ): boolean => {
+      if (!editor.graph || !isEditMode) return false;
       const g = editor.graph;
       const edge = g.edges.find((e) => e.id === edgeId);
       const node = g.nodes.find((n) => n.key === nodeKey);
-      if (!edge || !node) return;
-      if (edge.source === nodeKey || edge.target === nodeKey) return;
+      if (!edge || !node) return false;
+      if (edge.source === nodeKey || edge.target === nodeKey) return false;
       const dstNode = g.nodes.find((n) => n.key === edge.target);
-      if (!dstNode) return;
+      if (!dstNode) return false;
 
       const incomingEdge: ScenarioEdgeDto = {
         ...edge,
@@ -865,7 +872,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             setSelectedNodeKey(node.key);
           },
         });
-        return;
+        return false;
       }
 
       editor.execute(cmd);
@@ -873,6 +880,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       setSelectedEdgeId(null);
       setSelectedNodeKey(node.key);
       toast.push('ok', `연결선(#${edge.source} → #${edge.target}) 사이에 [#${node.key}] ${node.kind_label} 삽입 · 연결 완료`);
+      return true;
     },
     [editor, isEditMode, toast]
   );
@@ -1199,10 +1207,14 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
   const handleToggleGroupCollapse = useCallback(
     (groupId: string) => {
-      if (!editor.graph || !isEditMode) return;
+      if (!editor.graph) return;
       const grp = editor.graph.groups.find((g) => g.id === groupId);
       if (!grp) return;
-      editor.execute(new UpdateGroupCommand(groupId, { collapsed: !grp.collapsed }));
+      if (isEditMode) {
+        editor.execute(new UpdateGroupCommand(groupId, { collapsed: !grp.collapsed }));
+      } else {
+        editor.toggleGroupCollapseViewOnly(groupId);
+      }
     },
     [editor, isEditMode]
   );
@@ -1873,15 +1885,17 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
         {/* Right Zone: Quick Preset Manager + Simulator + Canvas|Diff + Verify + Non-blocking Diagnostics + More */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-          <button
-            type="button"
-            className="studio-btn is-sm"
-            onClick={() => setPresetManagerOpen(true)}
-            title="프리셋 관리 · 커스텀 프리셋 비주얼 제작"
-          >
-            <Sparkles size={12} style={{ color: 'var(--primary)' }} />
-            프리셋
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              className="studio-btn is-sm"
+              onClick={() => setPresetManagerOpen(true)}
+              title="프리셋 관리 · 커스텀 프리셋 비주얼 제작"
+            >
+              <Sparkles size={12} style={{ color: 'var(--primary)' }} />
+              프리셋
+            </button>
+          )}
 
           <button
             type="button"
@@ -1990,110 +2004,114 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                   zIndex: 55,
                 }}
               >
-                <button
-                  type="button"
-                  className="ctx-menu-item"
-                  style={{
-                    width: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '7px 9px',
-                    border: 'none',
-                    borderRadius: 7,
-                    background: 'transparent',
-                    color: 'var(--primary)',
-                    fontWeight: 700,
-                    fontSize: 12.5,
-                    cursor: 'pointer',
-                  }}
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setPresetManagerOpen(true);
-                  }}
-                >
-                  <Sparkles size={13} />
-                  프리셋 관리 · 편집 ({presets.length})
-                </button>
+                {canEdit && (
+                  <>
+                    <button
+                      type="button"
+                      className="ctx-menu-item"
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '7px 9px',
+                        border: 'none',
+                        borderRadius: 7,
+                        background: 'transparent',
+                        color: 'var(--primary)',
+                        fontWeight: 700,
+                        fontSize: 12.5,
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setPresetManagerOpen(true);
+                      }}
+                    >
+                      <Sparkles size={13} />
+                      프리셋 관리 · 편집 ({presets.length})
+                    </button>
 
-                <button
-                  type="button"
-                  className="ctx-menu-item"
-                  style={{
-                    width: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '7px 9px',
-                    border: 'none',
-                    borderRadius: 7,
-                    background: 'transparent',
-                    color: 'var(--text)',
-                    fontSize: 12.5,
-                    cursor: 'pointer',
-                  }}
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setGroupModalTarget({ mode: 'create', site: currentTreeLocation?.site || tree?.sites[0] });
-                  }}
-                >
-                  <FolderPlus size={13} />
-                  새 시나리오 그룹 생성
-                </button>
+                    <button
+                      type="button"
+                      className="ctx-menu-item"
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '7px 9px',
+                        border: 'none',
+                        borderRadius: 7,
+                        background: 'transparent',
+                        color: 'var(--text)',
+                        fontSize: 12.5,
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setGroupModalTarget({ mode: 'create', site: currentTreeLocation?.site || tree?.sites[0] });
+                      }}
+                    >
+                      <FolderPlus size={13} />
+                      새 시나리오 그룹 생성
+                    </button>
 
-                <button
-                  type="button"
-                  className="ctx-menu-item"
-                  style={{
-                    width: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '7px 9px',
-                    border: 'none',
-                    borderRadius: 7,
-                    background: 'transparent',
-                    color: 'var(--text)',
-                    fontSize: 12.5,
-                    cursor: 'pointer',
-                  }}
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setCreateModalTarget({
-                      site: currentTreeLocation?.site || tree?.sites[0],
-                      group: currentTreeLocation?.group,
-                    });
-                  }}
-                >
-                  <FilePlus2 size={13} />
-                  새 시나리오 생성
-                </button>
+                    <button
+                      type="button"
+                      className="ctx-menu-item"
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '7px 9px',
+                        border: 'none',
+                        borderRadius: 7,
+                        background: 'transparent',
+                        color: 'var(--text)',
+                        fontSize: 12.5,
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setCreateModalTarget({
+                          site: currentTreeLocation?.site || tree?.sites[0],
+                          group: currentTreeLocation?.group,
+                        });
+                      }}
+                    >
+                      <FilePlus2 size={13} />
+                      새 시나리오 생성
+                    </button>
 
-                {detail && currentTreeLocation && (
-                  <button
-                    type="button"
-                    className="ctx-menu-item"
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      padding: '7px 9px',
-                      border: 'none',
-                      borderRadius: 7,
-                      background: 'transparent',
-                      color: 'var(--text)',
-                      fontSize: 12.5,
-                      cursor: 'pointer',
-                    }}
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      setCopyModalTarget(currentTreeLocation);
-                    }}
-                  >
-                    <CopyPlus size={13} />
-                    현재 시나리오 복제
-                  </button>
+                    {detail && currentTreeLocation && (
+                      <button
+                        type="button"
+                        className="ctx-menu-item"
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '7px 9px',
+                          border: 'none',
+                          borderRadius: 7,
+                          background: 'transparent',
+                          color: 'var(--text)',
+                          fontSize: 12.5,
+                          cursor: 'pointer',
+                        }}
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setCopyModalTarget(currentTreeLocation);
+                        }}
+                      >
+                        <CopyPlus size={13} />
+                        현재 시나리오 복제
+                      </button>
+                    )}
+                  </>
                 )}
 
                 {detail && (
@@ -2360,42 +2378,46 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                     {tree.site_count}사이트 · {tree.scenario_count}건
                   </span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="wise-icon-tooltip"
-                      data-tip="새 그룹"
-                      aria-label="새 그룹"
-                      onClick={() => setGroupModalTarget({ mode: 'create', site: tree.sites[0] })}
-                      style={{
-                        border: 'none',
-                        background: 'transparent',
-                        color: 'var(--primary)',
-                        cursor: 'pointer',
-                        padding: 2,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                      }}
-                    >
-                      <FolderPlus size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="wise-icon-tooltip"
-                      data-tip="새 시나리오"
-                      aria-label="새 시나리오"
-                      onClick={() => setCreateModalTarget({ site: tree.sites[0] })}
-                      style={{
-                        border: 'none',
-                        background: 'transparent',
-                        color: 'var(--primary)',
-                        cursor: 'pointer',
-                        padding: 2,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                      }}
-                    >
-                      <FilePlus2 size={13} />
-                    </button>
+                    {canEdit && (
+                      <>
+                        <button
+                          type="button"
+                          className="wise-icon-tooltip"
+                          data-tip="새 그룹"
+                          aria-label="새 그룹"
+                          onClick={() => setGroupModalTarget({ mode: 'create', site: tree.sites[0] })}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'var(--primary)',
+                            cursor: 'pointer',
+                            padding: 2,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <FolderPlus size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="wise-icon-tooltip"
+                          data-tip="새 시나리오"
+                          aria-label="새 시나리오"
+                          onClick={() => setCreateModalTarget({ site: tree.sites[0] })}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'var(--primary)',
+                            cursor: 'pointer',
+                            padding: 2,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <FilePlus2 size={13} />
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       className="wise-icon-tooltip"
@@ -2640,6 +2662,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           ) : viewMode === 'canvas' ? (
             <ScenarioCanvas
               scenarioIdKey={`${detail.file_name}@srv${serverCode}@v${loadToken}`}
+              canEdit={canEdit}
               isEditMode={isEditMode}
               isDirty={editor.isDirty}
               savingDraft={savingDraft}
@@ -2659,6 +2682,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
               onToggleOrphans={() => setShowOrphans((v) => !v)}
               selectedNodeKey={selectedNodeKey}
               selectedGroupId={selectedGroupId}
+              selectedGroupMemberKey={selectedGroupMemberKey}
               selectedEdgeId={selectedEdgeId}
               focusNodeKey={focusNodeKey}
               activeAudioPath={activeAudioPath}
@@ -2886,6 +2910,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       {treeMenu && (
         <ScenarioTreeContextMenu
           target={treeMenu}
+          canEdit={canEdit}
           onClose={() => setTreeMenu(null)}
           onCreateGroup={(site) => setGroupModalTarget({ mode: 'create', site })}
           onRenameGroup={(site, group) => setGroupModalTarget({ mode: 'edit', site, group })}
@@ -3108,6 +3133,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           siteName={propsModalTarget.siteName}
           groupName={propsModalTarget.groupName}
           item={propsModalTarget.item}
+          readOnly={!canEdit}
           onSaved={async (updated) => {
             const tgt = propsModalTarget.item;
             setPropsModalTarget(null);

@@ -26,6 +26,7 @@ export type TreeContextMenuTarget =
 
 interface ScenarioTreeContextMenuProps {
   target: TreeContextMenuTarget;
+  canEdit?: boolean;
   onClose: () => void;
   onCreateGroup: (site: ScenarioTreeSite) => void;
   onRenameGroup: (site: ScenarioTreeSite, group: ScenarioTreeGroup) => void;
@@ -63,6 +64,7 @@ const dividerStyle: React.CSSProperties = {
 
 export const ScenarioTreeContextMenu: React.FC<ScenarioTreeContextMenuProps> = ({
   target,
+  canEdit = true,
   onClose,
   onCreateGroup,
   onRenameGroup,
@@ -127,31 +129,37 @@ export const ScenarioTreeContextMenu: React.FC<ScenarioTreeContextMenuProps> = (
           <div style={{ padding: '4px 9px 5px', fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>
             {target.site.site_name} (#{target.site.site_code})
           </div>
-          <div style={dividerStyle} />
-          <button
-            type="button"
-            className="ctx-menu-item"
-            style={{ ...itemStyle, color: 'var(--primary)', fontWeight: 700 }}
-            onClick={() => {
-              onCreateGroup(target.site);
-              onClose();
-            }}
-          >
-            <FolderPlus size={13} />
-            새 그룹 생성
-          </button>
-          <button
-            type="button"
-            className="ctx-menu-item"
-            style={itemStyle}
-            onClick={() => {
-              onCreateScenario(target.site);
-              onClose();
-            }}
-          >
-            <FilePlus2 size={13} />
-            새 시나리오 생성
-          </button>
+          {canEdit ? (
+            <>
+              <div style={dividerStyle} />
+              <button
+                type="button"
+                className="ctx-menu-item"
+                style={{ ...itemStyle, color: 'var(--primary)', fontWeight: 700 }}
+                onClick={() => {
+                  onCreateGroup(target.site);
+                  onClose();
+                }}
+              >
+                <FolderPlus size={13} />
+                새 그룹 생성
+              </button>
+              <button
+                type="button"
+                className="ctx-menu-item"
+                style={itemStyle}
+                onClick={() => {
+                  onCreateScenario(target.site);
+                  onClose();
+                }}
+              >
+                <FilePlus2 size={13} />
+                새 시나리오 생성
+              </button>
+            </>
+          ) : (
+            <div style={{ padding: '4px 9px', fontSize: 11, color: 'var(--muted)' }}>조회 전용 계정</div>
+          )}
         </>
       )}
 
@@ -160,47 +168,53 @@ export const ScenarioTreeContextMenu: React.FC<ScenarioTreeContextMenuProps> = (
           <div style={{ padding: '4px 9px 5px', fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>
             {target.site.site_name} · {target.group.group_name}
           </div>
-          <div style={dividerStyle} />
-          <button
-            type="button"
-            className="ctx-menu-item"
-            style={{ ...itemStyle, color: 'var(--primary)', fontWeight: 700 }}
-            onClick={() => {
-              onCreateScenario(target.site, target.group);
-              onClose();
-            }}
-          >
-            <FilePlus2 size={13} />
-            이 그룹에 새 시나리오 생성
-          </button>
-          {target.group.is_local_group && (
+          {canEdit ? (
             <>
               <div style={dividerStyle} />
               <button
                 type="button"
                 className="ctx-menu-item"
-                style={itemStyle}
+                style={{ ...itemStyle, color: 'var(--primary)', fontWeight: 700 }}
                 onClick={() => {
-                  onRenameGroup(target.site, target.group);
+                  onCreateScenario(target.site, target.group);
                   onClose();
                 }}
               >
-                <Edit3 size={13} />
-                그룹 이름 변경
+                <FilePlus2 size={13} />
+                이 그룹에 새 시나리오 생성
               </button>
-              <button
-                type="button"
-                className="ctx-menu-item"
-                style={{ ...itemStyle, color: 'var(--err-fg)' }}
-                onClick={() => {
-                  onDeleteGroup(target.site, target.group);
-                  onClose();
-                }}
-              >
-                <Trash2 size={13} />
-                로컬 그룹 삭제
-              </button>
+              {target.group.is_local_group && (
+                <>
+                  <div style={dividerStyle} />
+                  <button
+                    type="button"
+                    className="ctx-menu-item"
+                    style={itemStyle}
+                    onClick={() => {
+                      onRenameGroup(target.site, target.group);
+                      onClose();
+                    }}
+                  >
+                    <Edit3 size={13} />
+                    그룹 이름 변경
+                  </button>
+                  <button
+                    type="button"
+                    className="ctx-menu-item"
+                    style={{ ...itemStyle, color: 'var(--err-fg)' }}
+                    onClick={() => {
+                      onDeleteGroup(target.site, target.group);
+                      onClose();
+                    }}
+                  >
+                    <Trash2 size={13} />
+                    로컬 그룹 삭제
+                  </button>
+                </>
+              )}
             </>
+          ) : (
+            <div style={{ padding: '4px 9px', fontSize: 11, color: 'var(--muted)' }}>조회 전용 계정</div>
           )}
         </>
       )}
@@ -240,33 +254,37 @@ export const ScenarioTreeContextMenu: React.FC<ScenarioTreeContextMenuProps> = (
             열기 (조회 모드)
           </button>
 
-          <button
-            type="button"
-            className="ctx-menu-item"
-            style={{ ...itemStyle, color: 'var(--primary)', fontWeight: 600 }}
-            onClick={() => {
-              onOpenScenario(target.item, true);
-              onClose();
-            }}
-          >
-            <Edit3 size={13} />
-            편집 모드로 열기
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              className="ctx-menu-item"
+              style={{ ...itemStyle, color: 'var(--primary)', fontWeight: 600 }}
+              onClick={() => {
+                onOpenScenario(target.item, true);
+                onClose();
+              }}
+            >
+              <Edit3 size={13} />
+              편집 모드로 열기
+            </button>
+          )}
 
           <div style={dividerStyle} />
 
-          <button
-            type="button"
-            className="ctx-menu-item"
-            style={itemStyle}
-            onClick={() => {
-              onCopyScenario(target.site, target.group, target.item);
-              onClose();
-            }}
-          >
-            <CopyPlus size={13} />
-            시나리오 복제 (복사 생성)
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              className="ctx-menu-item"
+              style={itemStyle}
+              onClick={() => {
+                onCopyScenario(target.site, target.group, target.item);
+                onClose();
+              }}
+            >
+              <CopyPlus size={13} />
+              시나리오 복제 (복사 생성)
+            </button>
+          )}
 
           <button
             type="button"
@@ -281,18 +299,20 @@ export const ScenarioTreeContextMenu: React.FC<ScenarioTreeContextMenuProps> = (
             프로퍼티 (이름 · 설명)
           </button>
 
-          <button
-            type="button"
-            className="ctx-menu-item"
-            style={itemStyle}
-            onClick={() => {
-              onCreateScenario(target.site, target.group);
-              onClose();
-            }}
-          >
-            <FilePlus2 size={13} />
-            새 시나리오 생성
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              className="ctx-menu-item"
+              style={itemStyle}
+              onClick={() => {
+                onCreateScenario(target.site, target.group);
+                onClose();
+              }}
+            >
+              <FilePlus2 size={13} />
+              새 시나리오 생성
+            </button>
+          )}
 
           <div style={dividerStyle} />
 
@@ -323,7 +343,7 @@ export const ScenarioTreeContextMenu: React.FC<ScenarioTreeContextMenuProps> = (
             로컬 XML 다운로드
           </button>
 
-          {(target.item.is_local_draft || target.item.has_local_draft) && (
+          {canEdit && (target.item.is_local_draft || target.item.has_local_draft) && (
             <>
               <div style={dividerStyle} />
               <button

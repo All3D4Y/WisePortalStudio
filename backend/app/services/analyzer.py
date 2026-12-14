@@ -171,13 +171,40 @@ class ScenarioStudioService:
                 return {"checked": 0, "stale": 0, "refreshed": 0, "changed": 0, "skipped_cooldown": True}
 
             recent_map = self.oracle.get_recent_scenario_change_timestamps(days=30)
-            if not recent_map:
-                self._last_stale_sync_mono = time.monotonic()
-                return {"checked": 0, "stale": 0, "refreshed": 0, "changed": 0}
+            oracle_active_pairs: Set[Tuple[int, int]] = set()
+            try:
+                for row in self.oracle.get_scenarios() or []:
+                    s_c = int(row.get("site_code") or 0)
+                    sc_c = int(row.get("scenario_code") or 0)
+                    if s_c > 0 and sc_c > 0:
+                        oracle_active_pairs.add((s_c, sc_c))
+            except Exception:
+                oracle_active_pairs = set()
 
             cached_pairs = self._list_cached_scenario_pairs()
+            cached_pair_set: Set[Tuple[int, int]] = {(s, sc) for s, sc, _ in cached_pairs}
+            srv = self.settings.ds_default_server_code
             stale_targets: List[Tuple[int, int, Path, float]] = []
+            removed = 0
+
+            # 1) Prune cached scenarios that were soft-deleted in Oracle by legacy PC editor
+            if oracle_active_pairs:
+                for sc_site, sc_code, fpath in cached_pairs:
+                    if (sc_site, sc_code) not in oracle_active_pairs:
+                        try:
+                            fpath.unlink(missing_ok=True)
+                            vxml_p = self.ds._cache_file_path(
+                                "scenarios", self.settings.ds_download_path, f"{sc_site}-{sc_code}.vxml", srv
+                            )
+                            vxml_p.unlink(missing_ok=True)
+                            removed += 1
+                        except OSError:
+                            pass
+
+            # 2) Queue existing cached scenarios whose Oracle modification timestamp is newer
             for sc_site, sc_code, fpath in cached_pairs:
+                if oracle_active_pairs and (sc_site, sc_code) not in oracle_active_pairs:
+                    continue
                 oracle_ts = recent_map.get((sc_site, sc_code))
                 if oracle_ts is None:
                     continue
@@ -189,10 +216,22 @@ class ScenarioStudioService:
                 if (oracle_ts + 2.0) > mtime:
                     stale_targets.append((sc_site, sc_code, fpath, oracle_ts))
 
+            # 3) Queue newly created Oracle scenarios not yet present in disk cache
+            if oracle_active_pairs:
+                for sc_site, sc_code in sorted(oracle_active_pairs - cached_pair_set):
+                    target_path = self.ds._cache_file_path(
+                        "scenarios", self.settings.ds_download_path, f"{sc_site}-{sc_code}.xml", srv
+                    )
+                    ts = recent_map.get((sc_site, sc_code), time.time())
+                    stale_targets.append((sc_site, sc_code, target_path, ts))
+
+            if not stale_targets and removed == 0:
+                self._last_stale_sync_mono = time.monotonic()
+                return {"checked": len(cached_pairs), "stale": 0, "refreshed": 0, "changed": 0, "removed": 0}
+
             stale_targets.sort(key=lambda x: x[3], reverse=True)
             refreshed = 0
             changed = 0
-            srv = self.settings.ds_default_server_code
             for sc_site, sc_code, fpath, _oracle_ts in stale_targets[:max_refresh]:
                 try:
                     old_bytes = fpath.read_bytes() if fpath.is_file() else None
@@ -221,6 +260,7 @@ class ScenarioStudioService:
                 "stale": len(stale_targets),
                 "refreshed": refreshed,
                 "changed": changed,
+                "removed": removed,
             }
         finally:
             self._stale_sync_lock.release()
@@ -246,7 +286,10 @@ class ScenarioStudioService:
             if code is not None:
                 try:
                     c_int = int(code)
-                    if site_code is None or r_site == site_code or c_int not in by_code:
+                    if site_code is None:
+                        if c_int not in by_code:
+                            by_code[c_int] = desc
+                    elif r_site is not None and int(r_site) == int(site_code):
                         by_code[c_int] = desc
                 except (ValueError, TypeError):
                     pass
@@ -270,7 +313,8 @@ class ScenarioStudioService:
                 if not fpath:
                     continue
                 if ov.record_file_code is not None:
-                    by_code[int(ov.record_file_code)] = ov.script_text or ""
+                    if site_code is None or ov.site_code is None or int(ov.site_code) == int(site_code):
+                        by_code[int(ov.record_file_code)] = ov.script_text or ""
                 by_path[fpath.lower()] = {
                     "site_code": ov.site_code,
                     "record_file_code": ov.record_file_code,
@@ -1432,8 +1476,29 @@ class ScenarioStudioService:
                 }
             )
 
-        # Build unified folder catalog (all existing record_dirs + newly created local folders, even if empty!)
+        # Build unified folder catalog (all Oracle record_classes including empty ones + file record_dirs + local folders)
         folder_map: Dict[str, Dict[str, Any]] = {}
+        if self.oracle.is_configured:
+            try:
+                for rc in self.oracle.get_record_classes() or []:
+                    d = (rc.get("record_class_dir") or "").strip().strip("/\\")
+                    if not d:
+                        continue
+                    dk = d.lower()
+                    if dk not in folder_map:
+                        sc_val = rc.get("site_code")
+                        folder_map[dk] = {
+                            "id": None,
+                            "record_dir": d,
+                            "site_code": sc_val,
+                            "site_name": rc.get("site_name") or (f"Site {sc_val}" if sc_val is not None else ""),
+                            "class_name": rc.get("record_class_name") or d,
+                            "description": "",
+                            "is_local_folder": False,
+                            "file_count": 0,
+                        }
+            except Exception:
+                pass
         for it in items:
             d = (it.get("record_dir") or "").strip().strip("/\\")
             if not d:

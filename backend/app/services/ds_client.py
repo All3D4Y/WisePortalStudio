@@ -11,8 +11,10 @@ SAFETY POLICY:
 from __future__ import annotations
 
 import hashlib
+import os
 import socket
 import struct
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -472,7 +474,20 @@ class DsClient:
             sock.close()
 
         if use_cache:
-            cache_path.write_bytes(file_body)
+            # Atomic write (temp file in same directory + os.replace) so concurrent readers
+            # never observe 0-byte or partially written cache files.
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = cache_path.parent / f".{cache_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+            try:
+                tmp_path.write_bytes(file_body)
+                os.replace(tmp_path, cache_path)
+            except Exception:
+                try:
+                    if tmp_path.exists():
+                        tmp_path.unlink()
+                except OSError:
+                    pass
+                raise
 
         return DsDownloadResult(
             file_name=file_name,

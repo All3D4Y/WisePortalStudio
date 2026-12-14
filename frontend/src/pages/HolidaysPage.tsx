@@ -66,17 +66,24 @@ export const HolidaysPage: React.FC = () => {
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const tableWrapRef = useRef<HTMLDivElement>(null);
+  const loadReqIdRef = useRef(0);
 
   const load = useCallback(
     async (y: string, refresh = false) => {
+      const reqId = ++loadReqIdRef.current;
       setLoading(true);
       try {
-        setData(await api.holidayMatrix(y, refresh));
+        const res = await api.holidayMatrix(y, refresh);
+        if (reqId !== loadReqIdRef.current) return;
+        setData(res);
         setPage(1);
       } catch (err) {
+        if (reqId !== loadReqIdRef.current) return;
         toast.push('err', err instanceof Error ? err.message : '휴일 조회 실패');
       } finally {
-        setLoading(false);
+        if (reqId === loadReqIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [toast]
@@ -242,7 +249,9 @@ export const HolidaysPage: React.FC = () => {
 
   const openBulkCreate = () => {
     if (!data) return;
-    const initDate = year === 'all' ? new Date().toISOString().slice(0, 10) : `${year}-01-01`;
+    const now = new Date();
+    const localToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const initDate = year === 'all' ? localToday : `${year}-01-01`;
     setBulkModal({
       date: initDate,
       endDate: initDate,
@@ -548,7 +557,7 @@ export const HolidaysPage: React.FC = () => {
                 <CalendarDays size={16} style={{ color: 'var(--primary)' }} />
                 휴일 개별 편집 · <span className="mono">{cellModal.formattedDate}</span>
               </div>
-              <button type="button" className="studio-btn is-icon" onClick={() => setCellModal(null)}>
+              <button type="button" className="studio-btn is-icon" disabled={saving} onClick={() => !saving && setCellModal(null)}>
                 <X size={15} />
               </button>
             </div>
@@ -583,7 +592,7 @@ export const HolidaysPage: React.FC = () => {
                   value={cellModal.desc}
                   onChange={(e) => setCellModal({ ...cellModal, desc: e.target.value })}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !saving) handleSaveCell(false);
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !saving) handleSaveCell(false);
                   }}
                 />
               </div>

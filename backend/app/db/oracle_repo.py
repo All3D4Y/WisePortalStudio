@@ -249,6 +249,25 @@ class OracleReadOnlyRepository:
             ),
         )
 
+    def get_record_classes(self) -> List[Dict[str, Any]]:
+        """Return all active Oracle MASTER_RECORD_CLASS folders (including empty ones with 0 files)."""
+        if not self.is_configured:
+            return []
+        return self._cached(
+            "record_classes",
+            30.0,
+            lambda: self.query(
+                """
+                SELECT c.SITE_CODE, c.RECORD_CLASS_CODE, c.RECORD_CLASS_NAME,
+                       c.RECORD_CLASS_DIR, st.SITE_NAME
+                FROM MASTER_RECORD_CLASS c
+                LEFT JOIN MASTER_SITE st ON c.SITE_CODE = st.SITE_CODE
+                WHERE NVL(c.DEL_YN, 0) = 0
+                ORDER BY c.SITE_CODE, c.RECORD_CLASS_DIR
+                """
+            ),
+        )
+
     def get_record_files(self) -> List[Dict[str, Any]]:
         if not self.is_configured:
             return []

@@ -40,15 +40,15 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
   const [condExpr, setCondExpr] = useState(edge.condition_expr);
   const [textLabel, setTextLabel] = useState(edge.text);
   const [dnisVal, setDnisVal] = useState(edge.tag_value);
-  const [startHHMM, setStartHHMM] = useState(edge.tag_value.length === 8 ? edge.tag_value.slice(0, 4) : '0900');
-  const [endHHMM, setEndHHMM] = useState(edge.tag_value.length === 8 ? edge.tag_value.slice(4, 8) : '1800');
+  const [startHHMM, setStartHHMM] = useState(edge.tag_value.length === 8 ? edge.tag_value.slice(0, 4) : '');
+  const [endHHMM, setEndHHMM] = useState(edge.tag_value.length === 8 ? edge.tag_value.slice(4, 8) : '');
 
   useEffect(() => {
     setCondExpr(edge.condition_expr);
     setTextLabel(edge.text);
     setDnisVal(edge.tag_value);
-    setStartHHMM(edge.tag_value.length === 8 ? edge.tag_value.slice(0, 4) : '0900');
-    setEndHHMM(edge.tag_value.length === 8 ? edge.tag_value.slice(4, 8) : '1800');
+    setStartHHMM(edge.tag_value.length === 8 ? edge.tag_value.slice(0, 4) : '');
+    setEndHHMM(edge.tag_value.length === 8 ? edge.tag_value.slice(4, 8) : '');
   }, [edge]);
 
   const tt = edge.tag_type;
@@ -56,28 +56,45 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
   const commitCondition = (nextExpr: string, nextText: string) => {
     if (readOnly) return;
     const trimmed = nextExpr.trim();
+    const nextTagVal = trimmed ? edge.tag_value || '1' : '';
+    const resolvedText = trimmed ? nextText.trim() || trimmed : '조건외(else)';
+    if (
+      trimmed === (edge.condition_expr || '').trim() &&
+      resolvedText === (edge.text || '').trim() &&
+      nextTagVal === (edge.tag_value || '')
+    ) {
+      return;
+    }
     onUpdate(
       edge.id,
       {
         tag_type: 'C',
-        tag_value: trimmed ? edge.tag_value || '1' : '',
+        tag_value: nextTagVal,
         condition_expr: trimmed,
-        text: trimmed ? nextText.trim() || trimmed : '조건외(else)',
+        text: resolvedText,
       },
       '조건 분기 수정'
     );
   };
 
-  const commitTime = (s: string, e: string) => {
+  const commitTime = (s: string, e: string, forceApply = false) => {
     if (readOnly) return;
-    const s4 = s.replace(/\D/g, '').padStart(4, '0').slice(0, 4);
-    const e4 = e.replace(/\D/g, '').padStart(4, '0').slice(0, 4);
+    if (!s.trim() && !e.trim()) {
+      if (!edge.tag_value) return;
+      onUpdate(edge.id, { tag_type: 'T', tag_value: '', text: 'Time : 이외' }, '시간 분기 → 이외');
+      return;
+    }
+    const s4 = (s.replace(/\D/g, '') || '0900').padStart(4, '0').slice(0, 4);
+    const e4 = (e.replace(/\D/g, '') || '1800').padStart(4, '0').slice(0, 4);
+    const nextTagVal = `${s4}${e4}`;
+    const nextText = `Time : ${s4.slice(0, 2)}-${e4.slice(0, 2)}`;
+    if (!forceApply && nextTagVal === edge.tag_value && nextText === edge.text) return;
     onUpdate(
       edge.id,
       {
         tag_type: 'T',
-        tag_value: `${s4}${e4}`,
-        text: `Time : ${s4.slice(0, 2)}-${e4.slice(0, 2)}`,
+        tag_value: nextTagVal,
+        text: nextText,
       },
       `시간 분기 수정 (${s4}-${e4})`
     );
@@ -219,7 +236,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
             <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 8 }}>
               요일 / 휴일 분기
             </label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 6 }}>
               {DAY_BRANCH_OPTIONS.map((opt) => {
                 const active = edge.tag_value.toLowerCase() === opt.value;
                 return (
@@ -254,7 +271,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
             <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 8 }}>
               DTMF 키 선택
             </label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
               {DTMF_KEY_OPTIONS.map((k) => {
                 const active = edge.tag_value.toUpperCase() === k.toUpperCase();
                 return (
@@ -296,12 +313,13 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
                 이외(else)
               </button>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)', alignItems: 'center', gap: 8 }}>
               <input
                 type="text"
                 maxLength={4}
                 disabled={readOnly}
                 className="studio-input mono"
+                style={{ width: '100%', minWidth: 0 }}
                 value={startHHMM}
                 onChange={(e) => setStartHHMM(e.target.value)}
                 onBlur={() => commitTime(startHHMM, endHHMM)}
@@ -313,6 +331,7 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
                 maxLength={4}
                 disabled={readOnly}
                 className="studio-input mono"
+                style={{ width: '100%', minWidth: 0 }}
                 value={endHHMM}
                 onChange={(e) => setEndHHMM(e.target.value)}
                 onBlur={() => commitTime(startHHMM, endHHMM)}
@@ -320,7 +339,11 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
               />
             </div>
             {!readOnly && (
-              <button type="button" className="studio-btn is-sm is-primary" onClick={() => commitTime(startHHMM, endHHMM)}>
+              <button
+                type="button"
+                className="studio-btn is-sm is-primary"
+                onClick={() => commitTime(startHHMM || '0900', endHHMM || '1800', true)}
+              >
                 시간 범위 적용
               </button>
             )}
@@ -347,13 +370,15 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
               className="studio-input mono"
               value={dnisVal}
               onChange={(e) => setDnisVal(e.target.value)}
-              onBlur={() =>
+              onBlur={() => {
+                const nextVal = dnisVal.trim();
+                if (nextVal === (edge.tag_value || '').trim()) return;
                 onUpdate(
                   edge.id,
-                  { tag_type: 'S', tag_value: dnisVal.trim(), text: dnisVal.trim() ? `DNIS : ${dnisVal.trim()}` : '이외' },
-                  `DNIS 분기 → ${dnisVal.trim() || '이외'}`
-                )
-              }
+                  { tag_type: 'S', tag_value: nextVal, text: nextVal ? `DNIS : ${nextVal}` : '이외' },
+                  `DNIS 분기 → ${nextVal || '이외'}`
+                );
+              }}
               placeholder="예: 60101"
             />
             <datalist id="wise-dnis-list">
@@ -434,7 +459,12 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
               style={{ width: '100%' }}
               value={textLabel}
               onChange={(e) => setTextLabel(e.target.value)}
-              onBlur={() => !readOnly && onUpdate(edge.id, { text: textLabel.trim() || '다음' }, '연결 라벨 수정')}
+              onBlur={() => {
+                if (readOnly) return;
+                const nextText = textLabel.trim() || '다음';
+                if (nextText === (edge.text || '').trim()) return;
+                onUpdate(edge.id, { text: nextText }, '연결 라벨 수정');
+              }}
             />
           </section>
         )}

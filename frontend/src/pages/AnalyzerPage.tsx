@@ -38,6 +38,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
   const [pageSize, setPageSize] = useState<number>(50);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [startingScan, setStartingScan] = useState(false);
   const canScan = user?.role === 'ADMIN' || user?.role === 'EDITOR';
   const tableWrapRef = useRef<HTMLDivElement>(null);
 
@@ -63,15 +64,19 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
     loadLatest();
   }, [loadLatest]);
 
-  // Poll progress while background scan is running
+  // Sequential polling while background scan is running (prevents overlapping in-flight requests)
   useEffect(() => {
     if (!progress?.running) return;
-    const timer = window.setInterval(async () => {
+    let cancelled = false;
+    let timerId: number | null = null;
+    const pollOnce = async () => {
       try {
         const p = await api.scanProgress();
+        if (cancelled) return;
         setProgress(p);
         if (!p.running) {
           const latest = await api.latestScan();
+          if (cancelled) return;
           setReport(latest.report);
           if (p.last_error) {
             toast.push('err', `스캔 오류: ${p.last_error}`);
@@ -81,21 +86,33 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
               `전수 스캔 완료 · ${latest.report.scanned_ok}/${latest.report.total_scenarios} · 골든 ${latest.report.golden_summary.overall_match_rate}%`
             );
           }
+          return;
         }
       } catch {
         // transient poll error ignored
       }
-    }, 1500);
-    return () => window.clearInterval(timer);
+      if (!cancelled) {
+        timerId = window.setTimeout(pollOnce, 1500);
+      }
+    };
+    timerId = window.setTimeout(pollOnce, 1500);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
   }, [progress?.running, toast]);
 
   const startScan = async (forceRefresh = false) => {
+    if (startingScan || progress?.running) return;
+    setStartingScan(true);
     try {
       const res = await api.runBatchScan({ force_refresh: forceRefresh, background: true });
       if (res.progress) setProgress(res.progress);
       toast.push('ok', forceRefresh ? 'DS 강제 갱신 전수 스캔 시작' : '시나리오 전수 스캔 시작');
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '스캔 시작 실패');
+    } finally {
+      setStartingScan(false);
     }
   };
 
@@ -180,7 +197,7 @@ export const AnalyzerPage: React.FC<AnalyzerPageProps> = ({ onOpenScenario }) =>
     if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
   };
 
-  const isScanning = Boolean(progress?.running);
+  const isScanning = Boolean(progress?.running) || startingScan;
   const scanPct =
     progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : 0;
 

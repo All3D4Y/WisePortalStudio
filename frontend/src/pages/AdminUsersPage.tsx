@@ -66,8 +66,33 @@ export const AdminUsersPage: React.FC = () => {
     setPage(1);
   }, [query, roleFilter]);
 
+  const [submitting, setSubmitting] = useState(false);
+
+  const closeCreateModal = () => {
+    if (submitting) return;
+    setCreateOpen(false);
+    setNewUsername('');
+    setNewDisplay('');
+    setNewPassword('');
+    setNewRole('VIEWER');
+  };
+
+  const closeRenameModal = () => {
+    if (submitting) return;
+    setRenameTarget(null);
+    setRenameDisplay('');
+  };
+
+  const closeResetModal = () => {
+    if (submitting) return;
+    setResetTarget(null);
+    setResetPw('');
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
     try {
       await api.createUser({
         username: newUsername.trim(),
@@ -84,6 +109,8 @@ export const AdminUsersPage: React.FC = () => {
       load();
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '계정 생성 실패');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -120,7 +147,8 @@ export const AdminUsersPage: React.FC = () => {
 
   const handleResetPw = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!resetTarget) return;
+    if (!resetTarget || submitting) return;
+    setSubmitting(true);
     try {
       await api.updateUser(resetTarget.id, { password: resetPw });
       toast.push('ok', `${resetTarget.username} 비밀번호 재설정 완료`);
@@ -128,12 +156,15 @@ export const AdminUsersPage: React.FC = () => {
       setResetPw('');
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '비밀번호 재설정 실패');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleRenameSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!renameTarget) return;
+    if (!renameTarget || submitting) return;
+    setSubmitting(true);
     try {
       await api.updateUser(renameTarget.id, { display_name: renameDisplay.trim() });
       toast.push('ok', `${renameTarget.username} 표시 이름 변경 완료`);
@@ -142,6 +173,8 @@ export const AdminUsersPage: React.FC = () => {
       load();
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '이름 변경 실패');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -338,14 +371,14 @@ export const AdminUsersPage: React.FC = () => {
 
       {/* Create User Modal */}
       {createOpen && (
-        <div className="modal-backdrop" onClick={() => setCreateOpen(false)}>
+        <div className="modal-backdrop" onClick={closeCreateModal}>
           <form className="modal-card" style={{ maxWidth: 440 }} onSubmit={handleCreate} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
                 <ShieldCheck size={16} style={{ color: 'var(--primary)' }} />
                 신규 계정 생성
               </div>
-              <button type="button" className="studio-btn is-icon" onClick={() => setCreateOpen(false)}>
+              <button type="button" className="studio-btn is-icon" disabled={submitting} onClick={closeCreateModal}>
                 <X size={15} />
               </button>
             </div>
@@ -396,11 +429,11 @@ export const AdminUsersPage: React.FC = () => {
               </div>
             </div>
             <div className="modal-footer">
-              <button type="button" className="studio-btn" onClick={() => setCreateOpen(false)}>
+              <button type="button" className="studio-btn" disabled={submitting} onClick={closeCreateModal}>
                 취소
               </button>
-              <button type="submit" className="studio-btn is-primary">
-                생성
+              <button type="submit" className="studio-btn is-primary" disabled={submitting}>
+                {submitting ? '생성 중...' : '생성'}
               </button>
             </div>
           </form>
@@ -409,13 +442,13 @@ export const AdminUsersPage: React.FC = () => {
 
       {/* Display Name Rename Modal */}
       {renameTarget && (
-        <div className="modal-backdrop" onClick={() => setRenameTarget(null)}>
+        <div className="modal-backdrop" onClick={closeRenameModal}>
           <form className="modal-card" style={{ maxWidth: 400 }} onSubmit={handleRenameSave} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <span style={{ fontWeight: 700 }}>
                 표시 이름 변경 · <span className="mono">{renameTarget.username}</span>
               </span>
-              <button type="button" className="studio-btn is-icon" onClick={() => setRenameTarget(null)}>
+              <button type="button" className="studio-btn is-icon" disabled={submitting} onClick={closeRenameModal}>
                 <X size={15} />
               </button>
             </div>
@@ -428,15 +461,16 @@ export const AdminUsersPage: React.FC = () => {
                 style={{ width: '100%', marginTop: 5 }}
                 value={renameDisplay}
                 onChange={(e) => setRenameDisplay(e.target.value)}
+                disabled={submitting}
                 required
               />
             </div>
             <div className="modal-footer">
-              <button type="button" className="studio-btn" onClick={() => setRenameTarget(null)}>
+              <button type="button" className="studio-btn" disabled={submitting} onClick={closeRenameModal}>
                 취소
               </button>
-              <button type="submit" className="studio-btn is-primary">
-                저장
+              <button type="submit" className="studio-btn is-primary" disabled={submitting}>
+                {submitting ? '저장 중...' : '저장'}
               </button>
             </div>
           </form>
@@ -445,13 +479,13 @@ export const AdminUsersPage: React.FC = () => {
 
       {/* Password Reset Modal */}
       {resetTarget && (
-        <div className="modal-backdrop" onClick={() => setResetTarget(null)}>
+        <div className="modal-backdrop" onClick={closeResetModal}>
           <form className="modal-card" style={{ maxWidth: 400 }} onSubmit={handleResetPw} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <span style={{ fontWeight: 700 }}>
                 비밀번호 재설정 · <span className="mono">{resetTarget.username}</span>
               </span>
-              <button type="button" className="studio-btn is-icon" onClick={() => setResetTarget(null)}>
+              <button type="button" className="studio-btn is-icon" disabled={submitting} onClick={closeResetModal}>
                 <X size={15} />
               </button>
             </div>
@@ -464,16 +498,17 @@ export const AdminUsersPage: React.FC = () => {
                 style={{ width: '100%', marginTop: 5 }}
                 value={resetPw}
                 onChange={(e) => setResetPw(e.target.value)}
+                disabled={submitting}
                 minLength={6}
                 required
               />
             </div>
             <div className="modal-footer">
-              <button type="button" className="studio-btn" onClick={() => setResetTarget(null)}>
+              <button type="button" className="studio-btn" disabled={submitting} onClick={closeResetModal}>
                 취소
               </button>
-              <button type="submit" className="studio-btn is-primary">
-                저장
+              <button type="submit" className="studio-btn is-primary" disabled={submitting}>
+                {submitting ? '저장 중...' : '저장'}
               </button>
             </div>
           </form>

@@ -9,7 +9,7 @@ WorkingDirectory=/data/new-neo-scenario-editor/backend
 Environment=LD_LIBRARY_PATH=/data/new-neo-scenario-editor/instantclient_19_25
 Environment=NLS_LANG=KOREAN_KOREA.AL32UTF8
 EnvironmentFile=/data/new-neo-scenario-editor/backend/.env
-ExecStart=/data/new-neo-scenario-editor/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8100 --workers 1
+ExecStart=/data/new-neo-scenario-editor/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8100 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1
 Restart=on-failure
 RestartSec=5
 StandardOutput=journal

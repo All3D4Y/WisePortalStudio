@@ -31,6 +31,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({
   const { user } = useAuth();
   const canEdit = user?.role === 'ADMIN' || user?.role === 'EDITOR';
   const [subTab, setSubTab] = useState<VoicesSubTab>('catalog');
+  const [visitedTts, setVisitedTts] = useState(false);
   const [data, setData] = useState<VoiceCatalogResponse | null>(null);
   const [search, setSearch] = useState('');
   const [usageFilter, setUsageFilter] = useState<UsageFilter>('all');
@@ -134,6 +135,14 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({
     });
   }, [data, allFolders, siteFilter]);
 
+  // Reset dirFilter automatically if the selected folder was deleted or filtered out
+  useEffect(() => {
+    if (data && dirFilter && !dirOptions.some((d) => d.record_dir === dirFilter)) {
+      setDirFilter('');
+      setPage(1);
+    }
+  }, [data, dirFilter, dirOptions]);
+
   const filtered = useMemo(() => {
     if (!data) return [];
     return data.items.filter((i) => {
@@ -183,7 +192,10 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({
         <div style={{ justifySelf: 'center' }}>
           <SegmentedTabs
             value={subTab}
-            onChange={setSubTab}
+            onChange={(next) => {
+              if (next === 'tts') setVisitedTts(true);
+              setSubTab(next);
+            }}
             items={[
               {
                 value: 'catalog',
@@ -250,10 +262,29 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({
         </div>
       </header>
 
-      {subTab === 'tts' ? (
-        <TtsStudioPanel isActive={isActive && subTab === 'tts'} />
-      ) : (
-        <>
+      {visitedTts && (
+        <div
+          style={{
+            display: subTab === 'tts' ? 'flex' : 'none',
+            flexDirection: 'column',
+            flex: 1,
+            minHeight: 0,
+            overflow: 'hidden',
+          }}
+        >
+          <TtsStudioPanel isActive={isActive && subTab === 'tts'} />
+        </div>
+      )}
+
+      <div
+        style={{
+          display: subTab === 'catalog' ? 'flex' : 'none',
+          flexDirection: 'column',
+          flex: 1,
+          minHeight: 0,
+          overflow: 'hidden',
+        }}
+      >
       <div className="studio-toolbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {siteOptions.length > 0 && (
@@ -486,8 +517,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({
           notifyVoicesChanged();
         }}
       />
-        </>
-      )}
+      </div>
     </div>
   );
 };

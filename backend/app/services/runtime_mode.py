@@ -50,7 +50,9 @@ def get_deploy_test_mode(db: Optional[Session] = None) -> bool:
                 if row:
                     val = str(row.value).strip().lower() in ("1", "true", "yes", "on")
     except Exception:
-        val = False
+        # Fail-closed (TEST_ONLY) on transient SQLite error and DO NOT cache the fallback
+        # so the next request retries SQLite once the lock/IO recovers.
+        return True
 
     with _lock:
         _cached_test_mode = val

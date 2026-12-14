@@ -161,6 +161,7 @@ export class DeleteNodesCommand implements EditorCommand {
   private snapshotNodes: Array<{ index: number; node: ScenarioNodeDto }> = [];
   private snapshotEdges: Array<{ index: number; edge: ScenarioEdgeDto }> = [];
   private snapshotGroups: ScenarioGroupMeta[] = [];
+  private snapshotLockedKeys: string[] = [];
 
   constructor(keys: string[], label?: string) {
     this.keysToDelete = new Set(keys);
@@ -176,6 +177,7 @@ export class DeleteNodesCommand implements EditorCommand {
     if (allowedKeys.size === 0) return state;
 
     this.snapshotGroups = deepClone(state.groups);
+    this.snapshotLockedKeys = state.lockedNodeKeys.filter((k) => allowedKeys.has(k));
     this.snapshotNodes = [];
     state.nodes.forEach((n, index) => {
       if (allowedKeys.has(n.key)) this.snapshotNodes.push({ index, node: deepClone(n) });
@@ -203,7 +205,11 @@ export class DeleteNodesCommand implements EditorCommand {
       const pos = Math.min(item.index, nextEdges.length);
       nextEdges.splice(pos, 0, deepClone(item.edge));
     }
-    return finalizeState(state, nextNodes, nextEdges, { groups: deepClone(this.snapshotGroups) });
+    const restoredLocked = Array.from(new Set([...state.lockedNodeKeys, ...this.snapshotLockedKeys]));
+    return finalizeState(state, nextNodes, nextEdges, {
+      groups: deepClone(this.snapshotGroups),
+      lockedNodeKeys: restoredLocked,
+    });
   }
 }
 
@@ -306,9 +312,39 @@ export class UpdateEdgeCommand implements EditorCommand {
     merged.tag = buildEdgeTag(merged.tag_type, merged.tag_index, merged.tag_value);
     merged.label = buildEdgeLabel(merged.tag_type, merged.tag_value, merged.text, merged.condition_expr);
     if (merged.tag_type === 'C') {
-      merged.condition = merged.condition_expr
-        ? `${merged.text || merged.condition_expr}|||||||${merged.condition_expr}|`
-        : '';
+      const expr = (merged.condition_expr || '').trim();
+      const lbl = (merged.text || expr).trim();
+      if (!expr) {
+        merged.condition = '';
+      } else {
+        const prevParts = (found.condition || '').split('|');
+        if (prevParts.length >= 8 && prevParts[7].trim() === expr) {
+          const patched = [...prevParts];
+          patched[0] = lbl;
+          merged.condition = patched.join('|');
+        } else {
+          const m = expr.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*(==|!=|>=|<=|>|<)\s*(?:'([^']*)'|(-?\d+(?:\.\d+)?))$/);
+          if (m) {
+            const varName = m[1];
+            const op = m[2];
+            const val = m[3] !== undefined ? m[3] : m[4] || '';
+            const p2 = prevParts.length >= 8 ? prevParts[2] : '';
+            const p3 = prevParts.length >= 8 ? prevParts[3] : '0';
+            const p4 = prevParts.length >= 8 ? prevParts[4] : '0';
+            const tail = prevParts.length > 8 ? prevParts.slice(8).join('|') : '';
+            merged.condition = `${lbl}|${varName}|${p2}|${p3}|${p4}|${op}|${val}|${expr}|${tail}`;
+          } else if (prevParts.length >= 8) {
+            const patched = [...prevParts];
+            patched[0] = lbl;
+            patched[7] = expr;
+            merged.condition = patched.join('|');
+          } else {
+            merged.condition = `${lbl}|||||||${expr}|`;
+          }
+        }
+      }
+    } else if (merged.condition) {
+      merged.condition = '';
     }
     const nextEdges = state.edges.map((e) => (e.id === this.edgeId ? merged : e));
     return finalizeState(state, state.nodes, nextEdges);
@@ -875,12 +911,29 @@ export function useScenarioEditor(detail: ScenarioDetailDto | null, loadToken = 
     });
   }, []);
 
+  const bundleRef = useRef<HistoryBundle | null>(null);
+  bundleRef.current = bundle;
+
+  const toggleGroupCollapseViewOnly = useCallback((groupId: string) => {
+    setBundle((prev) => {
+      if (!prev) return prev;
+      const nextGroups = prev.present.groups.map((g) =>
+        g.id === groupId ? { ...g, collapsed: !g.collapsed } : g
+      );
+      return {
+        ...prev,
+        present: { ...prev.present, groups: nextGroups },
+      };
+    });
+  }, []);
+
   const undo = useCallback((): string | null => {
-    let undoneLabel: string | null = null;
+    const cur = bundleRef.current;
+    if (!cur || cur.undoStack.length === 0) return null;
+    const undoneLabel = cur.undoStack[cur.undoStack.length - 1].label;
     setBundle((prev) => {
       if (!prev || prev.undoStack.length === 0) return prev;
       const cmd = prev.undoStack[prev.undoStack.length - 1];
-      undoneLabel = cmd.label;
       return {
         present: cmd.undo(prev.present),
         undoStack: prev.undoStack.slice(0, -1),
@@ -892,11 +945,12 @@ export function useScenarioEditor(detail: ScenarioDetailDto | null, loadToken = 
   }, []);
 
   const redo = useCallback((): string | null => {
-    let redoneLabel: string | null = null;
+    const cur = bundleRef.current;
+    if (!cur || cur.redoStack.length === 0) return null;
+    const redoneLabel = cur.redoStack[cur.redoStack.length - 1].label;
     setBundle((prev) => {
       if (!prev || prev.redoStack.length === 0) return prev;
       const cmd = prev.redoStack[prev.redoStack.length - 1];
-      redoneLabel = cmd.label;
       return {
         present: cmd.execute(prev.present),
         undoStack: [...prev.undoStack, cmd],
@@ -965,6 +1019,7 @@ export function useScenarioEditor(detail: ScenarioDetailDto | null, loadToken = 
     redo,
     resetToBaseline,
     markSaved,
+    toggleGroupCollapseViewOnly,
     copyNodes,
   };
 }

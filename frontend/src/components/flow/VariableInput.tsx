@@ -134,6 +134,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({
   const inputRef = externalRef || internalRef;
   const wrapRef = useRef<HTMLDivElement>(null);
   const acListRef = useRef<HTMLDivElement>(null);
+  const focusedValRef = useRef<string>(value);
   const pickerRef = useRef<HTMLDivElement>(null);
   const pickerSearchRef = useRef<HTMLInputElement>(null);
 
@@ -290,6 +291,7 @@ export const VariableInput: React.FC<VariableInputProps> = ({
       setAcManual(false);
       setPickerOpen(false);
       if (mode === 'identifier') {
+        focusedValRef.current = nextVal;
         onCommit?.(nextVal);
       }
       window.requestAnimationFrame(() => {
@@ -360,6 +362,10 @@ export const VariableInput: React.FC<VariableInputProps> = ({
             }
           }
         }}
+        onFocus={() => {
+          focusedValRef.current = value;
+          syncCaret();
+        }}
         onClick={() => {
           syncCaret();
         }}
@@ -414,7 +420,10 @@ export const VariableInput: React.FC<VariableInputProps> = ({
           syncCaret();
           setAcOpen(false);
           setAcManual(false);
-          onCommit?.(value);
+          if (value !== focusedValRef.current) {
+            focusedValRef.current = value;
+            onCommit?.(value);
+          }
         }}
       />
 

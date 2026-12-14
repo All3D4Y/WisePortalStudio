@@ -99,14 +99,14 @@ export const CreateScenarioModal: React.FC<CreateScenarioModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
       <div className="modal-card" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
             <FilePlus2 size={16} style={{ color: 'var(--primary)' }} />
             새 시나리오 생성
           </div>
-          <button type="button" className="studio-btn is-icon" onClick={onClose}>
+          <button type="button" className="studio-btn is-icon" disabled={busy} onClick={() => !busy && onClose()}>
             <X size={15} />
           </button>
         </div>
@@ -225,7 +225,7 @@ export const CreateScenarioModal: React.FC<CreateScenarioModalProps> = ({
             {error && <div className="pill pill-err" style={{ borderRadius: 8 }}>{error}</div>}
           </div>
           <div className="modal-footer">
-            <button type="button" className="studio-btn" onClick={onClose}>
+            <button type="button" className="studio-btn" disabled={busy} onClick={() => !busy && onClose()}>
               취소
             </button>
             <button type="submit" className="studio-btn is-primary" disabled={busy}>
@@ -292,6 +292,16 @@ export const CopyScenarioModal: React.FC<CopyScenarioModalProps> = ({
     setError(null);
     try {
       const grpObj = selectedSiteObj?.groups.find((g) => g.group_name === groupName.trim());
+      const resolvedGroupCode =
+        grpObj?.group_code ??
+        (targetSite === sourceItem.site_code
+          ? sourceGroup.group_code
+          : selectedSiteObj?.groups?.[0]?.group_code ?? 0);
+      const resolvedGroupName =
+        groupName.trim() ||
+        (targetSite === sourceItem.site_code
+          ? sourceGroup.group_name
+          : selectedSiteObj?.groups?.[0]?.group_name || '기본 그룹');
       const created = await api.copyLocalScenario({
         source_site_code: sourceItem.site_code,
         source_scenario_code: sourceItem.scenario_code,
@@ -299,8 +309,8 @@ export const CopyScenarioModal: React.FC<CopyScenarioModalProps> = ({
         target_scenario_code: numCode,
         scenario_name: scenarioName.trim(),
         description: description.trim(),
-        group_code: grpObj?.group_code ?? sourceGroup.group_code,
-        group_name: groupName.trim() || sourceGroup.group_name,
+        group_code: resolvedGroupCode,
+        group_name: resolvedGroupName,
         server_code: serverCode,
       });
       onCopied(created);
@@ -312,14 +322,14 @@ export const CopyScenarioModal: React.FC<CopyScenarioModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
       <div className="modal-card" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
             <CopyPlus size={16} style={{ color: 'var(--primary)' }} />
             시나리오 복제
           </div>
-          <button type="button" className="studio-btn is-icon" onClick={onClose}>
+          <button type="button" className="studio-btn is-icon" disabled={busy} onClick={() => !busy && onClose()}>
             <X size={15} />
           </button>
         </div>
@@ -350,6 +360,12 @@ export const CopyScenarioModal: React.FC<CopyScenarioModalProps> = ({
                     const ns = Number(e.target.value);
                     setTargetSite(ns);
                     setTargetCode(String(suggestNextScenarioCode(tree, ns)));
+                    const nextSiteObj = tree?.sites.find((s) => s.site_code === ns);
+                    if (ns === sourceItem.site_code) {
+                      setGroupName(sourceGroup.group_name);
+                    } else {
+                      setGroupName(nextSiteObj?.groups?.[0]?.group_name || '기본 그룹');
+                    }
                   }}
                 >
                   {(tree?.sites || [sourceSite]).map((s) => (
@@ -417,7 +433,7 @@ export const CopyScenarioModal: React.FC<CopyScenarioModalProps> = ({
             {error && <div className="pill pill-err" style={{ borderRadius: 8 }}>{error}</div>}
           </div>
           <div className="modal-footer">
-            <button type="button" className="studio-btn" onClick={onClose}>
+            <button type="button" className="studio-btn" disabled={busy} onClick={() => !busy && onClose()}>
               취소
             </button>
             <button type="submit" className="studio-btn is-primary" disabled={busy}>
@@ -449,6 +465,7 @@ interface ScenarioPropertiesModalProps {
     node_count?: number;
     edge_count?: number;
   };
+  readOnly?: boolean;
   onSaved: (updated: { scenario_name: string; description: string; group_name: string }) => void;
   onClose: () => void;
 }
@@ -457,6 +474,7 @@ export const ScenarioPropertiesModal: React.FC<ScenarioPropertiesModalProps> = (
   siteName,
   groupName,
   item,
+  readOnly = false,
   onSaved,
   onClose,
 }) => {
@@ -468,6 +486,7 @@ export const ScenarioPropertiesModal: React.FC<ScenarioPropertiesModalProps> = (
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     if (!name.trim()) {
       setError('시나리오 이름을 입력하세요.');
       return;
@@ -493,14 +512,14 @@ export const ScenarioPropertiesModal: React.FC<ScenarioPropertiesModalProps> = (
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
       <div className="modal-card" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
             <Info size={16} style={{ color: 'var(--primary)' }} />
             시나리오 프로퍼티 · <span className="mono">{item.file_name}</span>
           </div>
-          <button type="button" className="studio-btn is-icon" onClick={onClose}>
+          <button type="button" className="studio-btn is-icon" disabled={busy} onClick={() => !busy && onClose()}>
             <X size={15} />
           </button>
         </div>
@@ -530,7 +549,8 @@ export const ScenarioPropertiesModal: React.FC<ScenarioPropertiesModalProps> = (
                 style={{ width: '100%' }}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                autoFocus
+                disabled={readOnly}
+                autoFocus={!readOnly}
               />
             </div>
 
@@ -544,6 +564,7 @@ export const ScenarioPropertiesModal: React.FC<ScenarioPropertiesModalProps> = (
                 style={{ width: '100%' }}
                 value={grpName}
                 onChange={(e) => setGrpName(e.target.value)}
+                disabled={readOnly}
               />
             </div>
 
@@ -557,6 +578,7 @@ export const ScenarioPropertiesModal: React.FC<ScenarioPropertiesModalProps> = (
                 style={{ width: '100%', height: 'auto', padding: 8 }}
                 value={desc}
                 onChange={(e) => setDesc(e.target.value)}
+                disabled={readOnly}
                 placeholder="시나리오 설명 또는 운영 메모를 입력하세요."
               />
             </div>
@@ -564,13 +586,15 @@ export const ScenarioPropertiesModal: React.FC<ScenarioPropertiesModalProps> = (
             {error && <div className="pill pill-err" style={{ borderRadius: 8 }}>{error}</div>}
           </div>
           <div className="modal-footer">
-            <button type="button" className="studio-btn" onClick={onClose}>
-              취소
+            <button type="button" className="studio-btn" disabled={busy} onClick={() => !busy && onClose()}>
+              {readOnly ? '닫기' : '취소'}
             </button>
-            <button type="submit" className="studio-btn is-primary" disabled={busy}>
-              <Save size={13} />
-              {busy ? '저장 중...' : '저장'}
-            </button>
+            {!readOnly && (
+              <button type="submit" className="studio-btn is-primary" disabled={busy}>
+                <Save size={13} />
+                {busy ? '저장 중...' : '저장'}
+              </button>
+            )}
           </div>
         </form>
       </div>
@@ -639,14 +663,14 @@ export const ScenarioGroupModal: React.FC<ScenarioGroupModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
       <div className="modal-card" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
             <FolderPlus size={16} style={{ color: 'var(--primary)' }} />
             {editingGroup ? '시나리오 그룹 수정' : '새 시나리오 그룹 생성'}
           </div>
-          <button type="button" className="studio-btn is-icon" onClick={onClose}>
+          <button type="button" className="studio-btn is-icon" disabled={busy} onClick={() => !busy && onClose()}>
             <X size={15} />
           </button>
         </div>
@@ -704,7 +728,7 @@ export const ScenarioGroupModal: React.FC<ScenarioGroupModalProps> = ({
             {error && <div className="pill pill-err" style={{ borderRadius: 8 }}>{error}</div>}
           </div>
           <div className="modal-footer">
-            <button type="button" className="studio-btn" onClick={onClose}>
+            <button type="button" className="studio-btn" disabled={busy} onClick={() => !busy && onClose()}>
               취소
             </button>
             <button type="submit" className="studio-btn is-primary" disabled={busy}>

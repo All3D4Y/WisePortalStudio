@@ -684,6 +684,8 @@ class DeployService:
             if local_rec:
                 local_rec.is_local_draft = False
                 local_rec.xml_content = None
+                local_rec.scenario_name = ""
+                local_rec.group_name = ""
                 local_rec.updated_by = user.username
                 local_rec.updated_at = utcnow()
             if uploaded_voice_items:

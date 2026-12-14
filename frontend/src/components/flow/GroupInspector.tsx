@@ -502,10 +502,10 @@ export const GroupInspector: React.FC<GroupInspectorProps> = ({
                   }}
                 >
                   <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>내부 연결 추가</div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 5 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)', alignItems: 'center', gap: 5 }}>
                     <select
                       className="studio-select mono"
-                      style={{ height: 28, fontSize: 11, padding: '0 6px' }}
+                      style={{ width: '100%', minWidth: 0, height: 28, fontSize: 11, padding: '0 6px' }}
                       value={addSrcKey}
                       onChange={(e) => setAddSrcKey(e.target.value)}
                     >
@@ -518,7 +518,7 @@ export const GroupInspector: React.FC<GroupInspectorProps> = ({
                     <ArrowRight size={12} style={{ color: 'var(--muted)' }} />
                     <select
                       className="studio-select mono"
-                      style={{ height: 28, fontSize: 11, padding: '0 6px' }}
+                      style={{ width: '100%', minWidth: 0, height: 28, fontSize: 11, padding: '0 6px' }}
                       value={addDstKey}
                       onChange={(e) => setAddDstKey(e.target.value)}
                     >

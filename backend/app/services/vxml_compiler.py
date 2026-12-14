@@ -338,6 +338,14 @@ def compile_node_form(
                 elif tv_up == "TIME":
                     time_edge = e
                 else:
+                    tgt_node = node_map.get(e.target) if node_map else None
+                    if tgt_node is not None and tgt_node.tablekind == 14 and tgt_node.link_component:
+                        sfile = tgt_node.link_component.get("scenario_file", "")
+                        cidx = tgt_node.link_component.get("component_index", "")
+                        if sfile:
+                            link_val = f"@{sfile}#{cidx}" if cidx else f"@{sfile}"
+                            lines.append(f'    <choice dtmf="{_xml_attr(e.tag_value)}" link="{_xml_attr(link_val)}" />')
+                            continue
                     lines.append(f'    <choice dtmf="{_xml_attr(e.tag_value)}" next="#{_xml_attr(e.target)}" />')
 
         # Inherit ERR prompts from START4/ERR:

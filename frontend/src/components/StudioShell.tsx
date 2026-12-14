@@ -89,6 +89,8 @@ export const StudioShell: React.FC = () => {
   const [pwModalOpen, setPwModalOpen] = useState(false);
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
+  const [changingPw, setChangingPw] = useState(false);
+  const scenariosDirtyRef = useRef(false);
 
   const [status, setStatus] = useState<SystemStatusDto | null>(null);
   const [togglingTestMode, setTogglingTestMode] = useState(false);
@@ -170,7 +172,14 @@ export const StudioShell: React.FC = () => {
   };
 
   const resetTabToInitial = (tab: NavTabId) => {
-    if (tab === 'scenarios') setJumpTarget(null);
+    if (tab === 'scenarios') {
+      if (scenariosDirtyRef.current) {
+        const ok = window.confirm('저장되지 않은 시나리오 편집 내용이 있습니다. 초기화면으로 돌아갈까요?');
+        if (!ok) return;
+      }
+      scenariosDirtyRef.current = false;
+      setJumpTarget(null);
+    }
     setTabResetKeys((prev) => ({ ...prev, [tab]: (prev[tab] || 0) + 1 }));
   };
 
@@ -187,8 +196,17 @@ export const StudioShell: React.FC = () => {
     switchTab('scenarios');
   };
 
+  const closePwModal = () => {
+    if (changingPw) return;
+    setPwModalOpen(false);
+    setCurPw('');
+    setNewPw('');
+  };
+
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (changingPw) return;
+    setChangingPw(true);
     try {
       await api.changePassword(curPw, newPw);
       toast.push('ok', '비밀번호 변경 완료');
@@ -197,6 +215,8 @@ export const StudioShell: React.FC = () => {
       setNewPw('');
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '비밀번호 변경 실패');
+    } finally {
+      setChangingPw(false);
     }
   };
 
@@ -477,6 +497,9 @@ export const StudioShell: React.FC = () => {
                 activeAudioPath={audioTrack?.filePath ?? null}
                 onConsumeTarget={() => setJumpTarget(null)}
                 onPlayVoice={handlePlayVoice}
+                onDirtyChange={(dirty) => {
+                  scenariosDirtyRef.current = dirty;
+                }}
               />
             </div>
           )}
@@ -668,11 +691,11 @@ export const StudioShell: React.FC = () => {
 
       {/* Password Change Modal */}
       {pwModalOpen && (
-        <div className="modal-backdrop" onClick={() => setPwModalOpen(false)}>
+        <div className="modal-backdrop" onClick={closePwModal}>
           <form className="modal-card" style={{ maxWidth: 400 }} onSubmit={handleChangePassword} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <span style={{ fontWeight: 700 }}>비밀번호 변경</span>
-              <button type="button" className="studio-btn is-icon" onClick={() => setPwModalOpen(false)}>
+              <button type="button" className="studio-btn is-icon" disabled={changingPw} onClick={closePwModal}>
                 <X size={15} />
               </button>
             </div>
@@ -685,6 +708,7 @@ export const StudioShell: React.FC = () => {
                   style={{ width: '100%', marginTop: 4 }}
                   value={curPw}
                   onChange={(e) => setCurPw(e.target.value)}
+                  disabled={changingPw}
                   required
                 />
               </div>
@@ -696,17 +720,18 @@ export const StudioShell: React.FC = () => {
                   style={{ width: '100%', marginTop: 4 }}
                   value={newPw}
                   onChange={(e) => setNewPw(e.target.value)}
+                  disabled={changingPw}
                   minLength={6}
                   required
                 />
               </div>
             </div>
             <div className="modal-footer">
-              <button type="button" className="studio-btn" onClick={() => setPwModalOpen(false)}>
+              <button type="button" className="studio-btn" disabled={changingPw} onClick={closePwModal}>
                 취소
               </button>
-              <button type="submit" className="studio-btn is-primary">
-                변경
+              <button type="submit" className="studio-btn is-primary" disabled={changingPw}>
+                {changingPw ? '변경 중...' : '변경'}
               </button>
             </div>
           </form>

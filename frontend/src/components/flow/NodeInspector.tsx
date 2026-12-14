@@ -223,6 +223,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   const [userVxmlDraft, setUserVxmlDraft] = useState(node.user_vxml || '');
   const [svcCodeDraft, setSvcCodeDraft] = useState(node.common.itemservicecode || '');
   const [svcNameDraft, setSvcNameDraft] = useState(node.common.itemservicename || '');
+  const [errTimeDraft, setErrTimeDraft] = useState(node.properties.ERR?.ErrMaxTime ?? '5');
+  const [errCountDraft, setErrCountDraft] = useState(node.properties.ERR?.ErrMaxCount ?? '3');
+  const [uuiTokenDraft, setUuiTokenDraft] = useState(node.transfer_info?.uui_token ?? '|');
+  const [srvTimeoutDraft, setSrvTimeoutDraft] = useState(String((node.server_comm as Record<string, any>)?.timeout ?? '15'));
 
   useEffect(() => {
     setTtsCreatorField(null);
@@ -243,6 +247,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     setUserVxmlDraft(node.user_vxml || '');
     setSvcCodeDraft(node.common.itemservicecode || '');
     setSvcNameDraft(node.common.itemservicename || '');
+    setErrTimeDraft(node.properties.ERR?.ErrMaxTime ?? '5');
+    setErrCountDraft(node.properties.ERR?.ErrMaxCount ?? '3');
+    setUuiTokenDraft(node.transfer_info?.uui_token ?? '|');
+    setSrvTimeoutDraft(String((node.server_comm as Record<string, any>)?.timeout ?? '15'));
   }, [node]);
 
   const commit = (mutator: (draft: ScenarioNodeDto) => void, label?: string, keepRawOverride = false) => {
@@ -643,27 +651,32 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         {/* START4 (0): Global ERR defaults */}
         {tk === 0 && (
           <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
                 <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
                   기본 입력 대기(초)
                 </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={60}
-                    className="studio-input mono"
-                    style={{ width: '100%' }}
-                    disabled={readOnly}
-                    value={node.properties.ERR?.ErrMaxTime || '5'}
-                  onChange={(e) =>
-                    commit((d) => {
-                      d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxTime: e.target.value };
-                    }, '기본 입력 대기시간 수정')
-                  }
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  className="studio-input mono"
+                  style={{ width: '100%', minWidth: 0 }}
+                  disabled={readOnly}
+                  value={errTimeDraft}
+                  onChange={(e) => setErrTimeDraft(e.target.value)}
+                  onBlur={() => {
+                    const nextVal = errTimeDraft.trim() || '5';
+                    setErrTimeDraft(nextVal);
+                    if (nextVal !== (node.properties.ERR?.ErrMaxTime ?? '5')) {
+                      commit((d) => {
+                        d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxTime: nextVal };
+                      }, '기본 입력 대기시간 수정');
+                    }
+                  }}
                 />
               </div>
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
                   기본 재시도 횟수
                 </label>
@@ -672,14 +685,19 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   min={1}
                   max={10}
                   className="studio-input mono"
-                  style={{ width: '100%' }}
+                  style={{ width: '100%', minWidth: 0 }}
                   disabled={readOnly}
-                  value={node.properties.ERR?.ErrMaxCount || '3'}
-                  onChange={(e) =>
-                    commit((d) => {
-                      d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxCount: e.target.value };
-                    }, '기본 재시도 횟수 수정')
-                  }
+                  value={errCountDraft}
+                  onChange={(e) => setErrCountDraft(e.target.value)}
+                  onBlur={() => {
+                    const nextVal = errCountDraft.trim() || '3';
+                    setErrCountDraft(nextVal);
+                    if (nextVal !== (node.properties.ERR?.ErrMaxCount ?? '3')) {
+                      commit((d) => {
+                        d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxCount: nextVal };
+                      }, '기본 재시도 횟수 수정');
+                    }
+                  }}
                 />
               </div>
             </div>
@@ -717,42 +735,48 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 placeholder="예: input_jumin"
               />
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
                 <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
                   자리수 (VarLength)
                 </label>
                 <input
                   type="text"
                   className="studio-input mono"
-                  style={{ width: '100%' }}
+                  style={{ width: '100%', minWidth: 0 }}
                   disabled={readOnly}
                   value={varLenDraft}
                   onChange={(e) => setVarLenDraft(e.target.value)}
-                  onBlur={() =>
-                    commit((d) => {
-                      d.properties.INPUTDTMF = { ...(d.properties.INPUTDTMF || {}), VarLength: varLenDraft.trim() };
-                    }, `[${node.key}] 자리수 수정`)
-                  }
+                  onBlur={() => {
+                    const nextVal = varLenDraft.trim();
+                    if (nextVal !== (node.properties.INPUTDTMF?.VarLength || '')) {
+                      commit((d) => {
+                        d.properties.INPUTDTMF = { ...(d.properties.INPUTDTMF || {}), VarLength: nextVal };
+                      }, `[${node.key}] 자리수 수정`);
+                    }
+                  }}
                   placeholder="예: 10 또는 11|12"
                 />
               </div>
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
                   종료키 (EndDigits)
                 </label>
                 <input
                   type="text"
                   className="studio-input mono"
-                  style={{ width: '100%' }}
+                  style={{ width: '100%', minWidth: 0 }}
                   disabled={readOnly}
                   value={endDigitsDraft}
                   onChange={(e) => setEndDigitsDraft(e.target.value)}
-                  onBlur={() =>
-                    commit((d) => {
-                      d.properties.INPUTDTMF = { ...(d.properties.INPUTDTMF || {}), EndDigits: endDigitsDraft.trim() };
-                    }, `[${node.key}] 종료키 수정`)
-                  }
+                  onBlur={() => {
+                    const nextVal = endDigitsDraft.trim();
+                    if (nextVal !== (node.properties.INPUTDTMF?.EndDigits || '')) {
+                      commit((d) => {
+                        d.properties.INPUTDTMF = { ...(d.properties.INPUTDTMF || {}), EndDigits: nextVal };
+                      }, `[${node.key}] 종료키 수정`);
+                    }
+                  }}
                   placeholder="예: #"
                 />
               </div>
@@ -763,42 +787,48 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         {/* CALLTRANS (6) Essentials */}
         {tk === 6 && (
           <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
                 <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
                   전환 번호 (DN / RSI)
                 </label>
                 <input
                   type="text"
                   className="studio-input mono"
-                  style={{ width: '100%' }}
+                  style={{ width: '100%', minWidth: 0 }}
                   disabled={readOnly}
                   value={dnDraft}
                   onChange={(e) => setDnDraft(e.target.value)}
-                  onBlur={() =>
-                    commit((d) => {
-                      d.transfer_info = { ...(d.transfer_info || {}), dn: dnDraft.trim() };
-                    }, `[${node.key}] 전환 번호 수정`)
-                  }
+                  onBlur={() => {
+                    const nextVal = dnDraft.trim();
+                    if (nextVal !== (node.transfer_info?.dn || '')) {
+                      commit((d) => {
+                        d.transfer_info = { ...(d.transfer_info || {}), dn: nextVal };
+                      }, `[${node.key}] 전환 번호 수정`);
+                    }
+                  }}
                   placeholder="예: 61551"
                 />
               </div>
-              <div>
+              <div style={{ minWidth: 0 }}>
                 <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
                   오류 전환 (ACD)
                 </label>
                 <input
                   type="text"
                   className="studio-input mono"
-                  style={{ width: '100%' }}
+                  style={{ width: '100%', minWidth: 0 }}
                   disabled={readOnly}
                   value={acdDraft}
                   onChange={(e) => setAcdDraft(e.target.value)}
-                  onBlur={() =>
-                    commit((d) => {
-                      d.transfer_info = { ...(d.transfer_info || {}), acd: acdDraft.trim() };
-                    }, `[${node.key}] ACD 수정`)
-                  }
+                  onBlur={() => {
+                    const nextVal = acdDraft.trim();
+                    if (nextVal !== (node.transfer_info?.acd || '')) {
+                      commit((d) => {
+                        d.transfer_info = { ...(d.transfer_info || {}), acd: nextVal };
+                      }, `[${node.key}] ACD 수정`);
+                    }
+                  }}
                   placeholder="예: 61551"
                 />
               </div>
@@ -845,11 +875,14 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               disabled={readOnly}
               value={linkFileDraft}
               onChange={(e) => setLinkFileDraft(e.target.value)}
-              onBlur={() =>
-                commit((d) => {
-                  d.link_scenario = linkFileDraft.trim();
-                }, `[${node.key}] 연결 시나리오 수정`)
-              }
+              onBlur={() => {
+                const nextVal = linkFileDraft.trim();
+                if (nextVal !== (node.link_scenario || '')) {
+                  commit((d) => {
+                    d.link_scenario = nextVal;
+                  }, `[${node.key}] 연결 시나리오 수정`);
+                }
+              }}
               placeholder="예: 1-2.vxml"
             />
             <datalist id="wise-scenario-files">
@@ -930,32 +963,43 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     onChangeMode={(m) =>
                       commit((d) => {
                         const row = { ...d.variables[idx] };
+                        const wasInit = row.flag1 === 'initValueNew';
                         if (m === 'init') {
-                          row.flag1 = 'initValueNew';
-                          row.expr = row.expr || row.name;
+                          row.expr = row.name || row.expr;
                           row.name = '';
-                        } else if (m === 'append') {
-                          row.flag1 = 'append';
-                          row.flag2 = '0';
+                          row.flag1 = 'initValueNew';
                         } else {
-                          row.flag1 = '0';
+                          if (wasInit) {
+                            row.name = row.expr || row.name;
+                            row.expr = '';
+                          }
+                          if (m === 'append') {
+                            row.flag1 = 'append';
+                            row.flag2 = '0';
+                          } else {
+                            row.flag1 = '0';
+                          }
                         }
                         d.variables[idx] = row;
                       }, `[${node.key}] 변수 연산 변경`)
                     }
-                    onCommitName={(val) =>
+                    onCommitName={(val) => {
+                      const prevRow = node.variables[idx];
+                      const curName = prevRow?.flag1 === 'initValueNew' ? prevRow?.expr || '' : prevRow?.name || '';
+                      if (val === curName) return;
                       commit((d) => {
                         const row = { ...d.variables[idx] };
                         if (row.flag1 === 'initValueNew') row.expr = val;
                         else row.name = val;
                         d.variables[idx] = row;
-                      }, `[${node.key}] 변수명 수정`)
-                    }
-                    onCommitExpr={(val) =>
+                      }, `[${node.key}] 변수명 수정`);
+                    }}
+                    onCommitExpr={(val) => {
+                      if (val === (node.variables[idx]?.expr || '')) return;
                       commit((d) => {
                         d.variables[idx] = { ...d.variables[idx], expr: val };
-                      }, `[${node.key}] 변수 값 수정`)
-                    }
+                      }, `[${node.key}] 변수 값 수정`);
+                    }}
                     onDelete={() =>
                       commit((d) => {
                         d.variables = d.variables.filter((_, i) => i !== idx);
@@ -1014,7 +1058,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
         {/* LINKCOMPONENT (14) Essentials */}
         {tk === 14 && (
-          <section style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: 8 }}>
+          <section style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 90px', gap: 8 }}>
             <div>
               <label style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
                 대상 시나리오
@@ -1099,11 +1143,14 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               disabled={readOnly}
               value={mobileTplDraft}
               onChange={(e) => setMobileTplDraft(e.target.value)}
-              onBlur={() =>
-                commit((d) => {
-                  d.mobile_play = { ...(d.mobile_play || {}), template_file: mobileTplDraft.trim() };
-                }, `[${node.key}] 모바일 경로 수정`)
-              }
+              onBlur={() => {
+                const nextVal = mobileTplDraft.trim();
+                if (nextVal !== (node.mobile_play?.template_file || '')) {
+                  commit((d) => {
+                    d.mobile_play = { ...(d.mobile_play || {}), template_file: nextVal };
+                  }, `[${node.key}] 모바일 경로 수정`);
+                }
+              }}
               placeholder="#/index"
             />
           </section>
@@ -1138,6 +1185,12 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   {p.code} · {p.name}
                 </option>
               ))}
+              {(() => {
+                const curCode = ((node.mobile_server || {}) as Record<string, any>).recv_packet?.packet_code || '';
+                return curCode && !masters.packets.some((p) => p.code === curCode) ? (
+                  <option value={curCode}>{curCode} (현재값)</option>
+                ) : null;
+              })()}
             </select>
           </section>
         )}
@@ -1238,53 +1291,63 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             )}
 
             {(tk === 2 || tk === 3) && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>
+                <div style={{ minWidth: 0 }}>
                   <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
                     대기시간(초)
                   </label>
                   <input
                     type="number"
                     className="studio-input mono"
-                    style={{ width: '100%', height: 30 }}
+                    style={{ width: '100%', minWidth: 0, height: 30 }}
                     disabled={readOnly}
-                    value={node.properties.ERR?.ErrMaxTime || '5'}
-                    onChange={(e) =>
-                      commit((d) => {
-                        d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxTime: e.target.value };
-                      }, `[${node.key}] 대기시간 수정`)
-                    }
+                    value={errTimeDraft}
+                    onChange={(e) => setErrTimeDraft(e.target.value)}
+                    onBlur={() => {
+                      const nextVal = errTimeDraft.trim() || '5';
+                      setErrTimeDraft(nextVal);
+                      if (nextVal !== (node.properties.ERR?.ErrMaxTime ?? '5')) {
+                        commit((d) => {
+                          d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxTime: nextVal };
+                        }, `[${node.key}] 대기시간 수정`);
+                      }
+                    }}
                   />
                 </div>
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
                     재시도 횟수
                   </label>
                   <input
                     type="number"
                     className="studio-input mono"
-                    style={{ width: '100%', height: 30 }}
+                    style={{ width: '100%', minWidth: 0, height: 30 }}
                     disabled={readOnly}
-                    value={node.properties.ERR?.ErrMaxCount || '3'}
-                    onChange={(e) =>
-                      commit((d) => {
-                        d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxCount: e.target.value };
-                      }, `[${node.key}] 재시도 횟수 수정`)
-                    }
+                    value={errCountDraft}
+                    onChange={(e) => setErrCountDraft(e.target.value)}
+                    onBlur={() => {
+                      const nextVal = errCountDraft.trim() || '3';
+                      setErrCountDraft(nextVal);
+                      if (nextVal !== (node.properties.ERR?.ErrMaxCount ?? '3')) {
+                        commit((d) => {
+                          d.properties.ERR = { ...(d.properties.ERR || {}), ErrMaxCount: nextVal };
+                        }, `[${node.key}] 재시도 횟수 수정`);
+                      }
+                    }}
                   />
                 </div>
               </div>
             )}
 
             {tk === 6 && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>
+                <div style={{ minWidth: 0 }}>
                   <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
                     전환 방식
                   </label>
                   <select
                     className="studio-select"
-                    style={{ width: '100%', height: 30 }}
+                    style={{ width: '100%', minWidth: 0, height: 30 }}
                     disabled={readOnly}
                     value={node.transfer_info?.transfer_mode || '1'}
                     onChange={(e) =>
@@ -1298,52 +1361,62 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     <option value="2">consultation</option>
                   </select>
                 </div>
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
                     UUI 구분자
                   </label>
                   <input
                     type="text"
                     className="studio-input mono"
-                    style={{ width: '100%', height: 30 }}
+                    style={{ width: '100%', minWidth: 0, height: 30 }}
                     disabled={readOnly}
-                    value={node.transfer_info?.uui_token || '|'}
-                    onChange={(e) =>
-                      commit((d) => {
-                        d.transfer_info = { ...(d.transfer_info || {}), uui_token: e.target.value };
-                      }, `[${node.key}] UUI 토큰 수정`)
-                    }
+                    value={uuiTokenDraft}
+                    onChange={(e) => setUuiTokenDraft(e.target.value)}
+                    onBlur={() => {
+                      const nextVal = uuiTokenDraft || '|';
+                      setUuiTokenDraft(nextVal);
+                      if (nextVal !== (node.transfer_info?.uui_token ?? '|')) {
+                        commit((d) => {
+                          d.transfer_info = { ...(d.transfer_info || {}), uui_token: nextVal };
+                        }, `[${node.key}] UUI 토큰 수정`);
+                      }
+                    }}
                   />
                 </div>
               </div>
             )}
 
             {tk === 13 && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>
+                <div style={{ minWidth: 0 }}>
                   <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
                     타임아웃(초)
                   </label>
                   <input
                     type="number"
                     className="studio-input mono"
-                    style={{ width: '100%', height: 30 }}
+                    style={{ width: '100%', minWidth: 0, height: 30 }}
                     disabled={readOnly}
-                    value={String((node.server_comm as Record<string, any>)?.timeout || '15')}
-                    onChange={(e) =>
-                      commit((d) => {
-                        d.server_comm = { ...(d.server_comm || {}), timeout: e.target.value };
-                      }, `[${node.key}] 타임아웃 수정`)
-                    }
+                    value={srvTimeoutDraft}
+                    onChange={(e) => setSrvTimeoutDraft(e.target.value)}
+                    onBlur={() => {
+                      const nextVal = srvTimeoutDraft.trim() || '15';
+                      setSrvTimeoutDraft(nextVal);
+                      if (nextVal !== String((node.server_comm as Record<string, any>)?.timeout ?? '15')) {
+                        commit((d) => {
+                          d.server_comm = { ...(d.server_comm || {}), timeout: nextVal };
+                        }, `[${node.key}] 타임아웃 수정`);
+                      }
+                    }}
                   />
                 </div>
-                <div>
+                <div style={{ minWidth: 0 }}>
                   <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
                     수신 길이 타입
                   </label>
                   <select
                     className="studio-select mono"
-                    style={{ width: '100%', height: 30 }}
+                    style={{ width: '100%', minWidth: 0, height: 30 }}
                     disabled={readOnly}
                     value={String((node.server_comm as Record<string, any>)?.recv_length_type || '1')}
                     onChange={(e) =>
@@ -1364,8 +1437,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         {/* 2. Service Code & CTI Trace (only when non-table-only) */}
         {![4, 8, 9, 40].includes(tk) && (
           <AccordionSection title="서비스코드 · CTI" badge={node.common.itemservicecode || undefined}>
-            <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: 8 }}>
-              <div>
+            <div style={{ display: 'grid', gridTemplateColumns: '104px minmax(0, 1fr)', gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
                 <label style={{ display: 'block', fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>
                   서비스코드
                 </label>
@@ -1373,7 +1446,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   type="text"
                   list="wise-service-codes"
                   className="studio-input mono"
-                  style={{ width: '100%', height: 30 }}
+                  style={{ width: '100%', minWidth: 0, height: 30 }}
                   disabled={readOnly}
                   value={svcCodeDraft}
                   onChange={(e) => {
@@ -1382,15 +1455,23 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     const hit = masters.serviceCodes.find((s) => s.code === code.trim());
                     if (hit) setSvcNameDraft(hit.name);
                   }}
-                  onBlur={() =>
+                  onBlur={() => {
+                    const nextCode = svcCodeDraft.trim();
+                    const nextName = svcNameDraft.trim();
+                    if (
+                      nextCode === (node.common.itemservicecode || '') &&
+                      nextName === (node.common.itemservicename || '')
+                    ) {
+                      return;
+                    }
                     commit((d) => {
                       d.common = {
                         ...d.common,
-                        itemservicecode: svcCodeDraft.trim(),
-                        itemservicename: svcNameDraft.trim(),
+                        itemservicecode: nextCode,
+                        itemservicename: nextName,
                       };
-                    }, `[${node.key}] 서비스코드 수정`)
-                  }
+                    }, `[${node.key}] 서비스코드 수정`);
+                  }}
                   placeholder="예: 73001"
                 />
               </div>

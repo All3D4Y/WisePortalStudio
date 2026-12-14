@@ -248,6 +248,7 @@ const FRAME_PAD_BOTTOM = 20;
 
 interface ScenarioCanvasInnerProps {
   scenarioIdKey: string;
+  canEdit?: boolean;
   isEditMode: boolean;
   isDirty: boolean;
   savingDraft: boolean;
@@ -267,6 +268,7 @@ interface ScenarioCanvasInnerProps {
   onToggleOrphans: () => void;
   selectedNodeKey: string | null;
   selectedGroupId: string | null;
+  selectedGroupMemberKey?: string | null;
   selectedEdgeId: string | null;
   focusNodeKey: string | null;
   activeAudioPath?: string | null;
@@ -288,7 +290,7 @@ interface ScenarioCanvasInnerProps {
     nodeKey: string,
     fromPos: { x: number; y: number },
     toPos: { x: number; y: number }
-  ) => void;
+  ) => boolean | void;
   onToggleLockNodes: (nodeKeys: string[], lock: boolean) => void;
   onReconnectEdge: (edgeId: string, newSourceId: string, newTargetId: string) => void;
   onUpdateEdge: (edgeId: string, patch: Partial<ScenarioEdgeDto>, label?: string) => void;
@@ -402,6 +404,7 @@ function computeFlowPathEdges(selectedKeys: string[], edges: ScenarioEdgeDto[]):
 
 const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   scenarioIdKey,
+  canEdit = true,
   isEditMode,
   isDirty,
   savingDraft,
@@ -421,6 +424,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   onToggleOrphans,
   selectedNodeKey,
   selectedGroupId,
+  selectedGroupMemberKey = null,
   selectedEdgeId,
   focusNodeKey,
   activeAudioPath,
@@ -859,6 +863,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     branchCountByNode,
     selectedNodeKey,
     selectedGroupId,
+    selectedGroupMemberKey,
     focusNodeKey,
     matchedSet,
     simStepMap,
@@ -1023,22 +1028,27 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       const nextVisMap = computeAlignedVisualPositions(items, action);
       const moves: Array<{ key: string; from: { x: number; y: number }; to: { x: number; y: number } }> = [];
       for (const it of items) {
-        if (lockedSet.has(it.id)) continue; // Never move locked nodes!
+        const ownGid = nodeToGroupId.get(it.id);
+        const ownGrp = ownGid ? groupById.get(ownGid) : undefined;
+        if (lockedSet.has(it.id) || ownGrp?.nodeKeys.some((mk) => lockedSet.has(mk))) continue; // Never move locked nodes or locked groups!
         const nextVis = nextVisMap[it.id];
         const model = graph.nodes.find((n) => n.key === it.id);
         if (!nextVis || !model) continue;
+        const baseVis = visualPosRef.current[it.id] ?? { x: model.x * SCALE_X, y: model.y * SCALE_Y };
+        const fromX = Math.round(baseVis.x / SCALE_X);
+        const fromY = Math.round(baseVis.y / SCALE_Y);
         const toX = Math.round(nextVis.x / SCALE_X);
         const toY = Math.round(nextVis.y / SCALE_Y);
         visualPosRef.current[it.id] = { x: nextVis.x, y: nextVis.y };
         lastModelCoordsRef.current[it.id] = { x: toX, y: toY };
-        if (toX === model.x && toY === model.y) continue;
-        moves.push({ key: it.id, from: { x: model.x, y: model.y }, to: { x: toX, y: toY } });
+        if (toX === fromX && toY === fromY) continue;
+        moves.push({ key: it.id, from: { x: fromX, y: fromY }, to: { x: toX, y: toY } });
       }
       if (moves.length > 0) {
         onMoveNodes(moves, `부분 줄맞춤 (${ALIGN_ACTION_LABELS[action]})`);
       }
     },
-    [isEditMode, graph.nodes, lockedSet, onMoveNodes]
+    [isEditMode, graph.nodes, lockedSet, nodeToGroupId, groupById, onMoveNodes]
   );
 
   useEffect(() => {
@@ -1065,20 +1075,43 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handleDir, nodes.length, updateNodeInternals]);
 
+  const focusNodeKeyRef = useRef<string | null>(focusNodeKey);
+  focusNodeKeyRef.current = focusNodeKey;
+
   useEffect(() => {
     const t = window.setTimeout(() => {
+      const pendingFocus = focusNodeKeyRef.current;
+      if (pendingFocus) {
+        const renderId = nodeToCollapsedGroupId.get(pendingFocus) || pendingFocus;
+        const target = nodesRef.current.find((n) => n.id === renderId);
+        if (target) {
+          setCenter(target.position.x + 131, target.position.y + 62, { zoom: 1.0, duration: 240 });
+          return;
+        }
+      }
       fitView({ padding: 0.14, duration: 220 });
-    }, 90);
+    }, 110);
     return () => window.clearTimeout(t);
-  }, [scenarioIdKey, fitView]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scenarioIdKey, fitView, setCenter]);
 
-  // One-shot focus pan ONLY when focusNodeKey explicitly changes
+  // One-shot focus pan ONLY when focusNodeKey explicitly changes (with deferred retry for cross-tab jumps)
   useEffect(() => {
     if (!focusNodeKey) return;
-    const renderId = nodeToCollapsedGroupId.get(focusNodeKey) || focusNodeKey;
-    const target = nodesRef.current.find((n) => n.id === renderId);
-    if (target) {
-      setCenter(target.position.x + 131, target.position.y + 62, { zoom: 1.0, duration: 240 });
+    const centerOnTarget = (): boolean => {
+      const renderId = nodeToCollapsedGroupId.get(focusNodeKey) || focusNodeKey;
+      const target = nodesRef.current.find((n) => n.id === renderId);
+      if (target) {
+        setCenter(target.position.x + 131, target.position.y + 62, { zoom: 1.0, duration: 240 });
+        return true;
+      }
+      return false;
+    };
+    if (!centerOnTarget()) {
+      const t = window.setTimeout(() => {
+        centerOnTarget();
+      }, 140);
+      return () => window.clearTimeout(t);
     }
   }, [focusNodeKey, nodeToCollapsedGroupId, setCenter]);
 
@@ -1252,7 +1285,20 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
             selKeys = grp.nodeKeys;
           }
         }
-        selKeys = selKeys.filter((k) => !lockedSet.has(k));
+        // Keep grouped nodes cohesive & never detach members of a locked group
+        const expanded = new Set<string>();
+        for (const k of selKeys) {
+          const gid = nodeToGroupId.get(k);
+          const grp = gid ? groupById.get(gid) : undefined;
+          if (grp) {
+            if (!grp.nodeKeys.some((mk) => lockedSet.has(mk))) {
+              grp.nodeKeys.forEach((mk) => expanded.add(mk));
+            }
+          } else if (!lockedSet.has(k)) {
+            expanded.add(k);
+          }
+        }
+        selKeys = Array.from(expanded);
         if (selKeys.length > 0) {
           e.preventDefault();
           const step = e.shiftKey ? 10 : 1;
@@ -1325,6 +1371,9 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         if (selectedEdgeId) {
           e.preventDefault();
           onDeleteEdge(selectedEdgeId);
+        } else if (selectedGroupId && selectedGroupMemberKey && multiSelectedIds.length <= 1) {
+          e.preventDefault();
+          onDeleteNodes([selectedGroupMemberKey]);
         } else if (selectedGroupId && multiSelectedIds.length <= 1) {
           e.preventDefault();
           onDeleteGroup(selectedGroupId);
@@ -1348,6 +1397,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     searchOpen,
     selectedNodeKey,
     selectedGroupId,
+    selectedGroupMemberKey,
     selectedEdgeId,
     multiSelectedIds,
     hasClipboard,
@@ -1731,14 +1781,21 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           const fromY = Math.round(mem.visY / SCALE_Y);
           const toX = Math.round(dn.position.x / SCALE_X);
           const toY = Math.round(dn.position.y / SCALE_Y);
-          visualPosRef.current[mem.key] = { x: dn.position.x, y: dn.position.y };
-          lastModelCoordsRef.current[mem.key] = { x: toX, y: toY };
-          onSpliceNodeOnEdge(
+          const executedNow = onSpliceNodeOnEdge(
             armedSplice.edgeId,
             mem.key,
             { x: fromX, y: fromY },
             { x: toX, y: toY }
           );
+          if (executedNow === false) {
+            // Deferred to group-break confirmation modal: restore visual node position cleanly until confirmed
+            setNodes((prev) =>
+              prev.map((rn) => (rn.id === mem.key ? { ...rn, position: { x: mem.visX, y: mem.visY } } : rn))
+            );
+          } else {
+            visualPosRef.current[mem.key] = { x: dn.position.x, y: dn.position.y };
+            lastModelCoordsRef.current[mem.key] = { x: toX, y: toY };
+          }
           return;
         }
       }
@@ -2309,26 +2366,28 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           )}
         </div>
 
-        {/* Top-Center Inside Editor: Prominent Enlarged Edit Button (View Mode) OR Icon-Only Undo / Redo (Edit Mode) */}
+        {/* Top-Center Inside Editor: Prominent Enlarged Edit Button (View Mode, EDITOR/ADMIN only) OR Icon-Only Undo / Redo (Edit Mode) */}
         <div style={{ justifySelf: 'center', pointerEvents: 'auto' }}>
           {!isEditMode ? (
-            <button
-              type="button"
-              className="studio-btn is-primary"
-              style={{
-                height: 38,
-                padding: '0 22px',
-                fontSize: 13.5,
-                fontWeight: 700,
-                borderRadius: 11,
-                gap: 7,
-                boxShadow: 'var(--shadow-hover)',
-              }}
-              onClick={onEnterEditMode}
-            >
-              <Edit3 size={15} />
-              수정
-            </button>
+            canEdit ? (
+              <button
+                type="button"
+                className="studio-btn is-primary"
+                style={{
+                  height: 38,
+                  padding: '0 22px',
+                  fontSize: 13.5,
+                  fontWeight: 700,
+                  borderRadius: 11,
+                  gap: 7,
+                  boxShadow: 'var(--shadow-hover)',
+                }}
+                onClick={onEnterEditMode}
+              >
+                <Edit3 size={15} />
+                수정
+              </button>
+            ) : null
           ) : (
             <div
               style={{

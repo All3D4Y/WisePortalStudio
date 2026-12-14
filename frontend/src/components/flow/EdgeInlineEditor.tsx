@@ -199,13 +199,13 @@ export const EdgeInlineEditor: React.FC<EdgeInlineEditorProps> = ({
           }}
           style={{ display: 'flex', flexDirection: 'column', gap: 7 }}
         >
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)', alignItems: 'center', gap: 6 }}>
             <input
               ref={firstInputRef}
               type="text"
               maxLength={4}
               className="studio-input mono"
-              style={{ height: 30, textAlign: 'center', fontSize: 12.5 }}
+              style={{ width: '100%', minWidth: 0, height: 30, textAlign: 'center', fontSize: 12.5 }}
               value={startHHMM}
               onChange={(e) => setStartHHMM(e.target.value)}
               placeholder="0900"
@@ -215,7 +215,7 @@ export const EdgeInlineEditor: React.FC<EdgeInlineEditorProps> = ({
               type="text"
               maxLength={4}
               className="studio-input mono"
-              style={{ height: 30, textAlign: 'center', fontSize: 12.5 }}
+              style={{ width: '100%', minWidth: 0, height: 30, textAlign: 'center', fontSize: 12.5 }}
               value={endHHMM}
               onChange={(e) => setEndHHMM(e.target.value)}
               placeholder="1800"
