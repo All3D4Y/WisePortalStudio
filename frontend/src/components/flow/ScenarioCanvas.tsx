@@ -1078,42 +1078,46 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
   const focusNodeKeyRef = useRef<string | null>(focusNodeKey);
   focusNodeKeyRef.current = focusNodeKey;
 
+  const centerOnNodeKey = useCallback(
+    (key: string): boolean => {
+      const renderId = nodeToCollapsedGroupId.get(key) || key;
+      const target = nodesRef.current.find((n) => n.id === renderId);
+      const pos = target?.position || visualPosRef.current[renderId] || visualPosRef.current[key];
+      if (!pos) return false;
+      // Offset center rightwards by half the Inspector width so the node lands dead-center in the visible canvas area
+      const visOffsetX = inspectorOpen ? inspectorWidth / 2 : 0;
+      setCenter(pos.x + 131 + visOffsetX, pos.y + 62, { zoom: 1.0, duration: 240 });
+      return true;
+    },
+    [nodeToCollapsedGroupId, inspectorOpen, inspectorWidth, setCenter]
+  );
+
   useEffect(() => {
     const t = window.setTimeout(() => {
       const pendingFocus = focusNodeKeyRef.current;
-      if (pendingFocus) {
-        const renderId = nodeToCollapsedGroupId.get(pendingFocus) || pendingFocus;
-        const target = nodesRef.current.find((n) => n.id === renderId);
-        if (target) {
-          setCenter(target.position.x + 131, target.position.y + 62, { zoom: 1.0, duration: 240 });
-          return;
-        }
+      if (pendingFocus && centerOnNodeKey(pendingFocus)) {
+        return;
       }
       fitView({ padding: 0.14, duration: 220 });
-    }, 110);
+    }, 120);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scenarioIdKey, fitView, setCenter]);
+  }, [scenarioIdKey, fitView, centerOnNodeKey]);
 
   // One-shot focus pan ONLY when focusNodeKey explicitly changes (with deferred retry for cross-tab jumps)
   useEffect(() => {
     if (!focusNodeKey) return;
-    const centerOnTarget = (): boolean => {
-      const renderId = nodeToCollapsedGroupId.get(focusNodeKey) || focusNodeKey;
-      const target = nodesRef.current.find((n) => n.id === renderId);
-      if (target) {
-        setCenter(target.position.x + 131, target.position.y + 62, { zoom: 1.0, duration: 240 });
-        return true;
-      }
-      return false;
+    const t1 = window.setTimeout(() => {
+      centerOnNodeKey(focusNodeKey);
+    }, 140);
+    const t2 = window.setTimeout(() => {
+      centerOnNodeKey(focusNodeKey);
+    }, 320);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
     };
-    if (!centerOnTarget()) {
-      const t = window.setTimeout(() => {
-        centerOnTarget();
-      }, 140);
-      return () => window.clearTimeout(t);
-    }
-  }, [focusNodeKey, nodeToCollapsedGroupId, setCenter]);
+  }, [focusNodeKey, scenarioIdKey, centerOnNodeKey]);
 
   const runAutoLayout = useCallback(
     (mode: 'dagre-lr' | 'dagre-tb') => {
@@ -2139,7 +2143,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         connectionRadius={45}
         connectionLineStyle={{ stroke: 'var(--primary)', strokeWidth: 2.6 }}
         deleteKeyCode={null}
-        fitView
+        fitView={!focusNodeKey}
         minZoom={0.12}
         maxZoom={2.2}
         proOptions={{ hideAttribution: true }}

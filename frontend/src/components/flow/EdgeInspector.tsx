@@ -87,8 +87,13 @@ export const EdgeInspector: React.FC<EdgeInspectorProps> = ({
     const s4 = (s.replace(/\D/g, '') || '0900').padStart(4, '0').slice(0, 4);
     const e4 = (e.replace(/\D/g, '') || '1800').padStart(4, '0').slice(0, 4);
     const nextTagVal = `${s4}${e4}`;
-    const nextText = `Time : ${s4.slice(0, 2)}-${e4.slice(0, 2)}`;
-    if (!forceApply && nextTagVal === edge.tag_value && nextText === edge.text) return;
+    // Never dirty the graph on untouched blur when tag_value is unchanged (legacy edge.text may have custom format)
+    if (!forceApply && nextTagVal === edge.tag_value) return;
+    const nextText =
+      s4.slice(2) === '00' && e4.slice(2) === '00'
+        ? `Time : ${s4.slice(0, 2)}-${e4.slice(0, 2)}`
+        : `Time : ${s4.slice(0, 2)}:${s4.slice(2)}-${e4.slice(0, 2)}:${e4.slice(2)}`;
+    if (nextTagVal === edge.tag_value && nextText === edge.text) return;
     onUpdate(
       edge.id,
       {
