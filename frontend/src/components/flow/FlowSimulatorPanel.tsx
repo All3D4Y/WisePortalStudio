@@ -60,17 +60,30 @@ export const FlowSimulatorPanel: React.FC<FlowSimulatorPanelProps> = ({
 
   const stopSequential = () => {
     if (audioRef.current) {
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
       audioRef.current.pause();
-      audioRef.current.src = '';
+      audioRef.current.removeAttribute('src');
+      audioRef.current.load();
     }
     setSeqPlayingIdx(null);
   };
 
   useEffect(() => {
+    const onStopOthers = (ev: Event) => {
+      const except = (ev as CustomEvent<{ except?: string }>).detail?.except;
+      if (except === 'sim') return;
+      stopSequential();
+    };
+    window.addEventListener('wise-audio-stop', onStopOthers);
     return () => {
+      window.removeEventListener('wise-audio-stop', onStopOthers);
       if (audioRef.current) {
+        audioRef.current.onended = null;
+        audioRef.current.onerror = null;
         audioRef.current.pause();
-        audioRef.current.src = '';
+        audioRef.current.removeAttribute('src');
+        audioRef.current.load();
       }
     };
   }, []);
@@ -95,6 +108,7 @@ export const FlowSimulatorPanel: React.FC<FlowSimulatorPanelProps> = ({
       audioRef.current = new Audio();
     }
     const audio = audioRef.current;
+    window.dispatchEvent(new CustomEvent('wise-audio-stop', { detail: { except: 'sim' } }));
     audio.onended = () => {
       playVoiceAtQueueIndex(idx + 1);
     };

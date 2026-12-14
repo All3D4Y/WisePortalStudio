@@ -110,6 +110,7 @@ import {
 } from '../types/studio';
 
 interface ScenariosPageProps {
+  isActive?: boolean;
   requestedTarget?: { siteCode: number; scenarioCode: number; nodeKey?: string | null } | null;
   activeAudioPath?: string | null;
   onConsumeTarget?: () => void;
@@ -181,6 +182,7 @@ const DiffCodeView: React.FC<{ text: string }> = ({ text }) => {
 };
 
 export const ScenariosPage: React.FC<ScenariosPageProps> = ({
+  isActive = true,
   requestedTarget,
   activeAudioPath,
   onConsumeTarget,
@@ -321,6 +323,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
 
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const mainAreaRef = useRef<HTMLElement>(null);
+  const openReqIdRef = useRef(0);
+  const voicesDirtyRef = useRef(false);
 
   // Persist resizable panel widths
   useEffect(() => {
@@ -425,16 +429,47 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     }
   }, []);
 
-  // Silent background load of presets + master pickers once
-  useEffect(() => {
-    loadPresets();
-    refreshVoicesCatalog(false);
+  const refreshMasterPickers = useCallback(() => {
     api.masterTable('uui').then((r) => setRawUuis(r.items || [])).catch(() => {});
     api.masterTable('packets').then((r) => setRawPackets(r.items || [])).catch(() => {});
     api.masterTable('variables').then((r) => setRawVars(r.items || [])).catch(() => {});
     api.masterTable('dnis').then((r) => setRawDnis(r.items || [])).catch(() => {});
     api.masterTable('service-codes').then((r) => setRawSvcCodes(r.items || [])).catch(() => {});
-  }, [loadPresets, refreshVoicesCatalog]);
+  }, []);
+
+  // Silent background load of presets + master pickers once
+  useEffect(() => {
+    loadPresets();
+    refreshVoicesCatalog(false);
+    refreshMasterPickers();
+  }, [loadPresets, refreshVoicesCatalog, refreshMasterPickers]);
+
+  // Cross-tab Keep-Alive sync: invalidate holiday matrix & voice catalog when other tabs mutate them
+  useEffect(() => {
+    const onVoicesChanged = () => {
+      voicesDirtyRef.current = true;
+      if (isActive) {
+        voicesDirtyRef.current = false;
+        refreshVoicesCatalog(false);
+      }
+    };
+    const onHolidaysChanged = () => {
+      setHolidayMatrixCache({});
+    };
+    window.addEventListener('wise-voices-changed', onVoicesChanged);
+    window.addEventListener('wise-holidays-changed', onHolidaysChanged);
+    return () => {
+      window.removeEventListener('wise-voices-changed', onVoicesChanged);
+      window.removeEventListener('wise-holidays-changed', onHolidaysChanged);
+    };
+  }, [isActive, refreshVoicesCatalog]);
+
+  useEffect(() => {
+    if (isActive && voicesDirtyRef.current) {
+      voicesDirtyRef.current = false;
+      refreshVoicesCatalog(false);
+    }
+  }, [isActive, refreshVoicesCatalog]);
 
   // Refresh voice catalog silently when entering Edit Mode so VoicePicker stays synced with external changes
   useEffect(() => {
@@ -497,22 +532,30 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       forceRefresh = false,
       nodeKey: string | null = null,
       targetServerCode?: number,
-      enterEditMode = false
+      enterEditMode = false,
+      explicitIgnoreDraft = false
     ) => {
-      if (editor.isDirty && !forceRefresh) {
-        const ok = window.confirm('저장되지 않은 편집 내용이 있습니다. 다른 시나리오를 불러올까요?');
+      if (editor.isDirty) {
+        const msg = forceRefresh
+          ? '저장되지 않은 편집 내용이 있습니다. DS 강제 새로고침 시 현재 편집 내용이 사라집니다. 계속할까요?'
+          : '저장되지 않은 편집 내용이 있습니다. 다른 시나리오를 불러올까요?';
+        const ok = window.confirm(msg);
         if (!ok) return;
       }
       const srv = targetServerCode ?? serverCode;
-      setSelectedPair({ site, scenario });
+      const ignoreDraft = explicitIgnoreDraft || srv !== 0;
+      const reqId = ++openReqIdRef.current;
       setLoadingDetail(true);
-      setSelectedNodeKey(nodeKey);
-      setSelectedGroupId(null);
-      setSelectedEdgeId(null);
-      setFocusNodeKey(nodeKey);
-      setPreviewResult(null);
       try {
-        const d = await api.scenarioDetail(site, scenario, forceRefresh, srv);
+        const d = await api.scenarioDetail(site, scenario, forceRefresh, srv, ignoreDraft);
+        if (reqId !== openReqIdRef.current) return;
+        setServerCode(srv);
+        setSelectedPair({ site, scenario });
+        setSelectedNodeKey(nodeKey);
+        setSelectedGroupId(null);
+        setSelectedEdgeId(null);
+        setFocusNodeKey(nodeKey);
+        setPreviewResult(null);
         setDetail(d);
         setLoadToken((t) => t + 1);
         setIsEditMode(enterEditMode);
@@ -521,14 +564,18 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           toast.push('ok', `${site}-${scenario}.xml (${srvLbl}) 동기화 완료`);
           loadTree(search, true);
           refreshVoicesCatalog(true);
+          refreshMasterPickers();
         }
       } catch (err) {
+        if (reqId !== openReqIdRef.current) return;
         toast.push('err', err instanceof Error ? err.message : `${site}-${scenario} 로드 실패`);
       } finally {
-        setLoadingDetail(false);
+        if (reqId === openReqIdRef.current) {
+          setLoadingDetail(false);
+        }
       }
     },
-    [editor.isDirty, serverCode, loadTree, search, toast, refreshVoicesCatalog]
+    [editor.isDirty, serverCode, loadTree, search, toast, refreshVoicesCatalog, refreshMasterPickers]
   );
 
   useEffect(() => {
@@ -553,9 +600,15 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     }
     const site = Number(m[1]);
     const sce = Number(m[2]);
+    if (editor.isDirty) {
+      const ok = window.confirm('저장되지 않은 편집 내용이 있습니다. DS에서 새 시나리오를 불러올까요?');
+      if (!ok) return;
+    }
+    const reqId = ++openReqIdRef.current;
     setFetchingDs(true);
     try {
       const d = await api.fetchScenarioFromDs(site, sce, serverCode, true);
+      if (reqId !== openReqIdRef.current) return;
       setDetail(d);
       setLoadToken((t) => t + 1);
       setSelectedPair({ site, scenario: sce });
@@ -567,9 +620,12 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
       toast.push('ok', `DS GET 완료 · ${site}-${sce}.xml (노드 ${d.stats.node_count})`);
       await loadTree(search);
     } catch (err) {
+      if (reqId !== openReqIdRef.current) return;
       toast.push('err', err instanceof Error ? err.message : 'DS 조회 실패');
     } finally {
-      setFetchingDs(false);
+      if (reqId === openReqIdRef.current) {
+        setFetchingDs(false);
+      }
     }
   };
 
@@ -1352,9 +1408,14 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   const handleLoadBackupIntoEditor = async (b: BackupSnapshotItem) => {
     const tgt = backupsTargetPair || (detail ? { site: detail.site_code, scenario: detail.scenario_code, file: detail.file_name } : null);
     if (!tgt) return;
+    const isSameScenario = Boolean(detail && detail.site_code === tgt.site && detail.scenario_code === tgt.scenario);
+    if (!isSameScenario && editor.isDirty) {
+      const ok = window.confirm('저장되지 않은 편집 내용이 있습니다. 다른 시나리오의 백업을 불러올까요?');
+      if (!ok) return;
+    }
     try {
       const snap = await api.loadBackupSnapshot(tgt.site, tgt.scenario, b.backup_name, serverCode);
-      if (detail && detail.site_code === tgt.site && detail.scenario_code === tgt.scenario) {
+      if (isSameScenario) {
         editor.execute(
           new ReplaceGraphSnapshotCommand(
             {
@@ -1794,9 +1855,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
             value={serverCode}
             onChange={(e) => {
               const nextSrv = Number(e.target.value);
-              setServerCode(nextSrv);
               if (selectedPair) {
                 openScenario(selectedPair.site, selectedPair.scenario, false, null, nextSrv, false);
+              } else {
+                setServerCode(nextSrv);
               }
             }}
             title="불러올 IVR 서버 선택 (IVR#1 메인 / IVR#2 백업 / IVR#TEST)"
@@ -2343,6 +2405,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                       onClick={() => {
                         loadTree(search, true);
                         refreshVoicesCatalog(true);
+                        refreshMasterPickers();
                       }}
                       style={{
                         border: 'none',
@@ -3274,9 +3337,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                                   type="button"
                                   className="studio-btn is-sm"
                                   onClick={() => {
-                                    setServerCode(s.server_code);
                                     setServerCmpOpen(false);
-                                    openScenario(detail.site_code, detail.scenario_code, false, null, s.server_code, false);
+                                    openScenario(detail.site_code, detail.scenario_code, false, null, s.server_code, false, true);
                                   }}
                                 >
                                   열기
@@ -3309,6 +3371,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
           onClose={() => setDeployModalOpen(false)}
           onDeployed={() => {
             loadTree(search);
+            refreshVoicesCatalog(false);
+            window.dispatchEvent(new Event('wise-voices-changed'));
             openScenario(detail.site_code, detail.scenario_code, false, null, serverCode, false);
           }}
         />

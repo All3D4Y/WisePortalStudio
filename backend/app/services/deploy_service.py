@@ -30,6 +30,7 @@ from app.db.local_db import (
     LocalVoiceFolder,
     LocalVoiceOverride,
     User,
+    iso_utc,
     utcnow,
 )
 from app.db.oracle_repo import KNOWN_DEVICES_FALLBACK, OracleReadOnlyRepository, oracle_repo
@@ -68,6 +69,27 @@ def _local_voices_dir(settings: Settings) -> Path:
     d = settings.data_root / "local_voices"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def _cleanup_unreferenced_local_vce_files(db: Session, settings: Settings) -> None:
+    """Remove orphaned `.vce` files in `data/local_voices/` no longer referenced by any LocalVoiceOverride."""
+    try:
+        vdir = _local_voices_dir(settings)
+        referenced = {
+            row[0]
+            for row in db.query(LocalVoiceOverride.local_vce_filename)
+            .filter(LocalVoiceOverride.local_vce_filename.isnot(None))
+            .all()
+            if row[0]
+        }
+        for fp in vdir.glob("*.vce"):
+            if fp.name not in referenced:
+                try:
+                    fp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+    except Exception:
+        pass
 
 
 def _serialize_batch_result(res: DsBatchUploadResult) -> Dict[str, Any]:
@@ -192,10 +214,9 @@ class DeployService:
             xml_bytes = encode_wise_xml(xml_text, "euc-kr")
             source_kind = "local_draft"
         else:
-            dl = self.ds.download_scenario_xml(
-                site_code, scenario_code, server_code=source_server_code, force_refresh=False
+            xml_bytes = self.studio._download_scenario_xml_live_first(
+                site_code, scenario_code, server_code=source_server_code
             )
-            xml_bytes = dl.body
             xml_text, _ = decode_wise_xml(xml_bytes)
             source_kind = f"server_{source_server_code}"
 
@@ -495,6 +516,45 @@ class DeployService:
         # Step 2: Optionally upload referenced local TTS .vce files FIRST
         voice_batch_report: Optional[Dict[str, Any]] = None
         uploaded_voice_items: List[Dict[str, Any]] = []
+        def _record_failed_scenario_deploy(stage_err: Exception) -> None:
+            fail_detail = {
+                "ds_result": None,
+                "voice_result": voice_batch_report,
+                "backup_source_server": backup_src_srv,
+                "error": str(stage_err),
+            }
+            fail_hist = DeployHistory(
+                actor=user.username,
+                role=user.role,
+                deploy_type="SCENARIO",
+                target_id=f"{site_code}-{scenario_code}",
+                target_name=meta["scenario_name"],
+                server_codes_json=json.dumps(codes),
+                backup_name=backup_name,
+                backup_xml=backup_xml_text,
+                deployed_xml_sha256=xml_sha,
+                deployed_vxml_sha256=vxml_sha,
+                oracle_synced=False,
+                readback_verified=False,
+                status="FAILED",
+                memo=(memo or "").strip()[:512],
+                detail_json=json.dumps(fail_detail, ensure_ascii=False),
+                client_ip=client_ip,
+            )
+            db.add(fail_hist)
+            db.commit()
+            write_audit_log(
+                db,
+                user=user,
+                action="SCENARIO_DEPLOY",
+                target_type="scenario",
+                target_id=f"{site_code}-{scenario_code}",
+                status="FAIL",
+                summary=f"시나리오 배포 실패 (서버 {codes}): {str(stage_err)[:220]}",
+                diff={"server_codes": codes, "backup_name": backup_name, "error": str(stage_err)},
+                client_ip=client_ip,
+            )
+
         if include_linked_voices and meta["linked_local_voices"]:
             vdir = _local_voices_dir(self.settings)
             v_items: List[DsUploadItem] = []
@@ -513,15 +573,19 @@ class DeployService:
                     )
                     uploaded_voice_items.append(lv)
             if v_items:
-                v_res = self.ds.upload_and_sync_files(
-                    files=v_items,
-                    server_codes=codes,
-                    user_id=user.username,
-                    verify_readback=True,
-                )
-                voice_batch_report = _serialize_batch_result(v_res)
-                if not v_res.all_ok:
-                    raise DsProtocolError("연결된 로컬 음성(.vce) 동기화에 실패하여 시나리오 배포를 중단했습니다.")
+                try:
+                    v_res = self.ds.upload_and_sync_files(
+                        files=v_items,
+                        server_codes=codes,
+                        user_id=user.username,
+                        verify_readback=True,
+                    )
+                    voice_batch_report = _serialize_batch_result(v_res)
+                    if not v_res.all_ok:
+                        raise DsProtocolError("연결된 로컬 음성(.vce) 동기화에 실패하여 시나리오 배포를 중단했습니다.")
+                except Exception as exc:
+                    _record_failed_scenario_deploy(exc)
+                    raise
 
         # Step 3: Upload & Sync (.xmlback + .xml + .vxml) with SHA-256 read-back verification
         upload_items.append(
@@ -545,12 +609,16 @@ class DeployService:
             )
         )
 
-        batch_res = self.ds.upload_and_sync_files(
-            files=upload_items,
-            server_codes=codes,
-            user_id=user.username,
-            verify_readback=True,
-        )
+        try:
+            batch_res = self.ds.upload_and_sync_files(
+                files=upload_items,
+                server_codes=codes,
+                user_id=user.username,
+                verify_readback=True,
+            )
+        except Exception as exc:
+            _record_failed_scenario_deploy(exc)
+            raise
         batch_dict = _serialize_batch_result(batch_res)
 
         # Step 4: Production Oracle DB metadata sync (STRICTLY requires prod server target + ADMIN + oracle_writes_active)
@@ -559,11 +627,13 @@ class DeployService:
         oracle_result: Optional[Dict[str, Any]] = None
         oracle_synced = False
         oracle_error: Optional[str] = None
+        matched_voice_folders: List[LocalVoiceFolder] = []
+        synced_local_group: Optional[LocalScenarioGroup] = None
         if batch_res.all_ok and has_prod and user.role == "ADMIN" and eff["oracle_writes_active"] and self.oracle.is_configured:
             try:
                 group_name = meta["group_name"]
-                if not group_name and meta["group_code"] > 0:
-                    lg = (
+                if meta["group_code"] > 0:
+                    synced_local_group = (
                         db.query(LocalScenarioGroup)
                         .filter(
                             LocalScenarioGroup.site_code == site_code,
@@ -571,8 +641,8 @@ class DeployService:
                         )
                         .first()
                     )
-                    if lg:
-                        group_name = lg.group_name
+                    if not group_name and synced_local_group:
+                        group_name = synced_local_group.group_name
                 oracle_result = self.oracle.record_scenario_deployment(
                     site_code=site_code,
                     scenario_code=scenario_code,
@@ -586,20 +656,46 @@ class DeployService:
                     client_ip=client_ip or "",
                 )
                 if uploaded_voice_items:
+                    used_dirs = {(lv.get("record_dir") or "").strip().strip("/").lower() for lv in uploaded_voice_items}
+                    matched_voice_folders = [
+                        lf
+                        for lf in db.query(LocalVoiceFolder).all()
+                        if (lf.record_dir or "").strip().strip("/").lower() in used_dirs
+                    ]
                     oracle_result["voices"] = self.oracle.sync_voice_metadata(
-                        folders=[], items=uploaded_voice_items, actor=user.username
+                        folders=[
+                            {
+                                "site_code": lf.site_code or site_code,
+                                "record_dir": lf.record_dir,
+                                "class_name": lf.class_name,
+                            }
+                            for lf in matched_voice_folders
+                        ],
+                        items=uploaded_voice_items,
+                        actor=user.username,
                     )
                 oracle_synced = True
             except Exception as exc:
                 oracle_error = str(exc)
 
-        # If production server(s) succeeded, mark local draft as published and clear local xml_content
-        # so subsequent opens always load live DS XML (preserving visual groups/locks/metadata).
-        if batch_res.all_ok and oracle_synced and any(c in PROD_SERVER_CODES for c in codes) and local_rec:
-            local_rec.is_local_draft = False
-            local_rec.xml_content = None
-            local_rec.updated_by = user.username
-            local_rec.updated_at = utcnow()
+        # If production server(s) succeeded, clear synced local overlays so live server is source of truth
+        cleaned_vce_needed = False
+        if batch_res.all_ok and oracle_synced and has_prod:
+            if local_rec:
+                local_rec.is_local_draft = False
+                local_rec.xml_content = None
+                local_rec.updated_by = user.username
+                local_rec.updated_at = utcnow()
+            if uploaded_voice_items:
+                ov_ids = [int(lv["id"]) for lv in uploaded_voice_items if lv.get("id") is not None]
+                if ov_ids:
+                    for ov in db.query(LocalVoiceOverride).filter(LocalVoiceOverride.id.in_(ov_ids)).all():
+                        db.delete(ov)
+                    cleaned_vce_needed = True
+            for lf in matched_voice_folders:
+                db.delete(lf)
+            if synced_local_group is not None:
+                db.delete(synced_local_group)
 
         status = "OK" if (batch_res.all_ok and batch_res.all_readback_ok and not oracle_error) else "PARTIAL"
         detail = {
@@ -630,6 +726,8 @@ class DeployService:
         db.add(hist)
         db.commit()
         db.refresh(hist)
+        if cleaned_vce_needed:
+            _cleanup_unreferenced_local_vce_files(db, self.settings)
 
         srv_labels = ", ".join(f"IVR#{'TEST' if c == 2 else c + 1}" for c in codes)
         write_audit_log(
@@ -801,15 +899,48 @@ class DeployService:
             ]
         )
 
-        batch_res = self.ds.upload_and_sync_files(
-            files=items,
-            server_codes=codes,
-            user_id=user.username,
-            verify_readback=True,
-        )
+        try:
+            batch_res = self.ds.upload_and_sync_files(
+                files=items,
+                server_codes=codes,
+                user_id=user.username,
+                verify_readback=True,
+            )
+        except Exception as exc:
+            fail_hist = DeployHistory(
+                actor=user.username,
+                role=user.role,
+                deploy_type="ROLLBACK",
+                target_id=f"{site_code}-{scenario_code}",
+                target_name=self._lookup_oracle_scenario_name(site_code, scenario_code) or f"{site_code}-{scenario_code}",
+                server_codes_json=json.dumps(codes),
+                backup_name=pre_rb_name,
+                backup_xml=pre_rb_xml_text,
+                deployed_xml_sha256=hashlib.sha256(xml_bytes).hexdigest(),
+                deployed_vxml_sha256=hashlib.sha256(vxml_bytes).hexdigest(),
+                oracle_synced=False,
+                readback_verified=False,
+                status="FAILED",
+                memo=f"복원 원본: {source_label}" + (f" · {memo}" if memo else ""),
+                detail_json=json.dumps({"restored_from": source_label, "error": str(exc)}, ensure_ascii=False),
+                client_ip=client_ip,
+            )
+            db.add(fail_hist)
+            db.commit()
+            write_audit_log(
+                db,
+                user=user,
+                action="SCENARIO_ROLLBACK",
+                target_type="scenario",
+                target_id=f"{site_code}-{scenario_code}",
+                status="FAIL",
+                summary=f"시나리오 백업 복원 실패 ({source_label}) -> 서버 {codes}: {str(exc)[:200]}",
+                client_ip=client_ip,
+            )
+            raise
         batch_dict = _serialize_batch_result(batch_res)
 
-        # Update local draft copy so editor reflects the rolled-back scenario immediately
+        # Clear local draft on prod rollback; never inject a local draft on TEST-only rollback of existing prod scenarios
         local_rec = (
             db.query(LocalScenarioRecord)
             .filter(
@@ -822,10 +953,12 @@ class DeployService:
             if batch_res.all_ok and any(c in PROD_SERVER_CODES for c in codes):
                 local_rec.is_local_draft = False
                 local_rec.xml_content = None
-            else:
+                local_rec.updated_by = user.username
+                local_rec.updated_at = utcnow()
+            elif local_rec.is_local_draft:
                 local_rec.xml_content = restored_xml_text
-            local_rec.updated_by = user.username
-            local_rec.updated_at = utcnow()
+                local_rec.updated_by = user.username
+                local_rec.updated_at = utcnow()
 
         eff = effective_deploy_state(self.settings, db)
         has_prod = any(c in PROD_SERVER_CODES for c in codes)
@@ -906,6 +1039,11 @@ class DeployService:
         overrides = db.query(LocalVoiceOverride).order_by(LocalVoiceOverride.id.asc()).all()
         vdir = _local_voices_dir(self.settings)
 
+        folder_site_by_dir = {
+            (f.record_dir or "").strip().strip("/").lower(): int(f.site_code)
+            for f in folders
+            if f.site_code is not None and int(f.site_code) > 0
+        }
         pending_folders = [
             {
                 "id": f.id,
@@ -918,15 +1056,26 @@ class DeployService:
         ]
         pending_items = []
         binary_count = 0
+        missing_site_targets: List[str] = []
+        for f in folders:
+            if not f.site_code or int(f.site_code) <= 0:
+                missing_site_targets.append(f"폴더 '{f.record_dir}'")
         for ov in overrides:
             has_bin = bool(ov.local_vce_filename and (vdir / ov.local_vce_filename).is_file())
-            if has_bin and not ov.is_deleted:
+            orig_norm = (ov.original_file_path or "").strip().replace("\\", "/").lstrip("/").lower()
+            cur_norm = (ov.file_path or "").strip().replace("\\", "/").lstrip("/").lower()
+            is_renamed_or_moved = bool(orig_norm and cur_norm and orig_norm != cur_norm)
+            needs_ds_upload = (not ov.is_deleted) and (has_bin or is_renamed_or_moved)
+            if needs_ds_upload:
                 binary_count += 1
+            eff_sc = ov.site_code or folder_site_by_dir.get((ov.record_dir or "").strip().strip("/").lower())
+            if not eff_sc or int(eff_sc) <= 0:
+                missing_site_targets.append(f"음성 '{ov.file_path}'")
             pending_items.append(
                 {
                     "id": ov.id,
                     "original_file_path": ov.original_file_path,
-                    "site_code": ov.site_code,
+                    "site_code": eff_sc,
                     "site_name": ov.site_name,
                     "record_file_code": ov.record_file_code,
                     "record_dir": ov.record_dir,
@@ -934,6 +1083,7 @@ class DeployService:
                     "file_path": ov.file_path,
                     "script_text": ov.script_text,
                     "has_audio_binary": has_bin,
+                    "needs_ds_copy": (not ov.is_deleted) and (not has_bin) and is_renamed_or_moved,
                     "audio_bytes": (vdir / ov.local_vce_filename).stat().st_size if has_bin and ov.local_vce_filename else 0,
                     "is_local_only": ov.is_local_only,
                     "is_deleted": ov.is_deleted,
@@ -962,6 +1112,10 @@ class DeployService:
             block_reasons.append("Oracle DB 연결 정보가 설정되지 않았습니다.")
         if needs_prod_oracle and user.role != "ADMIN":
             block_reasons.append("운영 서버 및 Oracle 음성 메타데이터 반영은 ADMIN 권한만 실행할 수 있습니다.")
+        if needs_prod_oracle and missing_site_targets:
+            block_reasons.append(
+                f"사이트(site_code)가 지정되지 않아 Oracle에 반영할 수 없습니다: {', '.join(missing_site_targets[:3])}"
+            )
 
         dev_map = {int(s["device_code"]): s for s in cfg["servers"]}
         for sc in codes:
@@ -1007,13 +1161,18 @@ class DeployService:
         if not folders and not overrides:
             raise DeployValidationError("반영할 로컬 음성 변경사항이 없습니다.")
 
+        folder_site_by_dir = {
+            (f.record_dir or "").strip().strip("/").lower(): int(f.site_code)
+            for f in folders
+            if f.site_code is not None and int(f.site_code) > 0
+        }
         vdir = _local_voices_dir(self.settings)
         ds_items: List[DsUploadItem] = []
         for ov in overrides:
-            if ov.is_deleted or not ov.local_vce_filename:
+            if ov.is_deleted:
                 continue
-            vpath = vdir / ov.local_vce_filename
-            if vpath.is_file():
+            vpath = (vdir / ov.local_vce_filename) if ov.local_vce_filename else None
+            if vpath is not None and vpath.is_file():
                 ds_items.append(
                     DsUploadItem(
                         server_path=ov.record_dir,
@@ -1024,6 +1183,28 @@ class DeployService:
                         verify_readback=True,
                     )
                 )
+            else:
+                # Rename/move without re-uploading audio: copy existing .vce bytes from DS original path
+                orig_norm = (ov.original_file_path or "").strip().replace("\\", "/").lstrip("/")
+                cur_norm = (ov.file_path or "").strip().replace("\\", "/").lstrip("/")
+                if orig_norm and cur_norm and orig_norm.lower() != cur_norm.lower():
+                    orig_dir, orig_fn = orig_norm.rsplit("/", 1) if "/" in orig_norm else ("sound", orig_norm)
+                    try:
+                        orig_dl = self.ds.download_voice_vce(orig_dir, orig_fn, force_refresh=True)
+                    except Exception as exc:
+                        raise DeployValidationError(
+                            f"이름/폴더가 변경된 음성({orig_norm} → {cur_norm})의 원본 .vce를 DS에서 가져오지 못했습니다: {exc}"
+                        ) from exc
+                    ds_items.append(
+                        DsUploadItem(
+                            server_path=ov.record_dir,
+                            file_name=ov.file_name,
+                            body=orig_dl.body,
+                            file_type=FILE_TYPE_BINARY,
+                            scenario_code=0,
+                            verify_readback=True,
+                        )
+                    )
 
         has_prod = any(c in PROD_SERVER_CODES for c in codes)
         metadata_only = (len(ds_items) == 0)
@@ -1044,17 +1225,61 @@ class DeployService:
         if metadata_only and not self.oracle.is_configured:
             raise DeployValidationError("Oracle DB 연결 정보가 설정되지 않아 메타데이터를 반영할 수 없습니다.")
 
+        # Validate site_code before mutating DS/Oracle so metadata is never silently dropped
+        if needs_prod_oracle:
+            missing_sites: List[str] = []
+            for f in folders:
+                if not f.site_code or int(f.site_code) <= 0:
+                    missing_sites.append(f"폴더 '{f.record_dir}'")
+            for ov in overrides:
+                eff_sc = ov.site_code or folder_site_by_dir.get((ov.record_dir or "").strip().strip("/").lower())
+                if not eff_sc or int(eff_sc) <= 0:
+                    missing_sites.append(f"음성 '{ov.file_path}'")
+            if missing_sites:
+                raise DeployValidationError(
+                    f"사이트(site_code)가 지정되지 않아 Oracle 반영을 중단했습니다: {', '.join(missing_sites[:3])}"
+                )
+
         ds_report: Optional[Dict[str, Any]] = None
         readback_ok = True
         if ds_items:
             self.ds._assert_deploy_allowed(codes)
-            res = self.ds.upload_and_sync_files(
-                files=ds_items, server_codes=codes, user_id=user.username, verify_readback=True
-            )
-            ds_report = _serialize_batch_result(res)
-            readback_ok = res.all_readback_ok
-            if not res.all_ok:
-                raise DsProtocolError("일부 .vce 음성 파일의 DS 동기화에 실패했습니다.")
+            try:
+                res = self.ds.upload_and_sync_files(
+                    files=ds_items, server_codes=codes, user_id=user.username, verify_readback=True
+                )
+                ds_report = _serialize_batch_result(res)
+                readback_ok = res.all_readback_ok
+                if not res.all_ok:
+                    raise DsProtocolError("일부 .vce 음성 파일의 DS 동기화에 실패했습니다.")
+            except Exception as exc:
+                fail_hist = DeployHistory(
+                    actor=user.username,
+                    role=user.role,
+                    deploy_type="VOICE",
+                    target_id="voices",
+                    target_name=f"음성 {len(overrides)}건 · 폴더 {len(folders)}건",
+                    server_codes_json=json.dumps(codes),
+                    oracle_synced=False,
+                    readback_verified=False,
+                    status="FAILED",
+                    memo=(memo or "").strip()[:512],
+                    detail_json=json.dumps({"ds_result": ds_report, "error": str(exc)}, ensure_ascii=False),
+                    client_ip=client_ip,
+                )
+                db.add(fail_hist)
+                db.commit()
+                write_audit_log(
+                    db,
+                    user=user,
+                    action="VOICE_SERVER_SYNC",
+                    target_type="voice",
+                    target_id="voices",
+                    status="FAIL",
+                    summary=f"음성 서버 반영 실패 (서버 {codes}): {str(exc)[:200]}",
+                    client_ip=client_ip,
+                )
+                raise
 
         oracle_res: Optional[Dict[str, Any]] = None
         oracle_synced = False
@@ -1068,7 +1293,8 @@ class DeployService:
                     ],
                     items=[
                         {
-                            "site_code": ov.site_code,
+                            "site_code": ov.site_code
+                            or folder_site_by_dir.get((ov.record_dir or "").strip().strip("/").lower()),
                             "record_file_code": ov.record_file_code,
                             "record_dir": ov.record_dir,
                             "file_name": ov.file_name,
@@ -1113,6 +1339,8 @@ class DeployService:
         db.add(hist)
         db.commit()
         db.refresh(hist)
+        if cleared_local:
+            _cleanup_unreferenced_local_vce_files(db, self.settings)
 
         write_audit_log(
             db,
@@ -1306,7 +1534,7 @@ class DeployService:
             out.append(
                 {
                     "id": r.id,
-                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                    "created_at": iso_utc(r.created_at),
                     "actor": r.actor,
                     "role": r.role,
                     "deploy_type": r.deploy_type,

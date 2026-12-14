@@ -212,6 +212,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   const [dnDraft, setDnDraft] = useState(node.transfer_info?.dn || '');
   const [acdDraft, setAcdDraft] = useState(node.transfer_info?.acd || '');
   const [linkFileDraft, setLinkFileDraft] = useState(node.link_scenario || '');
+  const [linkCompFileDraft, setLinkCompFileDraft] = useState(node.link_component?.scenario_file || '');
+  const [linkCompIdxDraft, setLinkCompIdxDraft] = useState(node.link_component?.component_index || '');
   const [varNameDraft, setVarNameDraft] = useState(
     node.properties.INPUTDTMF?.VarName || node.properties.FLOWDTMF?.VarName || ''
   );
@@ -232,6 +234,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     setDnDraft(node.transfer_info?.dn || '');
     setAcdDraft(node.transfer_info?.acd || '');
     setLinkFileDraft(node.link_scenario || '');
+    setLinkCompFileDraft(node.link_component?.scenario_file || '');
+    setLinkCompIdxDraft(node.link_component?.component_index || '');
     setVarNameDraft(node.properties.INPUTDTMF?.VarName || node.properties.FLOWDTMF?.VarName || '');
     setVarLenDraft(node.properties.INPUTDTMF?.VarLength || '');
     setEndDigitsDraft(node.properties.INPUTDTMF?.EndDigits || '');
@@ -241,9 +245,12 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     setSvcNameDraft(node.common.itemservicename || '');
   }, [node]);
 
-  const commit = (mutator: (draft: ScenarioNodeDto) => void, label?: string) => {
+  const commit = (mutator: (draft: ScenarioNodeDto) => void, label?: string, keepRawOverride = false) => {
     if (readOnly) return;
     const next = cloneNode(node);
+    if (!keepRawOverride) {
+      delete next.raw_xml_override;
+    }
     mutator(next);
     onUpdateNode(node.key, next, label);
   };
@@ -1017,12 +1024,16 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 className="studio-input mono"
                 style={{ width: '100%' }}
                 disabled={readOnly}
-                defaultValue={node.link_component?.scenario_file || ''}
-                onBlur={(e) =>
-                  commit((d) => {
-                    d.link_component = { ...(d.link_component || {}), scenario_file: e.target.value.trim() };
-                  }, `[${node.key}] 컴포넌트 대상 수정`)
-                }
+                value={linkCompFileDraft}
+                onChange={(e) => setLinkCompFileDraft(e.target.value)}
+                onBlur={() => {
+                  const trimmed = linkCompFileDraft.trim();
+                  if (trimmed !== (node.link_component?.scenario_file || '')) {
+                    commit((d) => {
+                      d.link_component = { ...(d.link_component || {}), scenario_file: trimmed };
+                    }, `[${node.key}] 컴포넌트 대상 수정`);
+                  }
+                }}
                 placeholder="2-8.vxml"
               />
             </div>
@@ -1035,12 +1046,16 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 className="studio-input mono"
                 style={{ width: '100%' }}
                 disabled={readOnly}
-                defaultValue={node.link_component?.component_index || ''}
-                onBlur={(e) =>
-                  commit((d) => {
-                    d.link_component = { ...(d.link_component || {}), component_index: e.target.value.trim() };
-                  }, `[${node.key}] 컴포넌트 인덱스 수정`)
-                }
+                value={linkCompIdxDraft}
+                onChange={(e) => setLinkCompIdxDraft(e.target.value)}
+                onBlur={() => {
+                  const trimmed = linkCompIdxDraft.trim();
+                  if (trimmed !== (node.link_component?.component_index || '')) {
+                    commit((d) => {
+                      d.link_component = { ...(d.link_component || {}), component_index: trimmed };
+                    }, `[${node.key}] 컴포넌트 인덱스 수정`);
+                  }
+                }}
                 placeholder="12"
               />
             </div>
@@ -1454,9 +1469,13 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     type="button"
                     className="studio-btn is-sm"
                     onClick={() =>
-                      commit((d) => {
-                        d.raw_xml_override = rawOverrideDraft;
-                      }, `[${node.key}] Raw XML 직접 적용`)
+                      commit(
+                        (d) => {
+                          d.raw_xml_override = rawOverrideDraft;
+                        },
+                        `[${node.key}] Raw XML 직접 적용`,
+                        true
+                      )
                     }
                   >
                     Raw XML 적용

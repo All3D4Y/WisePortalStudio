@@ -238,9 +238,13 @@ def compile_node_form(
     memory = "true" if node.common.get("itemLocationMemory") == "1" else "false"
     lines: List[str] = [f'  <form id="{_xml_attr(node.key)}" memory="{memory}">']
 
-    # Optional XML comment from memo
+    # Optional XML comment from memo (XML 1.0 forbids '--' anywhere and trailing '-' before '-->')
     if node.memo:
-        safe_memo = node.memo.replace("--", "- -")
+        safe_memo = node.memo
+        while "--" in safe_memo:
+            safe_memo = safe_memo.replace("--", "- -")
+        if safe_memo.endswith("-"):
+            safe_memo = f"{safe_memo} "
         lines.append(f"    <!--{safe_memo}-->")
 
     # Universal Deotis <servicecode ... /> tag whenever COMMON/itemservicecode is set

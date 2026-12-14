@@ -111,6 +111,8 @@ class DsBatchUploadResult:
 
     @property
     def all_readback_ok(self) -> bool:
+        if not self.all_ok:
+            return False
         return all(
             (all(f.readback_verified.values()) if f.readback_verified else True)
             for f in self.files
@@ -450,8 +452,8 @@ class DsClient:
                 raise DsProtocolError(
                     f"Frame 2 file_body length mismatch: header={file_body_len}, actual={len(file_body)}"
                 )
-        except Exception:
-            # Graceful fallback to expired cache ONLY on non-forced TTL refresh failures
+        except (OSError, TimeoutError):
+            # Graceful fallback to expired cache ONLY on transient network/socket errors (NOT DsProtocolError!)
             if use_cache and not force_refresh and cache_exists:
                 data = cache_path.read_bytes()
                 return DsDownloadResult(

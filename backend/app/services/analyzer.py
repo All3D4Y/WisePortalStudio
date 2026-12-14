@@ -24,6 +24,7 @@ from app.db.local_db import (
     LocalVoiceOverride,
     ScanReport,
     SessionLocal,
+    iso_utc,
     utcnow,
 )
 from app.db.oracle_repo import OracleReadOnlyRepository, oracle_repo
@@ -297,11 +298,33 @@ class ScenarioStudioService:
         known_vars = vars_by_site.get(site_code) if vars_by_site else None
         return (uui_resolver if uui_lookup else None), (packet_resolver if pkt_lookup else None), known_vars
 
+    def _download_scenario_xml_live_first(
+        self,
+        site_code: int,
+        scenario_code: int,
+        server_code: Optional[int] = None,
+    ) -> bytes:
+        """Fetch live scenario XML from DS, falling back to disk cache only on transient network errors."""
+        srv = self.settings.ds_default_server_code if server_code is None else server_code
+        xml_cache_path = self.ds._cache_file_path(
+            "scenarios", self.settings.ds_download_path, f"{site_code}-{scenario_code}.xml", srv
+        )
+        prev_bytes = xml_cache_path.read_bytes() if xml_cache_path.is_file() else None
+        try:
+            return self.ds.download_scenario_xml(
+                site_code, scenario_code, server_code=srv, force_refresh=True
+            ).body
+        except (OSError, TimeoutError):
+            if prev_bytes is not None:
+                return prev_bytes
+            raise
+
     def load_scenario(
         self,
         site_code: int,
         scenario_code: int,
         force_refresh: bool = False,
+        ignore_draft: bool = False,
         server_code: Optional[int] = None,
         db: Optional[Session] = None,
     ) -> Dict[str, Any]:
@@ -319,7 +342,12 @@ class ScenarioStudioService:
         if force_refresh:
             self.oracle.clear_cache()
 
-        from_local_draft = bool(local_rec and local_rec.xml_content and (local_rec.is_local_draft or not force_refresh))
+        from_local_draft = bool(
+            local_rec
+            and local_rec.xml_content
+            and not ignore_draft
+            and (local_rec.is_local_draft or not force_refresh)
+        )
         xml_body: bytes
         from_cache = True
         vxml_res = None
@@ -606,13 +634,20 @@ class ScenarioStudioService:
             )
 
         vxml_bytes: Optional[bytes] = None
-        if local_rec and local_rec.is_local_draft and local_rec.xml_content:
+        if local_rec and local_rec.xml_content:
             orig_xml_bytes = encode_wise_xml(local_rec.xml_content, "euc-kr")
+            if not local_rec.is_local_draft:
+                try:
+                    vxml_res = self.ds.download_scenario_vxml(
+                        site_code, scenario_code, server_code=server_code, force_refresh=False
+                    )
+                    vxml_bytes = vxml_res.body
+                except Exception:
+                    vxml_bytes = None
         else:
-            xml_res = self.ds.download_scenario_xml(
-                site_code, scenario_code, server_code=server_code, force_refresh=False
+            orig_xml_bytes = self._download_scenario_xml_live_first(
+                site_code, scenario_code, server_code=server_code
             )
-            orig_xml_bytes = xml_res.body
             try:
                 vxml_res = self.ds.download_scenario_vxml(
                     site_code, scenario_code, server_code=server_code, force_refresh=False
@@ -715,9 +750,9 @@ class ScenarioStudioService:
         if src_local and src_local.xml_content:
             src_bytes = encode_wise_xml(src_local.xml_content, "euc-kr")
         else:
-            src_bytes = self.ds.download_scenario_xml(
-                source_site_code, source_scenario_code, server_code=server_code, force_refresh=False
-            ).body
+            src_bytes = self._download_scenario_xml_live_first(
+                source_site_code, source_scenario_code, server_code=server_code
+            )
         return self.create_local_scenario(
             db=db,
             site_code=target_site_code,
@@ -831,9 +866,9 @@ class ScenarioStudioService:
         if rec and rec.xml_content:
             base_bytes = encode_wise_xml(rec.xml_content, "euc-kr")
         else:
-            base_bytes = self.ds.download_scenario_xml(
-                site_code, scenario_code, server_code=server_code, force_refresh=False
-            ).body
+            base_bytes = self._download_scenario_xml_live_first(
+                site_code, scenario_code, server_code=server_code
+            )
 
         _, new_xml_text = apply_graph_edits_to_xml(base_bytes, edited_graph)
         locked_json = json.dumps([str(k) for k in (locked_node_keys or [])], ensure_ascii=False)
@@ -894,6 +929,9 @@ class ScenarioStudioService:
 
         existing_codes: Set[int] = set()
         if self.oracle.is_configured:
+            for grp_row in self.oracle.get_scenario_groups():
+                if int(grp_row.get("site_code") or 0) == site_code:
+                    existing_codes.add(int(grp_row.get("scenario_group_code") or 0))
             for row in self.oracle.get_scenarios():
                 if int(row.get("site_code") or 0) == site_code:
                     existing_codes.add(int(row.get("scenario_group_code") or 0))
@@ -1361,7 +1399,7 @@ class ScenarioStudioService:
                     "is_locally_modified": True,
                     "has_local_audio": bool(ov.local_vce_filename),
                     "updated_by": ov.updated_by,
-                    "updated_at": ov.updated_at.isoformat() if ov.updated_at else None,
+                    "updated_at": iso_utc(ov.updated_at),
                 }
             items.append(it)
 
@@ -1378,7 +1416,7 @@ class ScenarioStudioService:
                     "site_code": ov.site_code,
                     "site_name": ov.site_name or (f"Site {ov.site_code}" if ov.site_code is not None else "로컬"),
                     "record_file_code": ov.record_file_code,
-                    "original_file_path": fpath,
+                    "original_file_path": ov.original_file_path or fpath,
                     "file_path": fpath,
                     "record_dir": rdir,
                     "file_name": fname,
@@ -1390,7 +1428,7 @@ class ScenarioStudioService:
                     "is_locally_modified": True,
                     "has_local_audio": bool(ov.local_vce_filename),
                     "updated_by": ov.updated_by,
-                    "updated_at": ov.updated_at.isoformat() if ov.updated_at else None,
+                    "updated_at": iso_utc(ov.updated_at),
                 }
             )
 
@@ -1474,6 +1512,9 @@ class ScenarioStudioService:
         """
         targets: List[Tuple[int, int, str]] = []
         source_mode = "ds-cache"
+
+        if not force_refresh and self.oracle.is_configured:
+            self.sync_stale_cached_scenarios(force=True)
 
         if self.oracle.is_configured:
             try:

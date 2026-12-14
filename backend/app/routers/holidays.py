@@ -137,11 +137,12 @@ def holiday_matrix(
         sc = int(ov.site_code)
         if not d or sc <= 0 or (valid_site_set and sc not in valid_site_set):
             continue
-        local_change_count += 1
         if ov.is_deleted:
-            if d in by_date:
+            if d in by_date and str(sc) in by_date[d]["cells"]:
                 by_date[d]["cells"].pop(str(sc), None)
+                local_change_count += 1
         else:
+            local_change_count += 1
             entry = by_date.setdefault(
                 d,
                 {
@@ -208,7 +209,22 @@ def upsert_local_holiday_cell(
         )
         .first()
     )
-    if not row:
+    exists_in_oracle = True
+    if payload.delete and oracle_repo.is_configured:
+        try:
+            _, live_rows = oracle_repo.get_holidays(year=ymd[:4])
+            exists_in_oracle = any(
+                int(r.get("site_code") or 0) == payload.site_code and str(r.get("holiday_date") or "").strip() == ymd
+                for r in live_rows
+            )
+        except Exception:
+            exists_in_oracle = True
+
+    if payload.delete and not exists_in_oracle:
+        # Local-only holiday that does not exist in Oracle -> remove row directly (no phantom badge!)
+        if row is not None:
+            db.delete(row)
+    elif not row:
         row = LocalHolidayOverride(
             site_code=payload.site_code,
             holiday_date=ymd,

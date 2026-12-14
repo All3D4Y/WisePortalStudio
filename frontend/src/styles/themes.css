@@ -3,11 +3,18 @@
 @tailwind utilities;
 
 /* ==================== Shared Derived Semantic Tokens ==================== */
+[data-color-mode='light'] {
+  color-scheme: light;
+}
+[data-color-mode='dark'] {
+  color-scheme: dark;
+}
 [data-theme] {
   --studio-sub-header-height: 62px;
   --ok: var(--ok-fg);
   --warn: var(--warn-fg);
   --err: var(--err-fg);
+  --border-strong: color-mix(in srgb, var(--border) 58%, var(--muted));
   --primary-2: color-mix(in srgb, var(--primary) 78%, var(--oxe));
   --hero-grad: linear-gradient(
     125deg,
@@ -216,7 +223,7 @@
   --border: #2a433a;
   --primary: #10b981;
   --primary-2: #34d399;
-  --primary-fg: #ffffff;
+  --primary-fg: #032217;
   --oxe: #2dd4bf;
   --oxe-fg: #072621;
   --chip-bg: #163b2f;
@@ -1229,6 +1236,11 @@ input[type='radio'] {
 .pill-chip {
   background: var(--chip-bg);
   color: var(--chip-fg);
+}
+.pill-info {
+  background: color-mix(in srgb, var(--primary) 13%, var(--surface));
+  color: var(--chip-fg);
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
 }
 .pill-ok {
   background: var(--ok-bg);

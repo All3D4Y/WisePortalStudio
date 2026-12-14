@@ -262,7 +262,7 @@ export const PresetManagerModal: React.FC<PresetManagerModalProps> = ({
     setNodesDraft(JSON.parse(JSON.stringify(selected.nodes || [])));
     setEdgesDraft(JSON.parse(JSON.stringify(selected.edges || [])));
     setMsg(null);
-  }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selected?.id, selected?.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSave = async () => {
     if (!selected) return;
@@ -648,8 +648,13 @@ export const PresetManagerModal: React.FC<PresetManagerModalProps> = ({
           onPlayVoice={onPlayVoice}
           onSaved={async (saved) => {
             setVisualEditorTarget(null);
-            await onRefresh();
             setSelectedId(saved.id);
+            setNameDraft(saved.name);
+            setCatDraft(saved.category || '사용자 정의');
+            setDescDraft(saved.description || '');
+            setNodesDraft(JSON.parse(JSON.stringify(saved.nodes || [])));
+            setEdgesDraft(JSON.parse(JSON.stringify(saved.edges || [])));
+            await onRefresh();
             setMsg({ tone: 'ok', text: `프리셋 "${saved.name}" 저장 완료` });
           }}
           onClose={() => setVisualEditorTarget(null)}

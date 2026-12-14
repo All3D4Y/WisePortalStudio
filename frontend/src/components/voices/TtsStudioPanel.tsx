@@ -90,10 +90,15 @@ function formatAudioTime(sec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export const TtsStudioPanel: React.FC = () => {
+interface TtsStudioPanelProps {
+  isActive?: boolean;
+}
+
+export const TtsStudioPanel: React.FC<TtsStudioPanelProps> = ({ isActive = true }) => {
   const toast = useToast();
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
+  const canEdit = user?.role === 'ADMIN' || user?.role === 'EDITOR';
 
   const [status, setStatus] = useState<TtsStatusDto | null>(null);
   const [voices, setVoices] = useState<TtsVoiceItemDto[]>([]);
@@ -124,6 +129,7 @@ export const TtsStudioPanel: React.FC = () => {
 
   // Latest synthesis result & unified docked player state
   const [result, setResult] = useState<TtsSynthesizeResponse | null>(null);
+  const [synthesizedText, setSynthesizedText] = useState<string>('');
   const [activeTrack, setActiveTrack] = useState<ActivePlayerTrack | null>(null);
   const [previewFmt, setPreviewFmt] = useState<'ivr' | 'orig'>('ivr');
   const [clipTitle, setClipTitle] = useState('');
@@ -142,6 +148,7 @@ export const TtsStudioPanel: React.FC = () => {
   const [duration, setDuration] = useState(0);
 
   const playTrackExplicitly = useCallback((url: string) => {
+    window.dispatchEvent(new CustomEvent('wise-audio-stop', { detail: { except: 'tts' } }));
     audioRetriedAuthRef.current = false;
     const el = previewAudioRef.current;
     if (!el) {
@@ -153,10 +160,30 @@ export const TtsStudioPanel: React.FC = () => {
     el.src = url;
     el.currentTime = 0;
     setCurrentTime(0);
+    setDuration(0);
     el.load();
     el.play().catch(() => {
       setIsPlaying(false);
     });
+  }, []);
+
+  // Pause hidden TTS audio when navigating away from TTS tab or when another player starts
+  useEffect(() => {
+    if (!isActive && previewAudioRef.current && !previewAudioRef.current.paused) {
+      previewAudioRef.current.pause();
+    }
+  }, [isActive]);
+
+  useEffect(() => {
+    const onStopOthers = (ev: Event) => {
+      const except = (ev as CustomEvent<{ except?: string }>).detail?.except;
+      if (except === 'tts') return;
+      if (previewAudioRef.current && !previewAudioRef.current.paused) {
+        previewAudioRef.current.pause();
+      }
+    };
+    window.addEventListener('wise-audio-stop', onStopOthers);
+    return () => window.removeEventListener('wise-audio-stop', onStopOthers);
   }, []);
 
   const handleDownloadTts = useCallback(
@@ -199,6 +226,7 @@ export const TtsStudioPanel: React.FC = () => {
     const el = previewAudioRef.current;
     if (!el || !activeTrack) return;
     if (el.paused) {
+      window.dispatchEvent(new CustomEvent('wise-audio-stop', { detail: { except: 'tts' } }));
       if (el.ended || (duration > 0 && el.currentTime >= duration - 0.05)) {
         el.currentTime = 0;
         setCurrentTime(0);
@@ -212,6 +240,7 @@ export const TtsStudioPanel: React.FC = () => {
   const handleRestartTrack = () => {
     const el = previewAudioRef.current;
     if (!el || !activeTrack) return;
+    window.dispatchEvent(new CustomEvent('wise-audio-stop', { detail: { except: 'tts' } }));
     el.currentTime = 0;
     setCurrentTime(0);
     el.play().catch(() => setIsPlaying(false));
@@ -357,6 +386,10 @@ export const TtsStudioPanel: React.FC = () => {
   };
 
   const handleSynthesize = async () => {
+    if (!canEdit) {
+      toast.push('warn', '조회 전용 계정은 TTS 음성을 생성할 수 없습니다.');
+      return;
+    }
     const cleaned = scriptText.trim();
     if (!cleaned) {
       toast.push('warn', '합성할 멘트 내용을 입력하세요.');
@@ -373,6 +406,7 @@ export const TtsStudioPanel: React.FC = () => {
       });
       const url = buildTtsAudioUrl(res.cache_key, 'ivr');
       setResult(res);
+      setSynthesizedText(cleaned);
       setPreviewFmt('ivr');
       setSaveClipFormOpen(false);
       setActiveTrack({
@@ -415,14 +449,15 @@ export const TtsStudioPanel: React.FC = () => {
   };
 
   const handleSaveClip = async () => {
-    if (!result) return;
+    if (!result || !canEdit) return;
     setSavingClip(true);
     try {
+      const matchedScript = (synthesizedText || scriptText).trim();
       const saved = await api.saveTtsClip({
         title:
           clipTitle.trim() ||
-          `${result.voice_name.replace('ko-KR-', '')} · ${scriptText.trim().replace(/<[^>]+>/g, '').slice(0, 22)}`,
-        script_text: scriptText.trim(),
+          `${result.voice_name.replace('ko-KR-', '')} · ${matchedScript.replace(/<[^>]+>/g, '').slice(0, 22)}`,
+        script_text: matchedScript,
         voice_name: result.voice_name,
         speaking_rate: result.speaking_rate,
         pitch: result.pitch,
@@ -838,11 +873,12 @@ export const TtsStudioPanel: React.FC = () => {
               type="button"
               className="studio-btn is-primary"
               style={{ width: '100%', height: 40, fontSize: 13.5, fontWeight: 700 }}
-              disabled={!status?.ready || synthesizing || !scriptText.trim()}
+              disabled={!canEdit || !status?.ready || synthesizing || !scriptText.trim()}
+              title={!canEdit ? '조회 전용 계정은 TTS 합성을 실행할 수 없습니다.' : undefined}
               onClick={handleSynthesize}
             >
               <Sparkles size={14} />
-              {synthesizing ? '생성 중...' : '음성 생성 · 미리듣기'}
+              {!canEdit ? '조회 전용 계정 (TTS 생성 불가)' : synthesizing ? '생성 중...' : '음성 생성 · 미리듣기'}
             </button>
 
             {/* Merged Collapsible Voice & Audio Options */}
@@ -981,7 +1017,7 @@ export const TtsStudioPanel: React.FC = () => {
                   gap: 9,
                 }}
               >
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: `repeat(${canEdit ? 3 : 2}, minmax(0, 1fr))`, gap: 8 }}>
                   <button
                     type="button"
                     className="studio-btn"
@@ -1002,18 +1038,20 @@ export const TtsStudioPanel: React.FC = () => {
                     <Download size={13} />
                     .wav 다운로드
                   </button>
-                  <button
-                    type="button"
-                    className={`studio-btn ${saveClipFormOpen ? 'is-primary' : ''}`}
-                    style={{ height: 34, justifyContent: 'center', fontWeight: 600 }}
-                    onClick={() => setSaveClipFormOpen((v) => !v)}
-                  >
-                    <BookmarkPlus size={13} />
-                    비교 클립 저장
-                  </button>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className={`studio-btn ${saveClipFormOpen ? 'is-primary' : ''}`}
+                      style={{ height: 34, justifyContent: 'center', fontWeight: 600 }}
+                      onClick={() => setSaveClipFormOpen((v) => !v)}
+                    >
+                      <BookmarkPlus size={13} />
+                      비교 클립 저장
+                    </button>
+                  )}
                 </div>
 
-                {saveClipFormOpen && (
+                {canEdit && saveClipFormOpen && (
                   <div
                     style={{
                       padding: '10px 12px',
@@ -1093,7 +1131,10 @@ export const TtsStudioPanel: React.FC = () => {
             else if (activeTrack?.durationSec) setDuration(activeTrack.durationSec);
           }}
           onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-          onPlay={() => setIsPlaying(true)}
+          onPlay={() => {
+            window.dispatchEvent(new CustomEvent('wise-audio-stop', { detail: { except: 'tts' } }));
+            setIsPlaying(true);
+          }}
           onPause={() => setIsPlaying(false)}
           onEnded={() => setIsPlaying(false)}
           onError={handlePreviewAudioError}
@@ -1361,15 +1402,17 @@ export const TtsStudioPanel: React.FC = () => {
                         >
                           <Download size={12} />
                         </button>
-                        <button
-                          type="button"
-                          className="studio-btn is-sm is-icon"
-                          style={{ width: 26, height: 26, color: 'var(--err-fg)' }}
-                          title="클립 삭제"
-                          onClick={() => handleDeleteClip(c.id)}
-                        >
-                          <Trash2 size={12} />
-                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            className="studio-btn is-sm is-icon"
+                            style={{ width: 26, height: 26, color: 'var(--err-fg)' }}
+                            title="클립 삭제"
+                            onClick={() => handleDeleteClip(c.id)}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
                       </div>
                     );
                   })}

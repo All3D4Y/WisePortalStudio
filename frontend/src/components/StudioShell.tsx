@@ -93,6 +93,7 @@ export const StudioShell: React.FC = () => {
   const [status, setStatus] = useState<SystemStatusDto | null>(null);
   const [togglingTestMode, setTogglingTestMode] = useState(false);
   const [audioTrack, setAudioTrack] = useState<ActiveAudioTrack | null>(null);
+  const playNonceRef = useRef(0);
   const [jumpTarget, setJumpTarget] = useState<{
     siteCode: number;
     scenarioCode: number;
@@ -114,6 +115,9 @@ export const StudioShell: React.FC = () => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.isComposing) return;
+      // Let active variable picker/autocomplete popovers or self-managed numeric inputs consume Escape first
+      if (document.querySelector('[data-var-picker-portal="true"]')) return;
+      if ((e.target as HTMLElement | null)?.dataset?.escSelf === 'true') return;
       const backdrops = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop')).filter((el) => {
         const rect = el.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0;
@@ -156,7 +160,8 @@ export const StudioShell: React.FC = () => {
   }, [accountMenuOpen]);
 
   const handlePlayVoice = (filePath: string, scriptText?: string | null, recordCode?: number | null) => {
-    setAudioTrack({ filePath, scriptText, recordCode });
+    playNonceRef.current += 1;
+    setAudioTrack({ filePath, scriptText, recordCode, playNonce: playNonceRef.current });
   };
 
   const switchTab = (tab: NavTabId) => {
@@ -467,6 +472,7 @@ export const StudioShell: React.FC = () => {
             <div style={{ display: activeTab === 'scenarios' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%' }}>
               <ScenariosPage
                 key={tabResetKeys.scenarios || 0}
+                isActive={activeTab === 'scenarios'}
                 requestedTarget={jumpTarget}
                 activeAudioPath={audioTrack?.filePath ?? null}
                 onConsumeTarget={() => setJumpTarget(null)}
@@ -478,6 +484,7 @@ export const StudioShell: React.FC = () => {
             <div style={{ display: activeTab === 'voices' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%' }}>
               <VoicesPage
                 key={tabResetKeys.voices || 0}
+                isActive={activeTab === 'voices'}
                 activeAudioPath={audioTrack?.filePath ?? null}
                 onPlayVoice={handlePlayVoice}
                 onOpenScenarioNode={handleJumpToScenario}
@@ -594,7 +601,7 @@ export const StudioShell: React.FC = () => {
                                   padding: 0,
                                   flexShrink: 0,
                                   cursor: togglingTestMode ? 'wait' : 'pointer',
-                                  background: status.deploy.test_mode ? 'var(--primary)' : 'var(--border-strong, #cbd5e1)',
+                                  background: status.deploy.test_mode ? 'var(--primary)' : 'var(--border-strong)',
                                   transition: 'background 160ms ease',
                                 }}
                               >

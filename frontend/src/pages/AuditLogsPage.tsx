@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, RefreshCw, Search, X } from 'lucide-react';
-import { api, getAccessToken } from '../api/client';
+import { api, downloadAuthenticatedFile } from '../api/client';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { TablePagination } from '../components/TablePagination';
 import { useToast } from '../components/Toast';
@@ -98,22 +98,11 @@ export const AuditLogsPage: React.FC = () => {
 
   const exportCsv = async () => {
     try {
-      const token = getAccessToken();
       const qs = new URLSearchParams();
-      if (keyword) qs.set('keyword', keyword);
+      if (appliedKeyword) qs.set('keyword', appliedKeyword);
       if (action) qs.set('action', action);
       if (statusFilter) qs.set('status', statusFilter);
-      const res = await fetch(`/api/audit/export.csv?${qs.toString()}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'wise_ivr_audit_logs.csv';
-      a.click();
-      URL.revokeObjectURL(url);
+      await downloadAuthenticatedFile(`/api/audit/export.csv?${qs.toString()}`, 'wise_ivr_audit_logs.csv');
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : 'CSV 내보내기 실패');
     }

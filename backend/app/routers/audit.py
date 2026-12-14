@@ -11,7 +11,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user
-from app.db.local_db import AuditLog, User, get_db
+from app.db.local_db import AuditLog, User, get_db, iso_utc
 
 router = APIRouter(prefix="/api/audit", tags=["audit"])
 
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api/audit", tags=["audit"])
 def _row_dto(r: AuditLog) -> dict:
     return {
         "id": r.id,
-        "created_at": r.created_at.isoformat() if r.created_at else None,
+        "created_at": iso_utc(r.created_at),
         "username": r.username,
         "role": r.role,
         "action": r.action,
@@ -102,7 +102,7 @@ def export_audit_csv(
     for r in rows:
         writer.writerow([
             r.id,
-            r.created_at.isoformat() if r.created_at else "",
+            iso_utc(r.created_at) or "",
             r.username,
             r.role,
             r.action,

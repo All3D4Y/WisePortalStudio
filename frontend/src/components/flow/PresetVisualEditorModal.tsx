@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Background,
   BackgroundVariant,
@@ -420,8 +421,15 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
   const selectedOutgoing =
     graph && selectedNodeKey ? graph.edges.filter((e) => e.source === selectedNodeKey) : [];
 
-  return (
-    <div className="modal-backdrop" style={{ zIndex: 1050 }} onClick={onClose}>
+  return createPortal(
+    <div
+      className="modal-backdrop"
+      style={{ zIndex: 1050 }}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+    >
       <div
         className="modal-card"
         style={{
@@ -889,7 +897,8 @@ const PresetVisualEditorInner: React.FC<PresetVisualEditorModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

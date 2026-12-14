@@ -79,20 +79,20 @@ export const VoiceFolderModal: React.FC<VoiceFolderModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={() => !saving && onClose()}>
       <div className="modal-card" style={{ maxWidth: 500 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
             <FolderPlus size={16} style={{ color: 'var(--primary)' }} />
             음성 폴더 생성
           </div>
-          <button type="button" className="studio-btn is-icon" onClick={onClose}>
+          <button type="button" className="studio-btn is-icon" disabled={saving} onClick={() => !saving && onClose()}>
             <X size={15} />
           </button>
         </div>
 
-        <form onSubmit={handleCreate}>
-          <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <form id="voice-folder-create-form" onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {siteOptions.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>사이트 (선택)</label>
@@ -135,8 +135,9 @@ export const VoiceFolderModal: React.FC<VoiceFolderModalProps> = ({
                 onChange={(e) => setDescription(e.target.value)}
               />
             </div>
+          </form>
 
-            {/* Existing local folders management (progressive disclosure when local folders exist) */}
+          {/* Existing local folders management (outside create form so Enter inside delete input never submits folder creation) */}
             {localFolders.length > 0 && (
               <div
                 style={{
@@ -220,6 +221,17 @@ export const VoiceFolderModal: React.FC<VoiceFolderModalProps> = ({
                     placeholder="삭제한다"
                     value={deleteTyped}
                     onChange={(e) => setDeleteTyped(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        !e.nativeEvent.isComposing &&
+                        deleteTyped.trim() === '삭제한다' &&
+                        !saving
+                      ) {
+                        e.preventDefault();
+                        handleDeleteLocalFolder();
+                      }
+                    }}
                   />
                   <button
                     type="button"
@@ -245,19 +257,23 @@ export const VoiceFolderModal: React.FC<VoiceFolderModalProps> = ({
                   </button>
                 </div>
               </div>
-            )}
-          </div>
+          )}
+        </div>
 
-          <div className="modal-footer">
-            <button type="button" className="studio-btn" onClick={onClose} disabled={saving}>
-              취소
-            </button>
-            <button type="submit" className="studio-btn is-primary" disabled={saving || !recordDir.trim()}>
-              <FolderPlus size={13} />
-              {saving ? '생성 중...' : '폴더 생성'}
-            </button>
-          </div>
-        </form>
+        <div className="modal-footer">
+          <button type="button" className="studio-btn" onClick={() => !saving && onClose()} disabled={saving}>
+            취소
+          </button>
+          <button
+            type="submit"
+            form="voice-folder-create-form"
+            className="studio-btn is-primary"
+            disabled={saving || !recordDir.trim()}
+          >
+            <FolderPlus size={13} />
+            {saving ? '생성 중...' : '폴더 생성'}
+          </button>
+        </div>
       </div>
     </div>
   );

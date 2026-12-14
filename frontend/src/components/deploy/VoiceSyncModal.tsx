@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Lock, RefreshCw, Server, UploadCloud, Volume2, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { DeployConfigDto, VoicePreflightResponse } from '../../types/studio';
@@ -19,16 +19,24 @@ export const VoiceSyncModal: React.FC<VoiceSyncModalProps> = ({ open, onClose, o
   const [memo, setMemo] = useState('');
   const [confirmText, setConfirmText] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const reqIdRef = useRef(0);
 
   const loadPf = useCallback(
     async (servers: number[]) => {
+      const reqId = ++reqIdRef.current;
       setLoading(true);
       try {
-        setPreflight(await api.preflightVoiceSync(servers));
+        const res = await api.preflightVoiceSync(servers);
+        if (reqId !== reqIdRef.current) return;
+        setPreflight(res);
       } catch (err) {
+        if (reqId !== reqIdRef.current) return;
+        setPreflight(null);
         toast.push('err', err instanceof Error ? err.message : '음성 반영 사전 점검 실패');
       } finally {
-        setLoading(false);
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [toast]
@@ -37,27 +45,37 @@ export const VoiceSyncModal: React.FC<VoiceSyncModalProps> = ({ open, onClose, o
   useEffect(() => {
     if (!open) return;
     setSelectedServers([2]);
+    setPreflight(null);
     setConfirmText('');
     setMemo('');
+    let cancelled = false;
     api
       .deployConfig()
       .then((c) => {
+        if (cancelled) return;
         setConfig(c);
         loadPf([2]);
       })
-      .catch(() => {});
-  }, [open, loadPf]);
+      .catch((err) => {
+        if (cancelled) return;
+        toast.push('err', err instanceof Error ? err.message : '배포 설정 조회 실패');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, loadPf, toast]);
 
   if (!open) return null;
 
   const toggleServer = (code: number) => {
+    if (submitting) return;
     setConfirmText('');
-    setSelectedServers((prev) => {
-      const next = prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code];
-      const safe = next.length > 0 ? next : [code];
-      loadPf(safe);
-      return safe;
-    });
+    const next = selectedServers.includes(code)
+      ? selectedServers.filter((c) => c !== code)
+      : [...selectedServers, code];
+    const safe = next.length > 0 ? next : [code];
+    setSelectedServers(safe);
+    loadPf(safe);
   };
 
   const requiredConfirm = preflight?.required_confirm_text || '반영한다';
@@ -72,6 +90,19 @@ export const VoiceSyncModal: React.FC<VoiceSyncModalProps> = ({ open, onClose, o
         memo: memo.trim(),
         confirm_text: confirmText.trim(),
       });
+      const hasIssue = res.status !== 'OK' || Boolean(res.oracle_error);
+      if (hasIssue) {
+        const detailMsg = res.oracle_error
+          ? `Oracle 오류: ${res.oracle_error}`
+          : `상태: ${res.status}`;
+        toast.push(
+          'warn',
+          `음성 서버 반영 부분 완료 (.vce ${res.uploaded_vce_count}건 · ${detailMsg})`
+        );
+        onSynced?.();
+        loadPf(selectedServers);
+        return;
+      }
       toast.push(
         'ok',
         `음성 서버 반영 완료 (.vce ${res.uploaded_vce_count}건 · Oracle ${res.oracle_synced ? '반영' : '미반영'})`
@@ -86,7 +117,7 @@ export const VoiceSyncModal: React.FC<VoiceSyncModalProps> = ({ open, onClose, o
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={() => !submitting && onClose()}>
       <form
         className="modal-card"
         style={{ maxWidth: 680, maxHeight: '86vh', display: 'flex', flexDirection: 'column' }}
@@ -98,7 +129,7 @@ export const VoiceSyncModal: React.FC<VoiceSyncModalProps> = ({ open, onClose, o
             <Volume2 size={16} style={{ color: 'var(--primary)' }} />
             <span style={{ fontWeight: 800, fontSize: 14.5 }}>로컬 음성 변경사항 서버 반영</span>
           </div>
-          <button type="button" className="studio-btn is-icon" onClick={onClose}>
+          <button type="button" className="studio-btn is-icon" disabled={submitting} onClick={() => !submitting && onClose()}>
             <X size={15} />
           </button>
         </div>
@@ -231,7 +262,7 @@ export const VoiceSyncModal: React.FC<VoiceSyncModalProps> = ({ open, onClose, o
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="studio-btn" onClick={onClose}>
+          <button type="button" className="studio-btn" disabled={submitting} onClick={() => !submitting && onClose()}>
             닫기
           </button>
           <button

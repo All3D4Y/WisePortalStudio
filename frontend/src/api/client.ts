@@ -221,9 +221,15 @@ export const api = {
     request<ScenarioTreeResponse>(
       `/api/scenarios/tree?search=${encodeURIComponent(search)}${refresh ? '&refresh=true' : ''}`
     ),
-  scenarioDetail: (siteCode: number, scenarioCode: number, forceRefresh = false, serverCode = 0) =>
+  scenarioDetail: (
+    siteCode: number,
+    scenarioCode: number,
+    forceRefresh = false,
+    serverCode = 0,
+    ignoreDraft = false
+  ) =>
     request<ScenarioDetailDto>(
-      `/api/scenarios/${siteCode}/${scenarioCode}?force_refresh=${forceRefresh ? 'true' : 'false'}&server_code=${serverCode}`
+      `/api/scenarios/${siteCode}/${scenarioCode}?force_refresh=${forceRefresh ? 'true' : 'false'}&server_code=${serverCode}${ignoreDraft ? '&ignore_draft=true' : ''}`
     ),
   fetchScenarioFromDs: (site_code: number, scenario_code: number, server_code = 0, force_refresh = true) =>
     request<ScenarioDetailDto>('/api/scenarios/fetch-ds', {

@@ -23,14 +23,28 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
+    setPreflight(null);
     setConfirmText('');
     setMemo('');
     setLoading(true);
     api
       .preflightHolidaySync(effectiveYear)
-      .then(setPreflight)
-      .catch((err) => toast.push('err', err instanceof Error ? err.message : '휴일 사전 점검 실패'))
-      .finally(() => setLoading(false));
+      .then((res) => {
+        if (!cancelled) setPreflight(res);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setPreflight(null);
+          toast.push('err', err instanceof Error ? err.message : '휴일 사전 점검 실패');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [open, effectiveYear, toast]);
 
   if (!open) return null;
@@ -61,7 +75,7 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={() => !submitting && onClose()}>
       <form
         className="modal-card"
         style={{ maxWidth: 660, maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}
@@ -75,7 +89,7 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
               Oracle 휴일 마스터 반영 ({effectiveYear ? `${effectiveYear}년` : '전체 연도'})
             </span>
           </div>
-          <button type="button" className="studio-btn is-icon" onClick={onClose}>
+          <button type="button" className="studio-btn is-icon" disabled={submitting} onClick={() => !submitting && onClose()}>
             <X size={15} />
           </button>
         </div>
@@ -131,6 +145,13 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
                 </div>
               )}
 
+              {preflight.changes.length > 120 && (
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  상위 120건만 미리보기로 표시됩니다. 외 {(preflight.changes.length - 120).toLocaleString()}건 포함{' '}
+                  <strong>전체 {preflight.changes.length.toLocaleString()}건</strong>이 Oracle에 반영됩니다.
+                </div>
+              )}
+
               {preflight.block_reasons.length > 0 && (
                 <div style={{ padding: '9px 11px', borderRadius: 8, background: 'var(--warn-bg)', color: 'var(--warn-fg)', fontSize: 11.5 }}>
                   <div style={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5, marginBottom: 3 }}>
@@ -175,7 +196,7 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
         </div>
 
         <div className="modal-footer">
-          <button type="button" className="studio-btn" onClick={onClose}>
+          <button type="button" className="studio-btn" disabled={submitting} onClick={() => !submitting && onClose()}>
             닫기
           </button>
           <button

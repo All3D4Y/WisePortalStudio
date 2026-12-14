@@ -7,6 +7,7 @@ export interface ActiveAudioTrack {
   filePath: string;
   scriptText?: string | null;
   recordCode?: number | null;
+  playNonce?: number;
 }
 
 interface AudioMiniPlayerProps {
@@ -20,9 +21,22 @@ export const AudioMiniPlayer: React.FC<AudioMiniPlayerProps> = ({ track, onClose
   const retriedAuthRef = useRef(false);
 
   useEffect(() => {
+    const onStopOthers = (ev: Event) => {
+      const except = (ev as CustomEvent<{ except?: string }>).detail?.except;
+      if (except === 'mini') return;
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+      }
+    };
+    window.addEventListener('wise-audio-stop', onStopOthers);
+    return () => window.removeEventListener('wise-audio-stop', onStopOthers);
+  }, []);
+
+  useEffect(() => {
     if (!track || !audioRef.current) return;
+    window.dispatchEvent(new CustomEvent('wise-audio-stop', { detail: { except: 'mini' } }));
     retriedAuthRef.current = false;
-    audioRef.current.src = buildVoiceStreamUrl(track.filePath, false, String(Date.now()));
+    audioRef.current.src = buildVoiceStreamUrl(track.filePath, false, String(track.playNonce ?? Date.now()));
     audioRef.current.load();
     audioRef.current.play().catch(() => {
       // Browser autoplay policy fallback: user can press native play button
@@ -91,7 +105,13 @@ export const AudioMiniPlayer: React.FC<AudioMiniPlayerProps> = ({ track, onClose
           </div>
         )}
       </div>
-      <audio ref={audioRef} controls onError={handleAudioError} style={{ height: 32, width: 320, maxWidth: '42vw' }} />
+      <audio
+        ref={audioRef}
+        controls
+        onPlay={() => window.dispatchEvent(new CustomEvent('wise-audio-stop', { detail: { except: 'mini' } }))}
+        onError={handleAudioError}
+        style={{ height: 32, width: 320, maxWidth: '42vw' }}
+      />
       <button type="button" className="studio-btn is-icon" onClick={onClose} aria-label="플레이어 닫기">
         <X size={14} />
       </button>

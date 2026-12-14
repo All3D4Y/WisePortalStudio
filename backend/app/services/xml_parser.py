@@ -87,9 +87,18 @@ def decode_wise_xml(raw_bytes: bytes) -> Tuple[str, str]:
 
 
 def encode_wise_xml(text: str, encoding: str = "euc-kr") -> bytes:
-    """Encode XML/VXML back to Deotis-compatible `euc-kr` (cp949 superset)."""
-    enc = "cp949" if encoding.lower() in ("euc-kr", "euckr", "cp949") else "utf-8"
-    return text.encode(enc, errors="xmlcharrefreplace")
+    """Encode XML/VXML back to Deotis-compatible `euc-kr` (cp949 superset) and align XML declaration."""
+    is_cp949 = encoding.lower() in ("euc-kr", "euckr", "cp949")
+    enc = "cp949" if is_cp949 else "utf-8"
+    decl_enc = "euc-kr" if is_cp949 else "utf-8"
+    aligned = re.sub(
+        r'^(\ufeff?\s*<\?xml\s+version=["\'][^"\']+["\']\s+encoding=)(["\'])[^"\']+\2',
+        rf'\1"{decl_enc}"',
+        text,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    return aligned.encode(enc, errors="xmlcharrefreplace")
 
 
 @dataclass

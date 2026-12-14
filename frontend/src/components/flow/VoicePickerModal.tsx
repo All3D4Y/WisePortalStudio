@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Play, Search, Volume2, X } from 'lucide-react';
 import { VoiceCatalogItem, VoiceRefDto } from '../../types/studio';
 import { SegmentedTabs } from '../SegmentedTabs';
@@ -92,8 +93,15 @@ export const VoicePickerModal: React.FC<VoicePickerModalProps> = ({
     onClose();
   };
 
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
+  return createPortal(
+    <div
+      className="modal-backdrop"
+      style={{ zIndex: 1100 }}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClose();
+      }}
+    >
       <div className="modal-card is-wide" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 680 }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
@@ -302,6 +310,7 @@ export const VoicePickerModal: React.FC<VoicePickerModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

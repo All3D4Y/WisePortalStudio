@@ -12,6 +12,7 @@ import { useAuth } from '../context/AuthContext';
 import { VoiceCatalogItem, VoiceCatalogResponse, VoiceFolderItem } from '../types/studio';
 
 interface VoicesPageProps {
+  isActive?: boolean;
   activeAudioPath?: string | null;
   onPlayVoice: (filePath: string, scriptText?: string | null, recordCode?: number | null) => void;
   onOpenScenarioNode: (siteCode: number, scenarioCode: number, nodeKey: string) => void;
@@ -20,7 +21,12 @@ interface VoicesPageProps {
 type UsageFilter = 'all' | 'used' | 'unused';
 type VoicesSubTab = 'catalog' | 'tts';
 
-export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayVoice, onOpenScenarioNode }) => {
+export const VoicesPage: React.FC<VoicesPageProps> = ({
+  isActive = true,
+  activeAudioPath,
+  onPlayVoice,
+  onOpenScenarioNode,
+}) => {
   const toast = useToast();
   const { user } = useAuth();
   const canEdit = user?.role === 'ADMIN' || user?.role === 'EDITOR';
@@ -37,6 +43,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const tableWrapRef = useRef<HTMLDivElement>(null);
+  const externalRefreshPendingRef = useRef(false);
 
   const load = useCallback(
     async (q = '', refresh = false) => {
@@ -56,6 +63,32 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
   useEffect(() => {
     load('');
   }, [load]);
+
+  // Keep-Alive cross-tab sync when ScenarioDeployModal uploads voices
+  useEffect(() => {
+    const onVoicesChanged = (ev: Event) => {
+      const src = (ev as CustomEvent<{ source?: string }>).detail?.source;
+      if (src === 'voices') return;
+      externalRefreshPendingRef.current = true;
+      if (isActive) {
+        externalRefreshPendingRef.current = false;
+        load(search, false);
+      }
+    };
+    window.addEventListener('wise-voices-changed', onVoicesChanged);
+    return () => window.removeEventListener('wise-voices-changed', onVoicesChanged);
+  }, [isActive, load, search]);
+
+  useEffect(() => {
+    if (isActive && externalRefreshPendingRef.current) {
+      externalRefreshPendingRef.current = false;
+      load(search, false);
+    }
+  }, [isActive, load, search]);
+
+  const notifyVoicesChanged = () => {
+    window.dispatchEvent(new CustomEvent('wise-voices-changed', { detail: { source: 'voices' } }));
+  };
 
   const siteOptions = useMemo(() => {
     if (!data) return [];
@@ -218,7 +251,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
       </header>
 
       {subTab === 'tts' ? (
-        <TtsStudioPanel />
+        <TtsStudioPanel isActive={isActive && subTab === 'tts'} />
       ) : (
         <>
       <div className="studio-toolbar">
@@ -418,7 +451,10 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
           voice={selectedVoice}
           folders={allFolders}
           onClose={() => setSelectedVoice(null)}
-          onSavedOrDeleted={() => load(search)}
+          onSavedOrDeleted={async () => {
+            await load(search);
+            notifyVoicesChanged();
+          }}
           onPlayVoice={onPlayVoice}
           onOpenScenarioNode={onOpenScenarioNode}
         />
@@ -433,6 +469,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
           onClose={() => setFolderModalOpen(false)}
           onChanged={async (createdDir) => {
             await load(search);
+            notifyVoicesChanged();
             if (createdDir) {
               setDirFilter(createdDir);
               setPage(1);
@@ -444,7 +481,10 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
       <VoiceSyncModal
         open={syncModalOpen}
         onClose={() => setSyncModalOpen(false)}
-        onSynced={() => load(search, true)}
+        onSynced={async () => {
+          await load(search, true);
+          notifyVoicesChanged();
+        }}
       />
         </>
       )}

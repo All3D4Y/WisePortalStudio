@@ -152,6 +152,7 @@ export const HolidaysPage: React.FC = () => {
           : `${cellModal.siteName} · ${cellModal.formattedDate} 휴일 저장 완료`
       );
       setCellModal(null);
+      window.dispatchEvent(new Event('wise-holidays-changed'));
       await load(year);
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '휴일 저장 실패');
@@ -190,7 +191,8 @@ export const HolidaysPage: React.FC = () => {
         holiday_desc: bulkModal.desc.trim(),
         site_codes: bulkModal.selectedSites,
       });
-      const nextYear = res.holiday_date.slice(0, 4);
+      const startYear = res.holiday_date.slice(0, 4);
+      const endYear = (res.end_date || res.holiday_date).slice(0, 4);
       toast.push(
         'ok',
         res.date_count > 1
@@ -198,8 +200,15 @@ export const HolidaysPage: React.FC = () => {
           : `${res.applied_count}개 센터에 ${bulkModal.date} 휴일 일괄 등록 완료`
       );
       setBulkModal(null);
-      if (year !== 'all' && nextYear && nextYear !== year) {
-        setYear(nextYear);
+      window.dispatchEvent(new Event('wise-holidays-changed'));
+      if (startYear && endYear && startYear !== endYear) {
+        if (year !== 'all') {
+          setYear('all');
+        } else {
+          await load('all');
+        }
+      } else if (year !== 'all' && startYear && startYear !== year) {
+        setYear(startYear);
       } else {
         await load(year);
       }
@@ -794,7 +803,10 @@ export const HolidaysPage: React.FC = () => {
         open={syncModalOpen}
         year={year}
         onClose={() => setSyncModalOpen(false)}
-        onSynced={() => load(year)}
+        onSynced={() => {
+          window.dispatchEvent(new Event('wise-holidays-changed'));
+          load(year);
+        }}
       />
     </div>
   );

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user, get_current_user_or_query_token, require_roles
 from app.config import get_settings
-from app.db.local_db import LocalVoiceFolder, LocalVoiceOverride, User, get_db, utcnow
+from app.db.local_db import LocalVoiceFolder, LocalVoiceOverride, User, get_db, iso_utc, utcnow
 from app.db.oracle_repo import oracle_repo
 from app.services.analyzer import studio_service
 from app.services.audio_converter import AudioConverter
@@ -275,7 +275,14 @@ def update_local_voice_item(
         replaced_audio_bytes = len(vce_bytes)
         replaced_duration_sec = AudioConverter.duration_seconds(vce_bytes)
 
-    row = db.query(LocalVoiceOverride).filter(LocalVoiceOverride.original_file_path == orig_key).first()
+    row = (
+        db.query(LocalVoiceOverride)
+        .filter(
+            (LocalVoiceOverride.original_file_path == orig_key)
+            | (func.lower(LocalVoiceOverride.file_path) == orig_key)
+        )
+        .first()
+    )
     if not row:
         row = LocalVoiceOverride(
             original_file_path=orig_key,
@@ -335,7 +342,7 @@ def update_local_voice_item(
         "replaced_audio_bytes": replaced_audio_bytes,
         "replaced_duration_sec": replaced_duration_sec,
         "updated_by": row.updated_by,
-        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "updated_at": iso_utc(row.updated_at),
     }
 
 
@@ -354,7 +361,15 @@ def delete_local_voice_item(
         raise HTTPException(status_code=400, detail="원본 음성 파일 경로가 유효하지 않습니다.")
     orig_key = orig_norm.lower()
 
-    row = db.query(LocalVoiceOverride).filter(LocalVoiceOverride.original_file_path == orig_key).first()
+    row = (
+        db.query(LocalVoiceOverride)
+        .filter(
+            (LocalVoiceOverride.original_file_path == orig_key)
+            | (func.lower(LocalVoiceOverride.file_path) == orig_key)
+        )
+        .first()
+    )
+    removed_vce_file: Optional[str] = None
     if not row:
         rdir = payload.record_dir.strip().strip("/\\")
         fname = payload.file_name.strip().lstrip("/\\") or orig_norm.split("/")[-1]
@@ -372,12 +387,26 @@ def delete_local_voice_item(
             updated_by=user.username,
         )
         db.add(row)
+    elif row.is_local_only:
+        removed_vce_file = row.local_vce_filename
+        db.delete(row)
     else:
         row.is_deleted = True
         row.updated_by = user.username
         row.updated_at = utcnow()
 
     db.commit()
+    if removed_vce_file:
+        still_used = (
+            db.query(LocalVoiceOverride)
+            .filter(LocalVoiceOverride.local_vce_filename == removed_vce_file)
+            .first()
+        )
+        if not still_used:
+            try:
+                (_local_voices_dir() / removed_vce_file).unlink(missing_ok=True)
+            except Exception:
+                pass
 
     write_audit_log(
         db,
@@ -541,7 +570,7 @@ def create_local_voice_from_tts(
             "is_locally_modified": True,
             "has_local_audio": True,
             "updated_by": row.updated_by,
-            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            "updated_at": iso_utc(row.updated_at),
         },
         "duration_sec": dur,
         "vce_bytes_len": len(vce_bytes),
@@ -555,6 +584,7 @@ def stream_voice_wav(
     request: Request,
     path: str = Query(..., min_length=3),
     force_refresh: bool = Query(default=False),
+    server_code: Optional[int] = Query(default=None, ge=0, le=255),
     _user: User = Depends(get_current_user_or_query_token),
     db: Session = Depends(get_db),
 ):
@@ -586,13 +616,14 @@ def stream_voice_wav(
         else:
             ds_rdir, ds_fname = rdir, fname
         ds = DsClient()
+        srv = ds.settings.ds_default_server_code if server_code is None else server_code
         effective_max_age = 300.0
         if not force_refresh and oracle_repo.is_configured:
             try:
                 latest_v_ts = oracle_repo.get_latest_voice_change_timestamp(days=30)
                 if latest_v_ts is not None:
                     cpath = ds._cache_file_path(
-                        "voices", ds_rdir.strip("/\\"), ds_fname.strip("/\\"), ds.settings.ds_default_server_code
+                        "voices", ds_rdir.strip("/\\"), ds_fname.strip("/\\"), srv
                     )
                     if cpath.is_file() and (latest_v_ts + 2.0) > cpath.stat().st_mtime:
                         effective_max_age = 0.0
@@ -602,6 +633,7 @@ def stream_voice_wav(
             res = ds.download_voice_vce(
                 ds_rdir,
                 ds_fname,
+                server_code=srv,
                 force_refresh=force_refresh,
                 max_age_seconds=effective_max_age,
             )

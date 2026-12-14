@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import require_roles
 from app.auth.security import hash_password
-from app.db.local_db import User, get_db
+from app.db.local_db import User, get_db, iso_utc
 from app.services.audit_service import write_audit_log
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -37,8 +37,8 @@ def _dto(u: User) -> dict:
         "display_name": u.display_name,
         "role": u.role,
         "is_active": u.is_active,
-        "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
-        "created_at": u.created_at.isoformat() if u.created_at else None,
+        "last_login_at": iso_utc(u.last_login_at),
+        "created_at": iso_utc(u.created_at),
     }
 
 

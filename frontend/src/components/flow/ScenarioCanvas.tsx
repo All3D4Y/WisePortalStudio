@@ -694,7 +694,6 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       visualPosRef.current = nextVis;
       lastModelCoordsRef.current = nextModel;
       lastScenarioKeyRef.current = scenarioIdKey;
-      setHandleDir('lr');
     } else {
       for (const n of graph.nodes) {
         const prevM = lastModelCoordsRef.current[n.key];
@@ -705,8 +704,9 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
       }
     }
 
-    const srcPos = handleDir === 'lr' ? Position.Right : Position.Bottom;
-    const tgtPos = handleDir === 'lr' ? Position.Left : Position.Top;
+    const effDir = isFreshScenario ? 'lr' : handleDir;
+    const srcPos = effDir === 'lr' ? Position.Right : Position.Bottom;
+    const tgtPos = effDir === 'lr' ? Position.Left : Position.Top;
     const multiSet = new Set(multiSelectedRef.current);
     const idSet = new Set<string>();
     const finalNodes: Node[] = [];
@@ -1188,11 +1188,17 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
     return Array.from(new Set(keys));
   }, [multiSelectedIds, selectedNodeKey, groupById]);
 
-  // Global Keyboard Shortcuts (ignored when canvas tab is hidden via keep-alive)
+  // Reset handle direction cleanly via effect whenever scenario reloads (never setState inside useMemo)
+  useEffect(() => {
+    setHandleDir('lr');
+  }, [scenarioIdKey]);
+
+  // Global Keyboard Shortcuts (ignored when canvas tab is hidden via keep-alive or when any modal is open)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const wrap = canvasWrapRef.current;
       if (!wrap || wrap.getBoundingClientRect().width === 0) return;
+      if (document.querySelector('.modal-backdrop')) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
@@ -1256,10 +1262,15 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           for (const k of selKeys) {
             const node = graph.nodes.find((n) => n.key === k);
             if (!node) continue;
-            const toX = node.x + dx;
-            const toY = node.y + dy;
-            visualPosRef.current[k] = { x: toX * SCALE_X, y: toY * SCALE_Y };
-            moves.push({ key: k, from: { x: node.x, y: node.y }, to: { x: toX, y: toY } });
+            const baseVis = visualPosRef.current[k] ?? { x: node.x * SCALE_X, y: node.y * SCALE_Y };
+            const fromX = Math.round(baseVis.x / SCALE_X);
+            const fromY = Math.round(baseVis.y / SCALE_Y);
+            const toX = fromX + dx;
+            const toY = fromY + dy;
+            const nextVis = { x: baseVis.x + dx * SCALE_X, y: baseVis.y + dy * SCALE_Y };
+            visualPosRef.current[k] = nextVis;
+            lastModelCoordsRef.current[k] = { x: toX, y: toY };
+            moves.push({ key: k, from: { x: fromX, y: fromY }, to: { x: toX, y: toY } });
           }
           if (moves.length > 0) {
             onMoveNodes(moves, '미세 이동');
@@ -1716,6 +1727,8 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
         const mem = start?.members?.[0];
         dragStartRef.current = {};
         if (mem && Number.isFinite(dn.position.x) && Number.isFinite(dn.position.y)) {
+          const fromX = Math.round(mem.visX / SCALE_X);
+          const fromY = Math.round(mem.visY / SCALE_Y);
           const toX = Math.round(dn.position.x / SCALE_X);
           const toY = Math.round(dn.position.y / SCALE_Y);
           visualPosRef.current[mem.key] = { x: dn.position.x, y: dn.position.y };
@@ -1723,7 +1736,7 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           onSpliceNodeOnEdge(
             armedSplice.edgeId,
             mem.key,
-            { x: mem.modelX, y: mem.modelY },
+            { x: fromX, y: fromY },
             { x: toX, y: toY }
           );
           return;
@@ -1751,26 +1764,32 @@ const ScenarioCanvasInner: React.FC<ScenarioCanvasInnerProps> = ({
           for (const mem of start.members) {
             if (seenKeys.has(mem.key) || lockedSet.has(mem.key)) continue;
             seenKeys.add(mem.key);
+            const fromX = Math.round(mem.visX / SCALE_X);
+            const fromY = Math.round(mem.visY / SCALE_Y);
             const nextVisX = mem.visX + dxFlow;
             const nextVisY = mem.visY + dyFlow;
             const toX = Math.round(nextVisX / SCALE_X);
             const toY = Math.round(nextVisY / SCALE_Y);
             visualPosRef.current[mem.key] = { x: nextVisX, y: nextVisY };
             lastModelCoordsRef.current[mem.key] = { x: toX, y: toY };
-            moves.push({ key: mem.key, from: { x: mem.modelX, y: mem.modelY }, to: { x: toX, y: toY } });
+            if (toX !== fromX || toY !== fromY) {
+              moves.push({ key: mem.key, from: { x: fromX, y: fromY }, to: { x: toX, y: toY } });
+            }
           }
         } else {
           const mem = start.members[0];
           if (!mem || seenKeys.has(mem.key) || lockedSet.has(mem.key)) continue;
           seenKeys.add(mem.key);
+          const fromX = Math.round(mem.visX / SCALE_X);
+          const fromY = Math.round(mem.visY / SCALE_Y);
           const toX = Math.round(effectiveX / SCALE_X);
           const toY = Math.round(effectiveY / SCALE_Y);
           // Preserve the EXACT snapped visual pixel (zero XYDrag raw-pointer jump & zero SCALE_X/Y rounding drift!)
           visualPosRef.current[mem.key] = { x: effectiveX, y: effectiveY };
           lastModelCoordsRef.current[mem.key] = { x: toX, y: toY };
           pinnedVisualUpdates.set(mem.key, { x: effectiveX, y: effectiveY });
-          if (toX !== mem.modelX || toY !== mem.modelY) {
-            moves.push({ key: mem.key, from: { x: mem.modelX, y: mem.modelY }, to: { x: toX, y: toY } });
+          if (toX !== fromX || toY !== fromY) {
+            moves.push({ key: mem.key, from: { x: fromX, y: fromY }, to: { x: toX, y: toY } });
           }
         }
       }

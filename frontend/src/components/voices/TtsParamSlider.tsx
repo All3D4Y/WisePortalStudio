@@ -122,6 +122,7 @@ export const TtsParamSlider: React.FC<TtsParamSliderProps> = ({
           <input
             type="text"
             inputMode="decimal"
+            data-esc-self="true"
             aria-label={`${ariaLabel || label} 직접 입력`}
             title={`${min} ~ ${max} 직접 입력 (↑/↓ ${step} 단위, Shift+↑/↓ ${(step * 10).toFixed(Math.max(0, decimals - 1))} 단위)`}
             disabled={disabled}

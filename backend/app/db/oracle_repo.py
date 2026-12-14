@@ -23,6 +23,24 @@ _FORBIDDEN_SQL_RE = re.compile(
     re.IGNORECASE,
 )
 
+
+def truncate_cp949(text: Optional[str], max_bytes: int) -> str:
+    """Safely truncate text to fit Oracle KO16MSWIN949 VARCHAR2(N BYTE) without splitting multibyte Hangul."""
+    s = text or ""
+    if max_bytes <= 0 or not s:
+        return ""
+    if len(s.encode("cp949", errors="replace")) <= max_bytes:
+        return s
+    out: List[str] = []
+    used = 0
+    for ch in s:
+        b_len = len(ch.encode("cp949", errors="replace"))
+        if used + b_len > max_bytes:
+            break
+        out.append(ch)
+        used += b_len
+    return "".join(out)
+
 KNOWN_DEVICES_FALLBACK: List[Dict[str, Any]] = [
     {"device_code": 0, "device_desc": "IVR#1", "device_ip": "10.62.130.61", "device_type": 1, "role": "운영", "is_test": False},
     {"device_code": 1, "device_desc": "IVR#2", "device_ip": "10.62.130.62", "device_type": 1, "role": "운영", "is_test": False},
@@ -648,10 +666,10 @@ class OracleReadOnlyRepository:
             {
                 "site_code": int(site_code),
                 "history_code": next_code,
-                "user_id": (user_id or "studio")[:50],
-                "exec_kind": str(exec_kind)[:10],
-                "table_name": table_name[:100],
-                "history_desc": (desc_text or "")[:3900],
+                "user_id": truncate_cp949(user_id or "studio", 50),
+                "exec_kind": truncate_cp949(str(exec_kind), 50),
+                "table_name": truncate_cp949(table_name, 100),
+                "history_desc": truncate_cp949(desc_text or "", 3900),
             },
         )
 
@@ -692,15 +710,16 @@ class OracleReadOnlyRepository:
         conn = self._connect_rw()
         try:
             with conn.cursor() as cur:
-                # 1. Ensure scenario group exists if non-zero
+                # 1. Ensure scenario group exists if non-zero (reactivate if soft-deleted DEL_YN=1)
                 if group_code > 0:
                     cur.execute(
-                        "SELECT COUNT(*) FROM MASTER_SCENARIO_GROUP "
-                        "WHERE SITE_CODE = :sc AND SCENARIO_GROUP_CODE = :gc AND NVL(DEL_YN, 0) = 0",
+                        "SELECT NVL(DEL_YN, 0) FROM MASTER_SCENARIO_GROUP "
+                        "WHERE SITE_CODE = :sc AND SCENARIO_GROUP_CODE = :gc",
                         {"sc": int(site_code), "gc": int(group_code)},
                     )
-                    if int(cur.fetchone()[0]) == 0:
-                        gname = (group_name or f"그룹 {group_code}")[:100]
+                    grp_row = cur.fetchone()
+                    gname = truncate_cp949(group_name or f"그룹 {group_code}", 100)
+                    if grp_row is None:
                         cur.execute(
                             "INSERT INTO MASTER_SCENARIO_GROUP(SCENARIO_GROUP_CODE, SITE_CODE, SCENARIO_GROUP_NAME, DEL_YN) "
                             "VALUES (:gc, :sc, :gname, 0)",
@@ -710,27 +729,40 @@ class OracleReadOnlyRepository:
                             cur, site_code, actor, "0", "MASTER_SCENARIO_GROUP",
                             f"[Studio] INSERT GROUP {site_code}/{group_code}: {gname}",
                         )
+                    elif int(grp_row[0] or 0) != 0:
+                        cur.execute(
+                            "UPDATE MASTER_SCENARIO_GROUP SET DEL_YN = 0, SCENARIO_GROUP_NAME = :gname "
+                            "WHERE SITE_CODE = :sc AND SCENARIO_GROUP_CODE = :gc",
+                            {"gname": gname, "sc": int(site_code), "gc": int(group_code)},
+                        )
+                        self._insert_db_history(
+                            cur, site_code, actor, "1", "MASTER_SCENARIO_GROUP",
+                            f"[Studio] REACTIVATE GROUP {site_code}/{group_code}: {gname}",
+                        )
 
-                # 2. Upsert MASTER_SCENARIO
+                # 2. Upsert MASTER_SCENARIO (reactivate if soft-deleted DEL_YN=1 to prevent ORA-00001)
                 cur.execute(
-                    "SELECT DEVICE_CODE FROM MASTER_SCENARIO "
-                    "WHERE SITE_CODE = :sc AND SCENARIO_CODE = :sce AND NVL(DEL_YN, 0) = 0",
+                    "SELECT DEVICE_CODE, NVL(DEL_YN, 0) FROM MASTER_SCENARIO "
+                    "WHERE SITE_CODE = :sc AND SCENARIO_CODE = :sce",
                     {"sc": int(site_code), "sce": int(scenario_code)},
                 )
                 row = cur.fetchone()
                 xml_fname = f"{site_code}-{scenario_code}.xml"
                 vxml_fname = f"{site_code}-{scenario_code}.vxml"
-                sname = (scenario_name or xml_fname)[:200]
+                sname = truncate_cp949(scenario_name or xml_fname, 200)
 
                 if row:
                     merged_dev = self.merge_device_code_string(row[0], deployed_device_codes)
                     cur.execute(
                         "UPDATE MASTER_SCENARIO SET SCENARIO_GROUP_CODE = :gc, SCENARIO_NAME = :sname, "
-                        "DEVICE_CODE = :dev WHERE SITE_CODE = :sc AND SCENARIO_CODE = :sce AND NVL(DEL_YN, 0) = 0",
+                        "SCENARIO_XML_FILE = :xf, SCENARIO_VXML_FILE = :vf, DEL_YN = 0, DEVICE_CODE = :dev "
+                        "WHERE SITE_CODE = :sc AND SCENARIO_CODE = :sce",
                         {
                             "gc": int(group_code),
                             "sname": sname,
-                            "dev": merged_dev[:200],
+                            "xf": truncate_cp949(xml_fname, 50),
+                            "vf": truncate_cp949(vxml_fname, 50),
+                            "dev": truncate_cp949(merged_dev, 200),
                             "sc": int(site_code),
                             "sce": int(scenario_code),
                         },
@@ -752,9 +784,9 @@ class OracleReadOnlyRepository:
                             "gc": int(group_code),
                             "sce": int(scenario_code),
                             "sname": sname,
-                            "xf": xml_fname[:50],
-                            "vf": vxml_fname[:50],
-                            "dev": merged_dev[:200],
+                            "xf": truncate_cp949(xml_fname, 50),
+                            "vf": truncate_cp949(vxml_fname, 50),
+                            "dev": truncate_cp949(merged_dev, 200),
                         },
                     )
                     self._insert_db_history(
@@ -771,6 +803,7 @@ class OracleReadOnlyRepository:
                         {"sc": int(site_code)},
                     )
                     backup_code = int(cur.fetchone()[0])
+                    safe_bdesc = truncate_cp949(backup_desc or "WISE IVR Studio 자동 백업", 300)
                     cur.execute(
                         "INSERT INTO MASTER_SCENARIO_BACKUP("
                         "BACKUP_CODE, SCENARIO_CODE, BACKUP_NAME, BACKUP_DATETIME, "
@@ -779,16 +812,16 @@ class OracleReadOnlyRepository:
                         {
                             "bcode": backup_code,
                             "sce": int(scenario_code),
-                            "bname": backup_name[:50],
-                            "uuser": (actor or "studio")[:10],
-                            "bdesc": (backup_desc or "WISE IVR Studio 자동 백업")[:300],
-                            "cip": (client_ip or "")[:23],
+                            "bname": truncate_cp949(backup_name, 50),
+                            "uuser": truncate_cp949(actor or "studio", 10),
+                            "bdesc": safe_bdesc,
+                            "cip": truncate_cp949(client_ip or "", 23),
                             "sc": int(site_code),
                         },
                     )
                     self._insert_db_history(
                         cur, site_code, actor, "0", "MASTER_SCENARIO_BACKUP",
-                        f"[Studio] INSERT BACKUP {backup_name} (code={backup_code}): {backup_desc[:200]}",
+                        f"[Studio] INSERT BACKUP {backup_name} (code={backup_code}): {safe_bdesc}",
                     )
 
             conn.commit()
@@ -817,19 +850,20 @@ class OracleReadOnlyRepository:
         deleted_files = 0
         try:
             with conn.cursor() as cur:
-                # 1. Ensure folders exist in MASTER_RECORD_CLASS
+                # 1. Ensure folders exist in MASTER_RECORD_CLASS (reactivate if soft-deleted)
                 for fld in folders:
                     sc = int(fld.get("site_code") or 0)
-                    rdir = (fld.get("record_dir") or "").strip().strip("/")
-                    cname = (fld.get("class_name") or rdir)[:50]
+                    rdir = truncate_cp949((fld.get("record_dir") or "").strip().strip("/"), 100)
+                    cname = truncate_cp949(fld.get("class_name") or rdir, 50)
                     if sc <= 0 or not rdir:
                         continue
                     cur.execute(
-                        "SELECT RECORD_CLASS_CODE FROM MASTER_RECORD_CLASS "
-                        "WHERE SITE_CODE = :sc AND LOWER(RECORD_CLASS_DIR) = LOWER(:rdir) AND NVL(DEL_YN, 0) = 0",
+                        "SELECT RECORD_CLASS_CODE, NVL(DEL_YN, 0) FROM MASTER_RECORD_CLASS "
+                        "WHERE SITE_CODE = :sc AND LOWER(RECORD_CLASS_DIR) = LOWER(:rdir)",
                         {"sc": sc, "rdir": rdir},
                     )
-                    if not cur.fetchone():
+                    rc_row = cur.fetchone()
+                    if not rc_row:
                         cur.execute(
                             "SELECT NVL(MAX(RECORD_CLASS_CODE), 0) + 1 FROM MASTER_RECORD_CLASS WHERE SITE_CODE = :sc",
                             {"sc": sc},
@@ -838,20 +872,30 @@ class OracleReadOnlyRepository:
                         cur.execute(
                             "INSERT INTO MASTER_RECORD_CLASS(SITE_CODE, RECORD_CLASS_CODE, RECORD_CLASS_NAME, RECORD_CLASS_DIR, DEL_YN) "
                             "VALUES (:sc, :cc, :cname, :rdir, 0)",
-                            {"sc": sc, "cc": next_cc, "cname": cname, "rdir": rdir[:100]},
+                            {"sc": sc, "cc": next_cc, "cname": cname, "rdir": rdir},
                         )
                         self._insert_db_history(
                             cur, sc, actor, "0", "MASTER_RECORD_CLASS",
                             f"[Studio] INSERT RECORD_CLASS {sc}/{next_cc}: {rdir}",
                         )
                         created_classes += 1
+                    elif int(rc_row[1] or 0) != 0:
+                        cur.execute(
+                            "UPDATE MASTER_RECORD_CLASS SET DEL_YN = 0, RECORD_CLASS_NAME = :cname "
+                            "WHERE SITE_CODE = :sc AND RECORD_CLASS_CODE = :cc",
+                            {"cname": cname, "sc": sc, "cc": int(rc_row[0])},
+                        )
+                        self._insert_db_history(
+                            cur, sc, actor, "1", "MASTER_RECORD_CLASS",
+                            f"[Studio] REACTIVATE RECORD_CLASS {sc}/{rc_row[0]}: {rdir}",
+                        )
 
                 # 2. Upsert or delete MASTER_RECORD_FILE rows
                 for it in items:
                     sc = int(it.get("site_code") or 0)
-                    rdir = (it.get("record_dir") or "").strip().strip("/")
-                    fname = (it.get("file_name") or "").strip()
-                    desc = (it.get("script_text") or "").strip()[:2000]
+                    rdir = truncate_cp949((it.get("record_dir") or "").strip().strip("/"), 100)
+                    fname = truncate_cp949((it.get("file_name") or "").strip(), 50)
+                    desc = truncate_cp949((it.get("script_text") or "").strip(), 2000)
                     rf_code = it.get("record_file_code")
                     is_deleted = bool(it.get("is_deleted"))
                     if sc <= 0 or not fname:
@@ -869,17 +913,42 @@ class OracleReadOnlyRepository:
                                     cur, sc, actor, "2", "MASTER_RECORD_FILE",
                                     f"[Studio] DELETE RECORD_FILE {sc}/{rf_code} ({rdir}/{fname})",
                                 )
+                        else:
+                            # Fallback delete by (SITE_CODE, RECORD_CLASS_CODE, LOWER(RECORD_FILE_NAME))
+                            cur.execute(
+                                "SELECT RECORD_CLASS_CODE FROM MASTER_RECORD_CLASS "
+                                "WHERE SITE_CODE = :sc AND LOWER(RECORD_CLASS_DIR) = LOWER(:rdir)",
+                                {"sc": sc, "rdir": rdir},
+                            )
+                            cc_hit = cur.fetchone()
+                            if cc_hit:
+                                cur.execute(
+                                    "DELETE FROM MASTER_RECORD_FILE "
+                                    "WHERE SITE_CODE = :sc AND RECORD_CLASS_CODE = :cc AND LOWER(RECORD_FILE_NAME) = LOWER(:fn)",
+                                    {"sc": sc, "cc": int(cc_hit[0]), "fn": fname},
+                                )
+                                if cur.rowcount:
+                                    deleted_files += int(cur.rowcount)
+                                    self._insert_db_history(
+                                        cur, sc, actor, "2", "MASTER_RECORD_FILE",
+                                        f"[Studio] DELETE RECORD_FILE {sc}/dir={rdir} ({fname})",
+                                    )
                         continue
 
                     # Resolve or create RECORD_CLASS_CODE for rdir
                     cur.execute(
-                        "SELECT RECORD_CLASS_CODE FROM MASTER_RECORD_CLASS "
-                        "WHERE SITE_CODE = :sc AND LOWER(RECORD_CLASS_DIR) = LOWER(:rdir) AND NVL(DEL_YN, 0) = 0",
+                        "SELECT RECORD_CLASS_CODE, NVL(DEL_YN, 0) FROM MASTER_RECORD_CLASS "
+                        "WHERE SITE_CODE = :sc AND LOWER(RECORD_CLASS_DIR) = LOWER(:rdir)",
                         {"sc": sc, "rdir": rdir},
                     )
                     cc_row = cur.fetchone()
                     if cc_row:
                         class_code = int(cc_row[0])
+                        if int(cc_row[1] or 0) != 0:
+                            cur.execute(
+                                "UPDATE MASTER_RECORD_CLASS SET DEL_YN = 0 WHERE SITE_CODE = :sc AND RECORD_CLASS_CODE = :cc",
+                                {"sc": sc, "cc": class_code},
+                            )
                     else:
                         cur.execute(
                             "SELECT NVL(MAX(RECORD_CLASS_CODE), 0) + 1 FROM MASTER_RECORD_CLASS WHERE SITE_CODE = :sc",
@@ -889,7 +958,7 @@ class OracleReadOnlyRepository:
                         cur.execute(
                             "INSERT INTO MASTER_RECORD_CLASS(SITE_CODE, RECORD_CLASS_CODE, RECORD_CLASS_NAME, RECORD_CLASS_DIR, DEL_YN) "
                             "VALUES (:sc, :cc, :cname, :rdir, 0)",
-                            {"sc": sc, "cc": class_code, "cname": rdir[:50], "rdir": rdir[:100]},
+                            {"sc": sc, "cc": class_code, "cname": truncate_cp949(rdir, 50), "rdir": rdir},
                         )
                         self._insert_db_history(
                             cur, sc, actor, "0", "MASTER_RECORD_CLASS",
@@ -924,7 +993,7 @@ class OracleReadOnlyRepository:
                             "WHERE SITE_CODE = :sc AND RECORD_FILE_CODE = :rfc",
                             {
                                 "cc": class_code,
-                                "fn": fname[:50],
+                                "fn": fname,
                                 "fdesc": desc,
                                 "sc": sc,
                                 "rfc": existing_rfc,
@@ -949,7 +1018,7 @@ class OracleReadOnlyRepository:
                                 "rfc": next_rfc,
                                 "sc": sc,
                                 "cc": class_code,
-                                "fn": fname[:50],
+                                "fn": fname,
                                 "fdesc": desc,
                             },
                         )
@@ -986,9 +1055,9 @@ class OracleReadOnlyRepository:
             with conn.cursor() as cur:
                 for ch in changes:
                     sc = int(ch["site_code"])
-                    ymd = str(ch["holiday_date"]).strip()[:8]
+                    ymd = truncate_cp949(str(ch["holiday_date"]).strip(), 8)
                     htype = int(str(ch.get("holiday_type") or "2").strip())
-                    desc = str(ch.get("holiday_desc") or "").strip()[:50]
+                    desc = truncate_cp949(str(ch.get("holiday_desc") or "").strip(), 50)
                     is_del = bool(ch.get("is_deleted"))
 
                     if is_del:

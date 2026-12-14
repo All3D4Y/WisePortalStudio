@@ -738,6 +738,7 @@ export function buildClonedBatch(
       cloned.y = Math.round(offsetOrAnchor.y + (src.y - minY));
     }
     cloned.raw_xml = '';
+    delete cloned.raw_xml_override;
     clonedNodes.push(cloned);
     virtualNodes.push(cloned);
   }

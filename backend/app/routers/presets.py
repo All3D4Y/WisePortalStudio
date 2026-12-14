@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user, require_roles
-from app.db.local_db import ScenarioPreset, User, get_db, utcnow
+from app.db.local_db import ScenarioPreset, User, get_db, iso_utc, utcnow
 from app.services.audit_service import write_audit_log
 
 router = APIRouter(prefix="/api/presets", tags=["presets"])
@@ -46,8 +46,8 @@ def _serialize_preset(p: ScenarioPreset) -> Dict[str, Any]:
         "is_builtin": bool(p.is_builtin),
         "created_by": p.created_by,
         "updated_by": p.updated_by,
-        "created_at": p.created_at.isoformat() if p.created_at else None,
-        "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+        "created_at": iso_utc(p.created_at),
+        "updated_at": iso_utc(p.updated_at),
     }
 
 

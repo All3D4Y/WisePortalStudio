@@ -548,6 +548,7 @@ def get_scenario_detail(
     site_code: int,
     scenario_code: int,
     force_refresh: bool = Query(default=False),
+    ignore_draft: bool = Query(default=False),
     server_code: Optional[int] = Query(default=None),
     request: Request = None,
     user: User = Depends(get_current_user),
@@ -558,6 +559,7 @@ def get_scenario_detail(
             site_code=site_code,
             scenario_code=scenario_code,
             force_refresh=force_refresh,
+            ignore_draft=ignore_draft,
             server_code=server_code,
             db=db,
         )
