@@ -39,10 +39,10 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
   const tableWrapRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
-    async (q = '') => {
+    async (q = '', refresh = false) => {
       setLoading(true);
       try {
-        setData(await api.voices(q));
+        setData(await api.voices(q, refresh));
         setPage(1);
       } catch (err) {
         toast.push('err', err instanceof Error ? err.message : '음성 목록 조회 실패');
@@ -205,7 +205,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
                   서버 반영 ({pendingLocalVoiceCount})
                 </button>
               )}
-              <button type="button" className="studio-btn is-sm" onClick={() => load(search)} disabled={loading}>
+              <button type="button" className="studio-btn is-sm" onClick={() => load(search, true)} disabled={loading}>
                 <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
                 새로고침
               </button>
@@ -441,7 +441,7 @@ export const VoicesPage: React.FC<VoicesPageProps> = ({ activeAudioPath, onPlayV
       <VoiceSyncModal
         open={syncModalOpen}
         onClose={() => setSyncModalOpen(false)}
-        onSynced={() => load(search)}
+        onSynced={() => load(search, true)}
       />
         </>
       )}

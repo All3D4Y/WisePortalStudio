@@ -29,10 +29,14 @@ def get_master_table(
     search: str = Query(default=""),
     site_code: Optional[int] = Query(default=None),
     scenario_code: Optional[int] = Query(default=None),
+    refresh: bool = Query(default=False),
     _user: User = Depends(get_current_user),
 ):
     if kind not in ALLOWED_MASTER_KINDS:
         raise HTTPException(status_code=404, detail=f"지원하지 않는 마스터 테이블: {kind}")
+
+    if refresh:
+        oracle_repo.clear_cache()
 
     table_name = ALLOWED_MASTER_KINDS[kind]
     if kind == "devices":

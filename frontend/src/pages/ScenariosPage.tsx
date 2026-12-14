@@ -415,19 +415,33 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
     }
   }, []);
 
+  const refreshVoicesCatalog = useCallback(async (force = false) => {
+    try {
+      const r = await api.voices('', force);
+      setVoicesCatalog(r.items || []);
+      setVoiceFolders(r.folders || []);
+    } catch {
+      // keep silent if unavailable
+    }
+  }, []);
+
   // Silent background load of presets + master pickers once
   useEffect(() => {
     loadPresets();
-    api.voices('').then((r) => {
-      setVoicesCatalog(r.items || []);
-      setVoiceFolders(r.folders || []);
-    }).catch(() => {});
+    refreshVoicesCatalog(false);
     api.masterTable('uui').then((r) => setRawUuis(r.items || [])).catch(() => {});
     api.masterTable('packets').then((r) => setRawPackets(r.items || [])).catch(() => {});
     api.masterTable('variables').then((r) => setRawVars(r.items || [])).catch(() => {});
     api.masterTable('dnis').then((r) => setRawDnis(r.items || [])).catch(() => {});
     api.masterTable('service-codes').then((r) => setRawSvcCodes(r.items || [])).catch(() => {});
-  }, [loadPresets]);
+  }, [loadPresets, refreshVoicesCatalog]);
+
+  // Refresh voice catalog silently when entering Edit Mode so VoicePicker stays synced with external changes
+  useEffect(() => {
+    if (isEditMode) {
+      refreshVoicesCatalog(false);
+    }
+  }, [isEditMode, refreshVoicesCatalog]);
 
   // Clear preview cache whenever graph changes
   useEffect(() => {
@@ -453,10 +467,10 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
   }, [simOpen, simYear, holidayMatrixCache]);
 
   const loadTree = useCallback(
-    async (q = '') => {
+    async (q = '', refresh = false) => {
       setLoadingTree(true);
       try {
-        const res = await api.scenarioTree(q);
+        const res = await api.scenarioTree(q, refresh);
         setTree(res);
         if (q.trim() && res.sites.length > 0) {
           setExpandedSites((prev) => {
@@ -505,7 +519,8 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         if (forceRefresh) {
           const srvLbl = SERVER_OPTIONS.find((s) => s.code === srv)?.label || `srv=${srv}`;
           toast.push('ok', `${site}-${scenario}.xml (${srvLbl}) 동기화 완료`);
-          loadTree(search);
+          loadTree(search, true);
+          refreshVoicesCatalog(true);
         }
       } catch (err) {
         toast.push('err', err instanceof Error ? err.message : `${site}-${scenario} 로드 실패`);
@@ -513,7 +528,7 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
         setLoadingDetail(false);
       }
     },
-    [editor.isDirty, serverCode, loadTree, search, toast]
+    [editor.isDirty, serverCode, loadTree, search, toast, refreshVoicesCatalog]
   );
 
   useEffect(() => {
@@ -2314,6 +2329,28 @@ export const ScenariosPage: React.FC<ScenariosPageProps> = ({
                       }}
                     >
                       <FilePlus2 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="wise-icon-tooltip"
+                      data-tip="목록·캐시 새로고침"
+                      aria-label="목록·캐시 새로고침"
+                      disabled={loadingTree}
+                      onClick={() => {
+                        loadTree(search, true);
+                        refreshVoicesCatalog(true);
+                      }}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--muted)',
+                        cursor: loadingTree ? 'wait' : 'pointer',
+                        padding: 2,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <RefreshCw size={12.5} className={loadingTree ? 'animate-spin' : ''} />
                     </button>
                     <div style={{ width: 1, height: 11, background: 'var(--border)' }} />
                     <button

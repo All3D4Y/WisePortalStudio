@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.auth.deps import get_current_user, get_current_user_or_query_token, require_roles
 from app.config import get_settings
 from app.db.local_db import LocalVoiceFolder, LocalVoiceOverride, User, get_db, utcnow
+from app.db.oracle_repo import oracle_repo
 from app.services.analyzer import studio_service
 from app.services.audio_converter import AudioConverter
 from app.services.audit_service import write_audit_log
@@ -114,10 +115,11 @@ class LocalVoiceCreateFromTtsRequest(BaseModel):
 @router.get("")
 def list_voices(
     search: str = Query(default=""),
+    refresh: bool = Query(default=False),
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return studio_service.build_voice_catalog_and_usage(search=search, db=db)
+    return studio_service.build_voice_catalog_and_usage(search=search, db=db, refresh=refresh)
 
 
 @router.get("/usage")
@@ -584,8 +586,25 @@ def stream_voice_wav(
         else:
             ds_rdir, ds_fname = rdir, fname
         ds = DsClient()
+        effective_max_age = 300.0
+        if not force_refresh and oracle_repo.is_configured:
+            try:
+                latest_v_ts = oracle_repo.get_latest_voice_change_timestamp(days=30)
+                if latest_v_ts is not None:
+                    cpath = ds._cache_file_path(
+                        "voices", ds_rdir.strip("/\\"), ds_fname.strip("/\\"), ds.settings.ds_default_server_code
+                    )
+                    if cpath.is_file() and (latest_v_ts + 2.0) > cpath.stat().st_mtime:
+                        effective_max_age = 0.0
+            except Exception:
+                pass
         try:
-            res = ds.download_voice_vce(ds_rdir, ds_fname, force_refresh=force_refresh)
+            res = ds.download_voice_vce(
+                ds_rdir,
+                ds_fname,
+                force_refresh=force_refresh,
+                max_age_seconds=effective_max_age,
+            )
             vce_body = res.body
             from_cache = res.from_cache
         except DsProtocolError as exc:

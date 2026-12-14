@@ -405,10 +405,11 @@ def list_tablekinds(_user: User = Depends(get_current_user)):
 @router.get("/tree")
 def scenario_tree(
     search: str = Query(default=""),
+    refresh: bool = Query(default=False),
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    return studio_service.get_scenario_tree(search=search, db=db)
+    return studio_service.get_scenario_tree(search=search, db=db, refresh=refresh)
 
 
 @router.post("/fetch-ds")

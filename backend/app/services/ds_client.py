@@ -372,6 +372,7 @@ class DsClient:
         server_code: Optional[int] = None,
         use_cache: bool = True,
         force_refresh: bool = False,
+        max_age_seconds: Optional[float] = None,
     ) -> DsDownloadResult:
         """Download a single file from DS via GET-only TCP 7800 protocol."""
         srv = self.settings.ds_default_server_code if server_code is None else server_code
@@ -379,7 +380,13 @@ class DsClient:
         cache_path = self._cache_file_path(cache_kind, server_path, file_name, srv)
 
         t0 = time.perf_counter()
-        if use_cache and not force_refresh and cache_path.is_file():
+        cache_exists = cache_path.is_file()
+        cache_fresh = cache_exists
+        if cache_exists and max_age_seconds is not None:
+            age_sec = time.time() - cache_path.stat().st_mtime
+            cache_fresh = age_sec <= max_age_seconds
+
+        if use_cache and not force_refresh and cache_fresh:
             data = cache_path.read_bytes()
             return DsDownloadResult(
                 file_name=file_name,
@@ -443,6 +450,22 @@ class DsClient:
                 raise DsProtocolError(
                     f"Frame 2 file_body length mismatch: header={file_body_len}, actual={len(file_body)}"
                 )
+        except Exception:
+            # Graceful fallback to expired cache ONLY on non-forced TTL refresh failures
+            if use_cache and not force_refresh and cache_exists:
+                data = cache_path.read_bytes()
+                return DsDownloadResult(
+                    file_name=file_name,
+                    server_path=server_path,
+                    file_type=file_type,
+                    scenario_code=scenario_code,
+                    server_code=srv,
+                    body=data,
+                    from_cache=True,
+                    elapsed_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    sha256=hashlib.sha256(data).hexdigest(),
+                )
+            raise
         finally:
             sock.close()
 
@@ -467,6 +490,7 @@ class DsClient:
         scenario_code: int,
         server_code: Optional[int] = None,
         force_refresh: bool = False,
+        max_age_seconds: Optional[float] = None,
     ) -> DsDownloadResult:
         return self.download_file(
             server_path=self.settings.ds_download_path,
@@ -475,6 +499,7 @@ class DsClient:
             scenario_code=scenario_code,
             server_code=server_code,
             force_refresh=force_refresh,
+            max_age_seconds=max_age_seconds,
         )
 
     def download_scenario_vxml(
@@ -483,6 +508,7 @@ class DsClient:
         scenario_code: int,
         server_code: Optional[int] = None,
         force_refresh: bool = False,
+        max_age_seconds: Optional[float] = None,
     ) -> DsDownloadResult:
         return self.download_file(
             server_path=self.settings.ds_download_path,
@@ -491,6 +517,7 @@ class DsClient:
             scenario_code=scenario_code,
             server_code=server_code,
             force_refresh=force_refresh,
+            max_age_seconds=max_age_seconds,
         )
 
     def download_backup_xml(
@@ -516,6 +543,7 @@ class DsClient:
         file_name: str,
         server_code: Optional[int] = None,
         force_refresh: bool = False,
+        max_age_seconds: Optional[float] = None,
     ) -> DsDownloadResult:
         return self.download_file(
             server_path=record_dir.strip("/\\"),
@@ -524,6 +552,7 @@ class DsClient:
             scenario_code=0,
             server_code=server_code,
             force_refresh=force_refresh,
+            max_age_seconds=max_age_seconds,
         )
 
     def upload_and_sync_files(

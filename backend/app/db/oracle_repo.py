@@ -148,7 +148,7 @@ class OracleReadOnlyRepository:
             return []
         return self._cached(
             "sites",
-            60.0,
+            15.0,
             lambda: self.query(
                 "SELECT SITE_CODE, CENTER_CODE, SITE_NAME, INBOUND_SCENARIO_CODE, OUTBOUND_SCENARIO_CODE, DEL_YN "
                 "FROM MASTER_SITE WHERE NVL(DEL_YN, 0) = 0 ORDER BY SITE_CODE"
@@ -160,7 +160,7 @@ class OracleReadOnlyRepository:
             return []
         return self._cached(
             "scenario_groups",
-            60.0,
+            15.0,
             lambda: self.query(
                 "SELECT SCENARIO_GROUP_CODE, SITE_CODE, SCENARIO_GROUP_NAME, DEL_YN "
                 "FROM MASTER_SCENARIO_GROUP WHERE NVL(DEL_YN, 0) = 0 ORDER BY SITE_CODE, SCENARIO_GROUP_CODE"
@@ -172,7 +172,7 @@ class OracleReadOnlyRepository:
             return []
         return self._cached(
             "scenarios",
-            60.0,
+            15.0,
             lambda: self.query(
                 """
                 SELECT s.SITE_CODE, s.SCENARIO_CODE, s.SCENARIO_GROUP_CODE,
@@ -224,7 +224,7 @@ class OracleReadOnlyRepository:
             return []
         return self._cached(
             "record_classes",
-            60.0,
+            15.0,
             lambda: self.query(
                 "SELECT SITE_CODE, RECORD_CLASS_CODE, RECORD_CLASS_NAME, RECORD_CLASS_DIR "
                 "FROM MASTER_RECORD_CLASS WHERE NVL(DEL_YN, 0) = 0 ORDER BY SITE_CODE, RECORD_CLASS_CODE"
@@ -236,7 +236,7 @@ class OracleReadOnlyRepository:
             return []
         return self._cached(
             "record_files",
-            60.0,
+            15.0,
             lambda: self.query(
                 """
                 SELECT f.SITE_CODE, f.RECORD_FILE_CODE, f.RECORD_FILE_KIND,
@@ -258,7 +258,7 @@ class OracleReadOnlyRepository:
             return []
         rows = self._cached(
             "holiday_years",
-            120.0,
+            30.0,
             lambda: self.query(
                 "SELECT DISTINCT SUBSTR(HOLIDAY_DATE, 1, 4) AS YR FROM MASTER_HOLIDAY "
                 "WHERE LENGTH(HOLIDAY_DATE) >= 4 ORDER BY YR DESC"
@@ -329,7 +329,7 @@ class OracleReadOnlyRepository:
                 u["fields"] = by_key.get(key, [])
             return uuis
 
-        return self._cached("uuis", 120.0, _load)
+        return self._cached("uuis", 30.0, _load)
 
     def get_uui_lookup(self) -> Dict[Tuple[int, str], Dict[str, Any]]:
         """Map (site_code, uui_code) -> {expr, vars} for VXML compiler."""
@@ -358,7 +358,7 @@ class OracleReadOnlyRepository:
             return []
         return self._cached(
             "variables",
-            120.0,
+            30.0,
             lambda: self.query(
                 """
                 SELECT v.SITE_CODE, st.SITE_NAME, v.VARIABLE_NAME, v.VARIABLE_TYPE,
@@ -414,7 +414,7 @@ class OracleReadOnlyRepository:
                 p["fields"] = by_key.get(key, [])
             return pkts
 
-        return self._cached("packets", 120.0, _load)
+        return self._cached("packets", 30.0, _load)
 
     def get_packet_lookup(self) -> Dict[Tuple[int, str], Dict[str, Any]]:
         """Map (site_code, packet_code) -> {expr, vars, ip, port} for VXML compiler."""
@@ -481,6 +481,101 @@ class OracleReadOnlyRepository:
             """,
             {"lim": limit},
         )
+
+    def get_recent_scenario_change_timestamps(self, days: int = 30) -> Dict[Tuple[int, int], float]:
+        """Return latest Oracle modification epoch per (site_code, scenario_code) from DATA_DB_HISTORY & backups.
+
+        Used to automatically detect scenarios edited in the legacy WISEPORTAL desktop editor
+        so disk caches for reverse voice lookup and tree deep-search stay in sync.
+        """
+        if not self.is_configured:
+            return {}
+
+        def _load() -> Dict[Tuple[int, int], float]:
+            latest: Dict[Tuple[int, int], float] = {}
+            re_sce_sql = re.compile(r"SCENARIO_CODE\s*=\s*(\d+)", re.IGNORECASE)
+            re_studio = re.compile(r"MASTER_SCENARIO\s+(\d+)-(\d+)", re.IGNORECASE)
+
+            try:
+                hist_rows = self.query(
+                    """
+                    SELECT SITE_CODE, HISTORY_DATETIME, HISTORY_DESC
+                    FROM DATA_DB_HISTORY
+                    WHERE HISTORY_TABLENAME = 'MASTER_SCENARIO'
+                      AND HISTORY_DATETIME >= SYSDATE - :days
+                    """,
+                    {"days": int(days)},
+                )
+                for r in hist_rows:
+                    dt = r.get("history_datetime")
+                    if not hasattr(dt, "timestamp"):
+                        continue
+                    ts = float(dt.timestamp())
+                    desc = str(r.get("history_desc") or "")
+                    pair: Optional[Tuple[int, int]] = None
+                    m1 = re_sce_sql.search(desc)
+                    if m1 and r.get("site_code") is not None:
+                        pair = (int(r["site_code"]), int(m1.group(1)))
+                    else:
+                        m2 = re_studio.search(desc)
+                        if m2:
+                            pair = (int(m2.group(1)), int(m2.group(2)))
+                    if pair and (pair not in latest or ts > latest[pair]):
+                        latest[pair] = ts
+            except Exception:
+                pass
+
+            try:
+                bkp_rows = self.query(
+                    """
+                    SELECT SITE_CODE, SCENARIO_CODE, MAX(BACKUP_DATETIME) AS LAST_DT
+                    FROM MASTER_SCENARIO_BACKUP
+                    WHERE NVL(DEL_YN, 0) = 0
+                      AND BACKUP_DATETIME >= SYSDATE - :days
+                    GROUP BY SITE_CODE, SCENARIO_CODE
+                    """,
+                    {"days": int(days)},
+                )
+                for r in bkp_rows:
+                    dt = r.get("last_dt")
+                    if not hasattr(dt, "timestamp"):
+                        continue
+                    if r.get("site_code") is None or r.get("scenario_code") is None:
+                        continue
+                    pair = (int(r["site_code"]), int(r["scenario_code"]))
+                    ts = float(dt.timestamp())
+                    if pair not in latest or ts > latest[pair]:
+                        latest[pair] = ts
+            except Exception:
+                pass
+
+            return latest
+
+        return self._cached(f"recent_scenario_changes_{days}", 10.0, _load)
+
+    def get_latest_voice_change_timestamp(self, days: int = 30) -> Optional[float]:
+        """Return latest Oracle timestamp when MASTER_RECORD_FILE or MASTER_RECORD_CLASS changed."""
+        if not self.is_configured:
+            return None
+
+        def _load() -> Optional[float]:
+            try:
+                rows = self.query(
+                    """
+                    SELECT MAX(HISTORY_DATETIME) AS LAST_DT
+                    FROM DATA_DB_HISTORY
+                    WHERE HISTORY_TABLENAME IN ('MASTER_RECORD_FILE', 'MASTER_RECORD_CLASS')
+                      AND HISTORY_DATETIME >= SYSDATE - :days
+                    """,
+                    {"days": int(days)},
+                )
+                if rows and hasattr(rows[0].get("last_dt"), "timestamp"):
+                    return float(rows[0]["last_dt"].timestamp())
+            except Exception:
+                pass
+            return None
+
+        return self._cached(f"latest_voice_change_{days}", 10.0, _load)
 
     # ------------------------------------------------------------------
     # Stage 3 Strictly Guarded & Audited Oracle Write Operations

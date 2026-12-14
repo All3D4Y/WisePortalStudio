@@ -46,6 +46,8 @@ class ScenarioStudioService:
         self.ds = ds or DsClient(self.settings)
         self.oracle = oracle or oracle_repo
         self._scan_lock = threading.Lock()
+        self._stale_sync_lock = threading.Lock()
+        self._last_stale_sync_mono: float = 0.0
         self._scan_state: Dict[str, Any] = {
             "running": False,
             "done": 0,
@@ -141,6 +143,87 @@ class ScenarioStudioService:
         pairs.sort(key=lambda x: (x[0], x[1]))
         return pairs
 
+    def sync_stale_cached_scenarios(
+        self,
+        force: bool = False,
+        max_refresh: int = 25,
+        cooldown_sec: float = 30.0,
+    ) -> Dict[str, Any]:
+        """Refresh disk-cached scenarios that were modified externally (e.g. legacy desktop editor).
+
+        Uses Oracle DATA_DB_HISTORY & MASTER_SCENARIO_BACKUP timestamps so ONLY recently changed
+        scenarios are re-fetched from DS, keeping reverse voice usage (`역추적`) and tree search fresh.
+        """
+        if not self.oracle.is_configured:
+            return {"checked": 0, "stale": 0, "refreshed": 0, "changed": 0}
+
+        now_mono = time.monotonic()
+        if not force and (now_mono - self._last_stale_sync_mono) < cooldown_sec:
+            return {"checked": 0, "stale": 0, "refreshed": 0, "changed": 0, "skipped_cooldown": True}
+
+        if not self._stale_sync_lock.acquire(blocking=force):
+            return {"checked": 0, "stale": 0, "refreshed": 0, "changed": 0, "skipped_busy": True}
+
+        try:
+            now_mono = time.monotonic()
+            if not force and (now_mono - self._last_stale_sync_mono) < cooldown_sec:
+                return {"checked": 0, "stale": 0, "refreshed": 0, "changed": 0, "skipped_cooldown": True}
+
+            recent_map = self.oracle.get_recent_scenario_change_timestamps(days=30)
+            if not recent_map:
+                self._last_stale_sync_mono = time.monotonic()
+                return {"checked": 0, "stale": 0, "refreshed": 0, "changed": 0}
+
+            cached_pairs = self._list_cached_scenario_pairs()
+            stale_targets: List[Tuple[int, int, Path, float]] = []
+            for sc_site, sc_code, fpath in cached_pairs:
+                oracle_ts = recent_map.get((sc_site, sc_code))
+                if oracle_ts is None:
+                    continue
+                try:
+                    mtime = fpath.stat().st_mtime
+                except OSError:
+                    continue
+                # 2s clock-skew buffer between Oracle SYSDATE and local disk mtime
+                if (oracle_ts + 2.0) > mtime:
+                    stale_targets.append((sc_site, sc_code, fpath, oracle_ts))
+
+            stale_targets.sort(key=lambda x: x[3], reverse=True)
+            refreshed = 0
+            changed = 0
+            srv = self.settings.ds_default_server_code
+            for sc_site, sc_code, fpath, _oracle_ts in stale_targets[:max_refresh]:
+                try:
+                    old_bytes = fpath.read_bytes() if fpath.is_file() else None
+                    dl = self.ds.download_scenario_xml(
+                        sc_site, sc_code, server_code=srv, force_refresh=True
+                    )
+                    refreshed += 1
+                    vxml_path = self.ds._cache_file_path(
+                        "scenarios", self.settings.ds_download_path, f"{sc_site}-{sc_code}.vxml", srv
+                    )
+                    if old_bytes != dl.body or not vxml_path.is_file():
+                        if old_bytes != dl.body:
+                            changed += 1
+                        try:
+                            self.ds.download_scenario_vxml(
+                                sc_site, sc_code, server_code=srv, force_refresh=True
+                            )
+                        except Exception:
+                            pass
+                except Exception:
+                    continue
+
+            self._last_stale_sync_mono = time.monotonic()
+            return {
+                "checked": len(cached_pairs),
+                "stale": len(stale_targets),
+                "refreshed": refreshed,
+                "changed": changed,
+            }
+        finally:
+            self._stale_sync_lock.release()
+
     def _build_voice_maps(
         self, site_code: Optional[int] = None
     ) -> Tuple[Dict[int, str], Optional[Dict[str, Dict[str, Any]]]]:
@@ -233,33 +316,67 @@ class ScenarioStudioService:
                 .first()
             )
 
+        if force_refresh:
+            self.oracle.clear_cache()
+
         from_local_draft = bool(local_rec and local_rec.xml_content and (local_rec.is_local_draft or not force_refresh))
         xml_body: bytes
         from_cache = True
         vxml_res = None
         vxml_err = None
+        srv = self.settings.ds_default_server_code if server_code is None else server_code
 
         if from_local_draft and local_rec and local_rec.xml_content:
             xml_body = encode_wise_xml(local_rec.xml_content, "euc-kr")
             if not local_rec.is_local_draft:
                 try:
                     vxml_res = self.ds.download_scenario_vxml(
-                        site_code, scenario_code, server_code=server_code, force_refresh=False
+                        site_code, scenario_code, server_code=srv, force_refresh=False
                     )
                 except Exception as exc:
                     vxml_err = str(exc)
         else:
-            xml_res = self.ds.download_scenario_xml(
-                site_code, scenario_code, server_code=server_code, force_refresh=force_refresh
+            # Always fetch live XML from DS so changes made in the legacy desktop editor appear immediately.
+            # If live DS is temporarily unreachable on a normal open, gracefully fall back to disk cache.
+            xml_cache_path = self.ds._cache_file_path(
+                "scenarios", self.settings.ds_download_path, f"{site_code}-{scenario_code}.xml", srv
             )
-            xml_body = xml_res.body
-            from_cache = xml_res.from_cache
+            vxml_cache_path = self.ds._cache_file_path(
+                "scenarios", self.settings.ds_download_path, f"{site_code}-{scenario_code}.vxml", srv
+            )
+            prev_xml_bytes = xml_cache_path.read_bytes() if xml_cache_path.is_file() else None
+            xml_changed = False
+
+            try:
+                xml_res = self.ds.download_scenario_xml(
+                    site_code, scenario_code, server_code=srv, force_refresh=True
+                )
+                xml_body = xml_res.body
+                from_cache = xml_res.from_cache
+                xml_changed = (prev_xml_bytes is None) or (xml_body != prev_xml_bytes)
+            except Exception:
+                if not force_refresh and prev_xml_bytes is not None:
+                    xml_body = prev_xml_bytes
+                    from_cache = True
+                else:
+                    raise
+
+            # Reuse cached .vxml when live .xml is byte-identical (saves ~1.5s), otherwise refresh .vxml too.
+            need_live_vxml = force_refresh or xml_changed or (not vxml_cache_path.is_file())
             try:
                 vxml_res = self.ds.download_scenario_vxml(
-                    site_code, scenario_code, server_code=server_code, force_refresh=force_refresh
+                    site_code, scenario_code, server_code=srv, force_refresh=need_live_vxml
                 )
             except Exception as exc:
-                vxml_err = str(exc)
+                if need_live_vxml and not force_refresh and vxml_cache_path.is_file():
+                    try:
+                        vxml_res = self.ds.download_scenario_vxml(
+                            site_code, scenario_code, server_code=srv, force_refresh=False
+                        )
+                    except Exception as exc2:
+                        vxml_err = str(exc2)
+                else:
+                    vxml_err = str(exc)
 
         by_code, by_path = self._build_voice_maps(site_code=site_code)
         parsed = parse_scenario_xml(
@@ -852,9 +969,16 @@ class ScenarioStudioService:
         db.commit()
         return {"ok": True}
 
-    def get_scenario_tree(self, search: str = "", db: Optional[Session] = None) -> Dict[str, Any]:
+    def get_scenario_tree(
+        self, search: str = "", db: Optional[Session] = None, refresh: bool = False
+    ) -> Dict[str, Any]:
         """Return Site -> Group -> Scenario tree + optional deep search across cached XMLs."""
         q = search.strip().lower()
+        if refresh:
+            self.oracle.clear_cache()
+            self.sync_stale_cached_scenarios(force=True)
+        elif q:
+            self.sync_stale_cached_scenarios(force=False)
         source_mode = "ds-cache"
         sites_map: Dict[int, Dict[str, Any]] = {}
 
@@ -1079,8 +1203,13 @@ class ScenarioStudioService:
             "sites": sites_list,
         }
 
-    def build_voice_catalog_and_usage(self, search: str = "", db: Optional[Session] = None) -> Dict[str, Any]:
+    def build_voice_catalog_and_usage(
+        self, search: str = "", db: Optional[Session] = None, refresh: bool = False
+    ) -> Dict[str, Any]:
         """Build searchable voice catalog + reverse lookup + local folder/edit/delete overlays."""
+        if refresh:
+            self.oracle.clear_cache()
+        self.sync_stale_cached_scenarios(force=refresh)
         q = search.strip().lower()
         usage_map: Dict[str, List[Dict[str, Any]]] = {}
         discovered_from_xml: Dict[str, Dict[str, Any]] = {}

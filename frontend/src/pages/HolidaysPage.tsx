@@ -68,10 +68,10 @@ export const HolidaysPage: React.FC = () => {
   const tableWrapRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
-    async (y: string) => {
+    async (y: string, refresh = false) => {
       setLoading(true);
       try {
-        setData(await api.holidayMatrix(y));
+        setData(await api.holidayMatrix(y, refresh));
         setPage(1);
       } catch (err) {
         toast.push('err', err instanceof Error ? err.message : '휴일 조회 실패');
@@ -299,7 +299,7 @@ export const HolidaysPage: React.FC = () => {
               CSV
             </button>
           )}
-          <button type="button" className="studio-btn is-icon" onClick={() => load(year)} disabled={loading} title="새로고침">
+          <button type="button" className="studio-btn is-icon" onClick={() => load(year, true)} disabled={loading} title="새로고침">
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>

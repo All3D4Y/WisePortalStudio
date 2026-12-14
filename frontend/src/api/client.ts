@@ -143,8 +143,10 @@ export const api = {
     }),
 
   // Scenarios
-  scenarioTree: (search = '') =>
-    request<ScenarioTreeResponse>(`/api/scenarios/tree?search=${encodeURIComponent(search)}`),
+  scenarioTree: (search = '', refresh = false) =>
+    request<ScenarioTreeResponse>(
+      `/api/scenarios/tree?search=${encodeURIComponent(search)}${refresh ? '&refresh=true' : ''}`
+    ),
   scenarioDetail: (siteCode: number, scenarioCode: number, forceRefresh = false, serverCode = 0) =>
     request<ScenarioDetailDto>(
       `/api/scenarios/${siteCode}/${scenarioCode}?force_refresh=${forceRefresh ? 'true' : 'false'}&server_code=${serverCode}`
@@ -325,8 +327,10 @@ export const api = {
     }),
 
   // Voices
-  voices: (search = '') =>
-    request<VoiceCatalogResponse>(`/api/voices?search=${encodeURIComponent(search)}`),
+  voices: (search = '', refresh = false) =>
+    request<VoiceCatalogResponse>(
+      `/api/voices?search=${encodeURIComponent(search)}${refresh ? '&refresh=true' : ''}`
+    ),
   createVoiceFolder: (payload: {
     record_dir: string;
     site_code?: number | null;
@@ -456,8 +460,10 @@ export const api = {
     request<{ ok: boolean; id: number }>(`/api/tts/clips/${clipId}`, { method: 'DELETE' }),
 
   // Holidays
-  holidayMatrix: (year: string) =>
-    request<HolidayMatrixResponse>(`/api/holidays/matrix?year=${encodeURIComponent(year)}`),
+  holidayMatrix: (year: string, refresh = false) =>
+    request<HolidayMatrixResponse>(
+      `/api/holidays/matrix?year=${encodeURIComponent(year)}${refresh ? '&refresh=true' : ''}`
+    ),
   upsertHolidayCell: (payload: {
     site_code: number;
     holiday_date: string;
@@ -489,8 +495,10 @@ export const api = {
     }),
 
   // Masters
-  masterTable: (kind: string, search = '') =>
-    request<MasterTableResponse>(`/api/masters/${encodeURIComponent(kind)}?search=${encodeURIComponent(search)}`),
+  masterTable: (kind: string, search = '', refresh = false) =>
+    request<MasterTableResponse>(
+      `/api/masters/${encodeURIComponent(kind)}?search=${encodeURIComponent(search)}${refresh ? '&refresh=true' : ''}`
+    ),
 
   // Audit
   auditLogs: (params: { keyword?: string; action?: string; status?: string; limit?: number; offset?: number }) => {

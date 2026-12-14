@@ -579,9 +579,11 @@ class DeployService:
             except Exception as exc:
                 oracle_error = str(exc)
 
-        # If production server(s) succeeded AND Oracle synced, mark local draft as published
+        # If production server(s) succeeded, mark local draft as published and clear local xml_content
+        # so subsequent opens always load live DS XML (preserving visual groups/locks/metadata).
         if batch_res.all_ok and oracle_synced and any(c in PROD_SERVER_CODES for c in codes) and local_rec:
             local_rec.is_local_draft = False
+            local_rec.xml_content = None
             local_rec.updated_by = user.username
             local_rec.updated_at = utcnow()
 
@@ -775,7 +777,11 @@ class DeployService:
             .first()
         )
         if local_rec:
-            local_rec.xml_content = restored_xml_text
+            if batch_res.all_ok and any(c in PROD_SERVER_CODES for c in codes):
+                local_rec.is_local_draft = False
+                local_rec.xml_content = None
+            else:
+                local_rec.xml_content = restored_xml_text
             local_rec.updated_by = user.username
             local_rec.updated_at = utcnow()
 

@@ -88,10 +88,10 @@ export const MastersPage: React.FC = () => {
   const tableWrapRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(
-    async (k: MasterKind, q = '') => {
+    async (k: MasterKind, q = '', refresh = false) => {
       setLoading(true);
       try {
-        setData(await api.masterTable(k, q));
+        setData(await api.masterTable(k, q, refresh));
         setPage(1);
       } catch (err) {
         toast.push('err', err instanceof Error ? err.message : '마스터 테이블 조회 실패');
@@ -189,7 +189,7 @@ export const MastersPage: React.FC = () => {
               CSV
             </button>
           )}
-          <button type="button" className="studio-btn is-sm" onClick={() => load(kind, search)} disabled={loading}>
+          <button type="button" className="studio-btn is-sm" onClick={() => load(kind, search, true)} disabled={loading}>
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
             새로고침
           </button>

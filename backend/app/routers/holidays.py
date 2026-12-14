@@ -60,9 +60,12 @@ class LocalHolidayBulkRequest(BaseModel):
 @router.get("/matrix")
 def holiday_matrix(
     year: Optional[str] = Query(default=None),
+    refresh: bool = Query(default=False),
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if refresh:
+        oracle_repo.clear_cache()
     raw_year = (year or "all").strip()
     is_all_years = raw_year.lower() == "all"
     target_year = "all" if is_all_years else raw_year
