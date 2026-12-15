@@ -54,6 +54,14 @@ export interface SystemStatusDto {
     provider: string;
     ready: boolean;
   };
+  telops?: {
+    configured: boolean;
+    noop: boolean;
+    reachable: boolean;
+    base_url: string;
+    ap_center_count?: number;
+    message: string;
+  };
 }
 
 export interface ScenarioTreeItem {
@@ -710,4 +718,173 @@ export interface HolidayPreflightResponse {
     is_deleted: boolean;
     before: { holiday_type: string; holiday_desc: string } | null;
   }>;
+}
+
+export interface CenterHolidayProfileDto {
+  id: number;
+  center_name: string;
+  telops_center_code: string | null;
+  wise_site_code: number | null;
+  genesys_stat_table_name: string | null;
+  default_holiday_policy: 'HOLIDAY_OFF' | 'ALWAYS_OPEN';
+  has_ap: boolean;
+  ap_url: string;
+  location: string;
+  sort_order: number;
+  is_active: boolean;
+  note: string;
+  table_exists_in_cme: boolean;
+  stat_table_dbid: number | null;
+  is_test_table: boolean;
+  updated_by?: string;
+  updated_at?: string | null;
+}
+
+export interface GenesysHolidayCell {
+  desc: string;
+  stat_day_dbid: number | null;
+  stat_day_name: string;
+  state: string;
+  is_local: boolean;
+  local_op: 'ADD' | 'UPDATE' | null;
+}
+
+export interface GenesysHolidayRow {
+  date: string;
+  formatted_date: string;
+  summary_desc: string;
+  present_count: number;
+  cells: Record<string, GenesysHolidayCell>;
+}
+
+export interface GenesysHolidayMatrixResponse {
+  telops_connected: boolean;
+  noop_mode: boolean;
+  year: string;
+  available_years: string[];
+  profile_count: number;
+  all_profile_count: number;
+  date_count: number;
+  local_change_count: number;
+  total_local_pending: number;
+  live_stat_tables: string[];
+  profiles: CenterHolidayProfileDto[];
+  dates: GenesysHolidayRow[];
+  message?: string;
+}
+
+export interface TelOpsCenterItem {
+  center_code: string;
+  center_name: string;
+  location: string;
+  has_ap: boolean;
+  ap_url: string;
+  ap_enabled: boolean;
+  use_ivr: boolean;
+  in_dial_plan: boolean;
+  note: string;
+}
+
+export interface LiveStatTableSummary {
+  dbid: number;
+  name: string;
+  type: string;
+  state: string;
+  stat_day_count: number;
+  stat_day_dbids: number[];
+}
+
+export interface GenesysProfilesResponse {
+  telops_connected: boolean;
+  noop_mode: boolean;
+  total: number;
+  profiles: CenterHolidayProfileDto[];
+  telops_centers: TelOpsCenterItem[];
+  live_stat_tables: LiveStatTableSummary[];
+}
+
+export interface GenesysPreflightChange {
+  change_key: string;
+  op: 'ADD' | 'UPDATE' | 'REMOVE';
+  profile_id: number;
+  center_name: string;
+  stat_table_name: string;
+  table_exists_in_cme: boolean;
+  will_create_table: boolean;
+  is_test_table: boolean;
+  holiday_date: string;
+  holiday_desc: string;
+  is_deleted: boolean;
+  before: Record<string, unknown> | null;
+}
+
+export interface GenesysPreflightResponse {
+  year: string;
+  deploy_mode: string;
+  test_mode: boolean;
+  telops_connected: boolean;
+  can_execute: boolean;
+  block_reasons: string[];
+  required_confirm_text: string;
+  counts: { ADD: number; UPDATE: number; REMOVE: number };
+  total_changes: number;
+  new_table_count: number;
+  changes: GenesysPreflightChange[];
+}
+
+export interface GenesysSyncOutcomeItem {
+  date: string;
+  table_name: string;
+  center_name: string;
+  action: 'ADD' | 'REMOVE' | string;
+  status: 'OK' | 'SKIPPED' | 'FAILED' | string;
+  created_table: boolean;
+  stat_day_dbid: number | null;
+  stat_day_name: string;
+  message: string;
+  change_keys: string[];
+}
+
+export interface GenesysSyncExecuteResponse {
+  deploy_id: number;
+  status: 'OK' | 'PARTIAL' | 'FAILED' | string;
+  ok: boolean;
+  partial: boolean;
+  total: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  cleared_count: number;
+  failed_change_keys: string[];
+  results: GenesysSyncOutcomeItem[];
+}
+
+export interface GenesysCleanupConfigDto {
+  noop: boolean;
+  enabled: boolean;
+  retention_days: number;
+  last_run_at: string;
+  last_run_status: string;
+  last_deleted_count: number;
+  last_message: string;
+}
+
+export interface GenesysCleanupCandidateDto {
+  dbid: number;
+  name: string;
+  date: string;
+  formatted_date: string;
+  linked_tables: string[];
+}
+
+export interface GenesysCleanupExecuteResponse {
+  dry_run: boolean;
+  older_than_days: number;
+  cutoff_date: string;
+  candidate_count: number;
+  detached_table_count: number;
+  deleted_day_count: number;
+  failed_count: number;
+  candidates: GenesysCleanupCandidateDto[];
+  errors: string[];
 }

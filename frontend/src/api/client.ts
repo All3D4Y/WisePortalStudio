@@ -1,8 +1,15 @@
 import {
   AuditLogDto,
   BackupSnapshotItem,
+  CenterHolidayProfileDto,
   DeployConfigDto,
   DeployHistoryDto,
+  GenesysCleanupConfigDto,
+  GenesysCleanupExecuteResponse,
+  GenesysHolidayMatrixResponse,
+  GenesysPreflightResponse,
+  GenesysProfilesResponse,
+  GenesysSyncExecuteResponse,
   HolidayMatrixResponse,
   HolidayPreflightResponse,
   MasterTableResponse,
@@ -691,6 +698,114 @@ export const api = {
       status: string;
       oracle_result: { inserted: number; updated: number; deleted: number };
     }>('/api/deploy/holidays/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Genesys Holidays (TelOps PSDK Integration)
+  genesysHolidayMatrix: (year: string, refresh = false) =>
+    request<GenesysHolidayMatrixResponse>(
+      `/api/holidays/genesys/matrix?year=${encodeURIComponent(year)}${refresh ? '&refresh=true' : ''}`
+    ),
+  genesysHolidayProfiles: () => request<GenesysProfilesResponse>('/api/holidays/genesys/profiles'),
+  createGenesysProfile: (payload: {
+    center_name: string;
+    telops_center_code?: string | null;
+    wise_site_code?: number | null;
+    genesys_stat_table_name?: string | null;
+    default_holiday_policy?: 'HOLIDAY_OFF' | 'ALWAYS_OPEN';
+    has_ap?: boolean;
+    ap_url?: string;
+    location?: string;
+    is_active?: boolean;
+    note?: string;
+  }) =>
+    request<CenterHolidayProfileDto>('/api/holidays/genesys/profiles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateGenesysProfile: (
+    profileId: number,
+    payload: Partial<{
+      center_name: string;
+      telops_center_code: string | null;
+      wise_site_code: number | null;
+      genesys_stat_table_name: string | null;
+      default_holiday_policy: 'HOLIDAY_OFF' | 'ALWAYS_OPEN';
+      has_ap: boolean;
+      ap_url: string;
+      location: string;
+      sort_order: number;
+      is_active: boolean;
+      note: string;
+    }>
+  ) =>
+    request<CenterHolidayProfileDto>(`/api/holidays/genesys/profiles/${profileId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteGenesysProfile: (profileId: number) =>
+    request<{ ok: boolean; id: number }>(`/api/holidays/genesys/profiles/${profileId}`, {
+      method: 'DELETE',
+    }),
+  syncTelOpsApProfiles: () =>
+    request<{ ok: boolean; seeded: boolean; added: number; skipped: number }>('/api/holidays/genesys/profiles/sync-ap', {
+      method: 'POST',
+    }),
+  upsertGenesysHolidayCell: (payload: {
+    profile_id: number;
+    holiday_date: string;
+    holiday_desc?: string;
+    delete?: boolean;
+  }) =>
+    request<{ ok: boolean; profile_id: number; holiday_date: string; deleted: boolean }>(
+      '/api/holidays/genesys/local/cell',
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  bulkUpsertGenesysHolidays: (payload: {
+    holiday_date: string;
+    end_date?: string;
+    holiday_desc: string;
+    profile_ids: number[];
+  }) =>
+    request<{
+      ok: boolean;
+      holiday_date: string;
+      end_date: string;
+      date_count: number;
+      applied_count: number;
+      total_cells: number;
+    }>('/api/holidays/genesys/local/bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  preflightGenesysHolidaySync: (year?: string) =>
+    request<GenesysPreflightResponse>('/api/holidays/genesys/sync/preflight', {
+      method: 'POST',
+      body: JSON.stringify({ year: year || null }),
+    }),
+  executeGenesysHolidaySync: (payload: {
+    year?: string;
+    memo: string;
+    confirm_text: string;
+    auto_create_missing_tables?: boolean;
+    only_change_keys?: string[];
+  }) =>
+    request<GenesysSyncExecuteResponse>('/api/holidays/genesys/sync/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  genesysCleanupConfig: () => request<GenesysCleanupConfigDto>('/api/holidays/genesys/cleanup/config'),
+  saveGenesysCleanupConfig: (payload: { enabled: boolean; retention_days: number }) =>
+    request<GenesysCleanupConfigDto>('/api/holidays/genesys/cleanup/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  executeGenesysCleanup: (payload: { older_than_days?: number; dry_run: boolean; confirm_text?: string }) =>
+    request<GenesysCleanupExecuteResponse>('/api/holidays/genesys/cleanup/execute', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

@@ -676,6 +676,25 @@ export const StudioShell: React.FC = () => {
                         </span>
                       </td>
                     </tr>
+                    {status.telops && (
+                      <tr>
+                        <td style={{ fontWeight: 700 }}>TelOps 연동</td>
+                        <td className="mono">
+                          <span
+                            className={`pill ${
+                              status.telops.reachable ? 'pill-ok' : status.telops.noop ? 'pill-muted' : 'pill-err'
+                            }`}
+                            style={{ fontSize: 10.5 }}
+                          >
+                            {status.telops.reachable
+                              ? `연결됨 · AP 센터 ${status.telops.ap_center_count ?? 0}개`
+                              : status.telops.noop
+                              ? 'NoOp 모드 (미설정)'
+                              : status.telops.message || '연결 실패'}
+                          </span>
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>

@@ -1,0 +1,290 @@
+"""Regression tests for Genesys Holiday integration, CenterHolidayProfile, TelOps client, and WISE internal API."""
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.config import Settings
+from app.db.local_db import (
+    Base,
+    CenterHolidayProfile,
+    LocalGenesysHolidayOverride,
+    User,
+    get_db,
+)
+from app.main import app
+from app.services.runtime_mode import reset_runtime_test_mode_cache, set_deploy_test_mode
+from app.services.telops_holiday_client import TelOpsHolidayClient, TelOpsNotConfiguredError
+
+
+def _make_db(tmp_path: Path):
+    db_file = tmp_path / "test_genesys.db"
+    eng = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=eng)
+    Sess = sessionmaker(bind=eng, autoflush=False, autocommit=False)
+    return eng, Sess
+
+
+def _make_admin(db) -> User:
+    u = User(username="admin", display_name="관리자", password_hash="x", role="ADMIN", is_active=True)
+    db.add(u)
+    db.commit()
+    db.refresh(u)
+    return u
+
+
+def _make_settings(tmp_path: Path, **overrides) -> Settings:
+    defaults = dict(
+        wise_read_only=False,
+        wise_deploy_enabled=True,
+        wise_deploy_allowed_servers="2,0,1",
+        wise_oracle_write_enabled=True,
+        studio_data_dir=str(tmp_path / "data"),
+        studio_cache_dir=str(tmp_path / "cache"),
+        local_db_url=f"sqlite:///{tmp_path / 'test.db'}",
+        telops_internal_base_url="http://127.0.0.1:18090",
+        telops_internal_api_key="test-shared-key",
+        wise_internal_api_key="test-shared-key",
+    )
+    defaults.update(overrides)
+    return Settings(**defaults)
+
+
+def test_telops_client_noop_mode(tmp_path: Path):
+    settings = _make_settings(tmp_path, telops_internal_base_url="")
+    cli = TelOpsHolidayClient(settings=settings)
+    assert not cli.is_configured
+    assert cli.ping()["noop"] is True
+    assert cli.list_centers(ap_only=True)["noop"] is True
+    hol = cli.get_holidays("2026")
+    assert hol["noop"] is True and hol["connected"] is False
+    with pytest.raises(TelOpsNotConfiguredError):
+        cli.sync_holidays([{"date": "20261225", "name": "성탄절", "enabled_stat_tables": ["HOLIDAY_TEST"]}])
+
+
+def test_auto_seed_ap_profiles_and_partial_retry(tmp_path: Path):
+    _, Sess = _make_db(tmp_path)
+    db = Sess()
+    admin = _make_admin(db)
+    settings = _make_settings(tmp_path)
+    reset_runtime_test_mode_cache(False)
+
+    fake_centers = {
+        "noop": False,
+        "total_count": 2,
+        "ap_count": 2,
+        "centers": [
+            {"center_code": "더본코리아", "center_name": "더본코리아", "location": "23층", "has_ap": True, "ap_url": "https://theborn-ap.lbucess.com/login", "ap_enabled": True, "use_ivr": False, "in_dial_plan": True, "note": ""},
+            {"center_code": "서브웨이", "center_name": "서브웨이", "location": "25층", "has_ap": True, "ap_url": "http://10.62.130.220:12101/login", "ap_enabled": True, "use_ivr": False, "in_dial_plan": True, "note": ""},
+        ],
+    }
+    fake_holidays = {
+        "connected": True,
+        "noop": False,
+        "year": "all",
+        "available_years": ["2026"],
+        "tables": [
+            {
+                "table_name": "HOLIDAY_TEST",
+                "table_dbid": 101,
+                "table_type": "CFGSpecialDayTable",
+                "table_state": "CFGEnabled",
+                "days": [{"dbid": 102, "name": "TEST_20261225", "date": "20261225", "formatted_date": "2026-12-25", "desc": "테스트", "state": "CFGEnabled", "start_time": 480, "end_time": 1020, "is_day_of_week": False}],
+            }
+        ],
+        "all_stat_days": [],
+        "stat_table_names": ["HOLIDAY_TEST"],
+        "message": "",
+    }
+
+    from app.auth.deps import get_current_user
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: admin
+
+    try:
+        with (
+            patch("app.routers.genesys_holidays.get_settings", return_value=settings),
+            patch("app.main.get_settings", return_value=settings),
+            patch.object(TelOpsHolidayClient, "is_configured", True),
+            patch("app.routers.genesys_holidays.telops_holiday_client.list_centers", return_value=fake_centers),
+            patch("app.routers.genesys_holidays.telops_holiday_client.get_holidays", return_value=fake_holidays),
+        ):
+            client = TestClient(app)
+
+            # 1) First matrix call auto-seeds AP centers + HOLIDAY_TEST
+            r = client.get("/api/holidays/genesys/matrix?year=all")
+            assert r.status_code == 200
+            body = r.json()
+            assert body["telops_connected"] is True
+            assert body["profile_count"] == 3  # 2 AP centers + HOLIDAY_TEST
+            by_tbl = {p["genesys_stat_table_name"]: p for p in body["profiles"]}
+            assert by_tbl["HOLIDAY_더본코리아"]["default_holiday_policy"] == "HOLIDAY_OFF"
+            assert by_tbl["HOLIDAY_TEST"]["default_holiday_policy"] == "ALWAYS_OPEN"
+            assert by_tbl["HOLIDAY_TEST"]["table_exists_in_cme"] is True
+            assert len(body["dates"]) == 1 and body["dates"][0]["date"] == "20261225"
+
+            # 2) Duplicate CfgStatTable returns 409
+            r_dup = client.post(
+                "/api/holidays/genesys/profiles",
+                json={"center_name": "중복테스트", "genesys_stat_table_name": "HOLIDAY_더본코리아"},
+            )
+            assert r_dup.status_code == 409
+
+            # 3) Bulk stage holiday for both AP centers
+            p1 = by_tbl["HOLIDAY_더본코리아"]["id"]
+            p2 = by_tbl["HOLIDAY_서브웨이"]["id"]
+            r_bulk = client.post(
+                "/api/holidays/genesys/local/bulk",
+                json={"holiday_date": "2026-09-24", "end_date": "2026-09-24", "holiday_desc": "추석연휴", "profile_ids": [p1, p2]},
+            )
+            assert r_bulk.status_code == 200
+            assert r_bulk.json()["applied_count"] == 2
+
+            # 4) In test_mode=True, prod tables are BLOCKED
+            set_deploy_test_mode(db, True, "admin")
+            r_pf_blocked = client.post("/api/holidays/genesys/sync/preflight", json={"year": "2026"})
+            assert r_pf_blocked.status_code == 200
+            assert r_pf_blocked.json()["can_execute"] is False
+
+            # 5) Turn test_mode=False -> Preflight allowed -> Simulate PARTIAL failure (1 OK, 1 FAILED)
+            set_deploy_test_mode(db, False, "admin")
+            r_pf_ok = client.post("/api/holidays/genesys/sync/preflight", json={"year": "2026"})
+            assert r_pf_ok.status_code == 200
+            assert r_pf_ok.json()["can_execute"] is True
+            assert r_pf_ok.json()["required_confirm_text"] == "Genesys반영"
+
+            partial_res = {
+                "ok": False,
+                "partial": True,
+                "total": 2,
+                "succeeded": 1,
+                "skipped": 0,
+                "failed": 1,
+                "results": [
+                    {"date": "20260924", "table_name": "HOLIDAY_더본코리아", "action": "ADD", "status": "OK", "created_table": True, "stat_day_dbid": 201, "stat_day_name": "20260924_추석연휴", "message": "ok"},
+                    {"date": "20260924", "table_name": "HOLIDAY_서브웨이", "action": "ADD", "status": "FAILED", "created_table": False, "stat_day_dbid": None, "stat_day_name": "", "message": "Config Server timeout"},
+                ],
+            }
+            with patch("app.routers.genesys_holidays.telops_holiday_client.sync_holidays", return_value=partial_res):
+                r_exec = client.post(
+                    "/api/holidays/genesys/sync/execute",
+                    json={"year": "2026", "memo": "추석 반영", "confirm_text": "Genesys반영"},
+                )
+            assert r_exec.status_code == 200
+            exec_body = r_exec.json()
+            assert exec_body["status"] == "PARTIAL"
+            assert exec_body["cleared_count"] == 1
+            assert exec_body["failed_change_keys"] == [f"{p2}:20260924"]
+
+            # Verify ONLY failed row remains in SQLite
+            rem = db.query(LocalGenesysHolidayOverride).all()
+            assert len(rem) == 1
+            assert rem[0].profile_id == p2
+
+            # 6) Retry ONLY failed key -> clears remaining row
+            retry_res = {
+                "ok": True,
+                "partial": False,
+                "total": 1,
+                "succeeded": 1,
+                "skipped": 0,
+                "failed": 0,
+                "results": [
+                    {"date": "20260924", "table_name": "HOLIDAY_서브웨이", "action": "ADD", "status": "OK", "created_table": True, "stat_day_dbid": 201, "stat_day_name": "20260924_추석연휴", "message": "ok"},
+                ],
+            }
+            with patch("app.routers.genesys_holidays.telops_holiday_client.sync_holidays", return_value=retry_res):
+                r_retry = client.post(
+                    "/api/holidays/genesys/sync/execute",
+                    json={"year": "2026", "memo": "재시도", "confirm_text": "Genesys반영", "only_change_keys": [f"{p2}:20260924"]},
+                )
+            assert r_retry.status_code == 200
+            assert r_retry.json()["status"] == "OK"
+            assert db.query(LocalGenesysHolidayOverride).count() == 0
+
+            # 7) Local-only cell delete removes row cleanly (no phantom badge)
+            client.put("/api/holidays/genesys/local/cell", json={"profile_id": p1, "holiday_date": "2026-10-03", "holiday_desc": "개천절", "delete": False})
+            assert db.query(LocalGenesysHolidayOverride).count() == 1
+            client.put("/api/holidays/genesys/local/cell", json={"profile_id": p1, "holiday_date": "2026-10-03", "holiday_desc": "", "delete": True})
+            assert db.query(LocalGenesysHolidayOverride).count() == 0
+    finally:
+        app.dependency_overrides.clear()
+        reset_runtime_test_mode_cache(None)
+        db.close()
+
+
+def test_internal_wise_holiday_api_guards(tmp_path: Path):
+    _, Sess = _make_db(tmp_path)
+    db = Sess()
+    settings_rw = _make_settings(tmp_path, wise_read_only=False)
+    settings_ro = _make_settings(tmp_path, wise_read_only=True)
+    reset_runtime_test_mode_cache(False)
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        client = TestClient(app)
+
+        # Missing key -> 401
+        with patch("app.routers.internal_wise.get_settings", return_value=settings_rw), patch("app.main.get_settings", return_value=settings_rw):
+            assert client.get("/api/internal/wise/holidays").status_code == 401
+            # Wrong key -> 403
+            assert client.get("/api/internal/wise/holidays", headers={"X-Internal-Api-Key": "wrong"}).status_code == 403
+            # Spoofed X-Forwarded-For -> 403
+            assert (
+                client.get(
+                    "/api/internal/wise/holidays",
+                    headers={"X-Internal-Api-Key": "test-shared-key", "X-Forwarded-For": "10.0.0.5"},
+                ).status_code
+                == 403
+            )
+
+        # Read-only mode blocks POST /api/internal/wise/holidays/sync with 403
+        with patch("app.routers.internal_wise.get_settings", return_value=settings_ro), patch("app.main.get_settings", return_value=settings_ro):
+            r_ro = client.post(
+                "/api/internal/wise/holidays/sync",
+                headers={"X-Internal-Api-Key": "test-shared-key"},
+                json={"date": "20261225", "name": "성탄절", "enabled_site_codes": [1]},
+            )
+            assert r_ro.status_code == 403
+
+        # test_mode=True also blocks POST /api/internal/wise/holidays/sync with 403
+        set_deploy_test_mode(db, True, "admin")
+        with patch("app.routers.internal_wise.get_settings", return_value=settings_rw), patch("app.main.get_settings", return_value=settings_rw):
+            r_tm = client.post(
+                "/api/internal/wise/holidays/sync",
+                headers={"X-Internal-Api-Key": "test-shared-key"},
+                json={"date": "20261225", "name": "성탄절", "enabled_site_codes": [1]},
+            )
+            assert r_tm.status_code == 403
+
+        # Allowed mode executes oracle_repo.apply_holiday_changes
+        set_deploy_test_mode(db, False, "admin")
+        fake_oracle = SimpleNamespace(
+            is_configured=True,
+            clear_cache=lambda: None,
+            get_holidays=lambda year=None: ([{"site_code": 1, "site_name": "1.GS리테일"}], []),
+            apply_holiday_changes=lambda changes, actor="": {"inserted": len(changes), "updated": 0, "deleted": 0},
+        )
+        with (
+            patch("app.routers.internal_wise.get_settings", return_value=settings_rw),
+            patch("app.main.get_settings", return_value=settings_rw),
+            patch("app.routers.internal_wise.oracle_repo", fake_oracle),
+        ):
+            r_ok = client.post(
+                "/api/internal/wise/holidays/sync",
+                headers={"X-Internal-Api-Key": "test-shared-key", "X-Actor": "telops_user"},
+                json={"date": "20261225", "name": "성탄절", "enabled_site_codes": [1]},
+            )
+            assert r_ok.status_code == 200
+            assert r_ok.json()["inserted"] == 1
+    finally:
+        app.dependency_overrides.clear()
+        reset_runtime_test_mode_cache(None)
+        db.close()

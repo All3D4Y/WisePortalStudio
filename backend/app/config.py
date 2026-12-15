@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     tts_provider: str = "google"
     google_tts_api_key: str = ""
 
+    # Pluggable TelOps (CallInfraPortal) localhost internal REST API (empty URL => automatic NoOp mode)
+    telops_internal_base_url: str = ""
+    telops_internal_api_key: str = ""
+    telops_timeout_seconds: int = 15
+
+    # Bidirectional WISE Studio internal REST API key (localhost-only, Nginx blocked)
+    wise_internal_api_key: str = ""
+
     @property
     def cache_root(self) -> Path:
         p = Path(self.studio_cache_dir)
@@ -88,6 +96,10 @@ class Settings(BaseSettings):
     @property
     def oracle_writes_active(self) -> bool:
         return (not self.wise_read_only) and self.wise_oracle_write_enabled
+
+    @property
+    def telops_configured(self) -> bool:
+        return bool((self.telops_internal_base_url or "").strip())
 
     @property
     def deploy_mode(self) -> str:

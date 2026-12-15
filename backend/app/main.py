@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.db.local_db import init_local_db
-from app.routers import audit, auth, deploy, holidays, masters, presets, scenarios, system, tts, users, voices
+from app.routers import audit, auth, deploy, genesys_holidays, holidays, internal_wise, masters, presets, scenarios, system, tts, users, voices
 from app.services.ds_client import ReadOnlyViolationError
 
 # Paths explicitly allowed to use POST/PATCH/PUT/DELETE in Read-Only mode
@@ -21,6 +21,9 @@ _M1_ALLOWED_MUTATION_PREFIXES = (
     "/api/tts",
     "/api/voices/local",
     "/api/holidays/local",
+    "/api/holidays/genesys/local",
+    "/api/holidays/genesys/profiles",
+    "/api/holidays/genesys/sync/preflight",
     "/api/scenarios/local",
     "/api/scenarios/fetch-ds",
     "/api/scenarios/scan",
@@ -86,6 +89,8 @@ app.include_router(presets.router)
 app.include_router(voices.router)
 app.include_router(tts.router)
 app.include_router(holidays.router)
+app.include_router(genesys_holidays.router)
+app.include_router(internal_wise.router)
 app.include_router(masters.router)
 app.include_router(audit.router)
 app.include_router(deploy.router)

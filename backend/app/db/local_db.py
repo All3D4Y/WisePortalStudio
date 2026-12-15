@@ -267,6 +267,47 @@ class LocalHolidayOverride(Base):
     )
 
 
+class CenterHolidayProfile(Base):
+    """Unified center holiday profile bridging TelOps centers, WISE IVR sites, and Genesys CfgStatTables."""
+
+    __tablename__ = "center_holiday_profile"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    center_name = Column(String(160), nullable=False, index=True)
+    telops_center_code = Column(String(160), nullable=True, index=True)
+    wise_site_code = Column(Integer, nullable=True, index=True)
+    genesys_stat_table_name = Column(String(160), nullable=True, index=True)
+    default_holiday_policy = Column(String(24), nullable=False, default="HOLIDAY_OFF")  # HOLIDAY_OFF | ALWAYS_OPEN
+    has_ap = Column(Boolean, nullable=False, default=False)
+    ap_url = Column(String(320), nullable=False, default="")
+    location = Column(String(120), nullable=False, default="")
+    sort_order = Column(Integer, nullable=False, default=0)
+    is_active = Column(Boolean, nullable=False, default=True)
+    note = Column(String(512), nullable=False, default="")
+    created_by = Column(String(64), nullable=False, default="system")
+    updated_by = Column(String(64), nullable=False, default="system")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class LocalGenesysHolidayOverride(Base):
+    """2-stage local staging overlay for Genesys CfgStatTable holidays (never touches CME until explicit sync)."""
+
+    __tablename__ = "local_genesys_holiday_overrides"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    profile_id = Column(Integer, nullable=False, index=True)
+    holiday_date = Column(String(8), nullable=False, index=True)  # YYYYMMDD
+    holiday_desc = Column(String(256), nullable=False, default="")
+    is_deleted = Column(Boolean, nullable=False, default=False)
+    updated_by = Column(String(64), nullable=False, default="system")
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("profile_id", "holiday_date", name="uq_local_genesys_holiday_profile_date"),
+    )
+
+
 class DeployHistory(Base):
     """Stage 3 deployment, automatic snapshot backup, and rollback audit trail."""
 

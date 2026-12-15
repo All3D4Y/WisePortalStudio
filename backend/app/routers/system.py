@@ -13,6 +13,7 @@ from app.services.analyzer import studio_service
 from app.services.audit_service import write_audit_log
 from app.services.ds_client import DsClient
 from app.services.runtime_mode import effective_deploy_state, set_deploy_test_mode
+from app.services.telops_holiday_client import telops_holiday_client
 from app.services.tts_service import tts_service
 
 router = APIRouter(prefix="/api/system", tags=["system"])
@@ -85,6 +86,7 @@ def system_status(_user: User = Depends(get_current_user), db: Session = Depends
             "provider": settings.tts_provider,
             "ready": bool(tts_key),
         },
+        "telops": telops_holiday_client.ping(),
     }
 
 

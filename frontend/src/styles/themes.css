@@ -1103,6 +1103,56 @@ body,
   padding: 0;
 }
 
+/* Prominent 2-stage Server/Oracle/Genesys Sync CTA Button */
+.studio-btn.is-sync-cta {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  border: 1.5px solid color-mix(in srgb, var(--primary) 40%, var(--border));
+  background: var(--surface-alt);
+  color: var(--text);
+}
+.studio-btn.is-sync-cta:disabled {
+  opacity: 0.65;
+}
+.studio-btn.is-sync-cta.has-pending {
+  border-color: transparent;
+  background: var(--hero-grad);
+  color: #ffffff;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--primary) 38%, rgba(15, 23, 42, 0.22));
+}
+.studio-btn.is-sync-cta.has-pending:hover:not(:disabled) {
+  filter: brightness(1.07);
+  transform: translateY(-0.5px);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--primary) 48%, rgba(15, 23, 42, 0.28));
+}
+.studio-btn.is-sync-cta .sync-cta-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+.sync-pending-strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px;
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  border-bottom: 1.5px solid color-mix(in srgb, var(--primary) 34%, var(--border));
+}
+
 .var-picker-trigger {
   display: inline-flex;
   align-items: center;

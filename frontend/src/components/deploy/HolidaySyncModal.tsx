@@ -201,11 +201,11 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
           </button>
           <button
             type="submit"
-            className="studio-btn is-primary"
+            className="studio-btn is-sync-cta has-pending"
             disabled={!preflight?.can_execute || confirmText.trim() !== requiredConfirm || submitting}
           >
             <UploadCloud size={14} />
-            {submitting ? 'Oracle 반영 중...' : 'MASTER_HOLIDAY 반영'}
+            {submitting ? 'Oracle 반영 중...' : `MASTER_HOLIDAY 반영 (${preflight?.total_changes ?? 0}건)`}
           </button>
         </div>
       </form>

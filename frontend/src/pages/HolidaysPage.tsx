@@ -5,6 +5,7 @@ import {
   CalendarDays,
   Database,
   Download,
+  Network,
   Plus,
   RefreshCw,
   Search,
@@ -15,6 +16,8 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { HolidaySyncModal } from '../components/deploy/HolidaySyncModal';
+import { GenesysHeaderBridge, GenesysHolidaysTab } from '../components/holidays/GenesysHolidaysTab';
+import { SegmentedTabs } from '../components/SegmentedTabs';
 import { TablePagination } from '../components/TablePagination';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
@@ -52,6 +55,10 @@ export const HolidaysPage: React.FC = () => {
   const toast = useToast();
   const { user } = useAuth();
   const canEdit = user?.role === 'ADMIN' || user?.role === 'EDITOR';
+
+  const [subTab, setSubTab] = useState<'ivr' | 'genesys'>('ivr');
+  const [visitedGenesys, setVisitedGenesys] = useState(false);
+  const [genesysBridge, setGenesysBridge] = useState<GenesysHeaderBridge | null>(null);
 
   const [year, setYear] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
@@ -267,25 +274,173 @@ export const HolidaysPage: React.FC = () => {
     if (tableWrapRef.current) tableWrapRef.current.scrollTop = 0;
   };
 
+  const ivrPendingCount = data?.local_change_count ?? 0;
+  const genesysPendingCount = genesysBridge?.pendingCount ?? 0;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      <header className="studio-subheader">
-        <div className="studio-subheader-title">
+      <header
+        className="studio-subheader"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
+          alignItems: 'center',
+        }}
+      >
+        <div className="studio-subheader-title" style={{ justifySelf: 'start' }}>
           <span style={{ fontWeight: 800, fontSize: 15.5, letterSpacing: '-0.02em' }}>휴일</span>
-          {data?.oracle_connected && (
+          {subTab === 'ivr' && data?.oracle_connected && (
             <span className="pill pill-chip mono">
               {year === 'all' ? '전체' : `${year}년`} · {kpis.dates}일 · {realSites.length}사이트
             </span>
           )}
-          {(data?.local_change_count ?? 0) > 0 && (
-            <span className="pill pill-info mono" style={{ fontSize: 11 }}>
-              로컬 변경 {data?.local_change_count}건
+          {subTab === 'genesys' && genesysBridge && (
+            <span className="pill pill-chip mono">
+              {genesysBridge.year === 'all' ? '전체' : `${genesysBridge.year}년`} · {genesysBridge.dateCount}일 · {genesysBridge.profileCount}센터
             </span>
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-          <select className="studio-select mono" value={year} onChange={(e) => setYear(e.target.value)}>
+        <div style={{ justifySelf: 'center' }}>
+          <SegmentedTabs
+            value={subTab}
+            onChange={(next) => {
+              if (next === 'genesys') setVisitedGenesys(true);
+              setSubTab(next);
+            }}
+            items={[
+              {
+                value: 'ivr',
+                label: (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Database size={12} /> IVR
+                    {ivrPendingCount > 0 && (
+                      <span className="pill pill-info mono" style={{ fontSize: 9.5, padding: '0 5px', height: 16 }}>
+                        {ivrPendingCount}
+                      </span>
+                    )}
+                  </span>
+                ),
+              },
+              {
+                value: 'genesys',
+                label: (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <Network size={12} /> Genesys
+                    {genesysPendingCount > 0 && (
+                      <span className="pill pill-info mono" style={{ fontSize: 9.5, padding: '0 5px', height: 16 }}>
+                        {genesysPendingCount}
+                      </span>
+                    )}
+                  </span>
+                ),
+              },
+            ]}
+          />
+        </div>
+
+        <div
+          style={{
+            justifySelf: 'end',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            flexWrap: 'nowrap',
+            gap: 6,
+            flexShrink: 0,
+          }}
+        >
+          {subTab === 'ivr' ? (
+            <>
+              {canEdit && data?.oracle_connected && (
+                <button
+                  type="button"
+                  className={`studio-btn is-sync-cta ${ivrPendingCount > 0 ? 'has-pending' : ''}`}
+                  disabled={ivrPendingCount === 0}
+                  onClick={() => setSyncModalOpen(true)}
+                  title={
+                    ivrPendingCount > 0
+                      ? `로컬 변경 ${ivrPendingCount}건을 Oracle MASTER_HOLIDAY에 일괄 반영`
+                      : 'Oracle에 반영할 대기 변경사항이 없습니다'
+                  }
+                >
+                  <UploadCloud size={14} />
+                  Oracle 반영
+                  {ivrPendingCount > 0 && <span className="sync-cta-badge mono">{ivrPendingCount}</span>}
+                </button>
+              )}
+              {canEdit && data?.oracle_connected && (
+                <button type="button" className="studio-btn is-sm is-primary" onClick={openBulkCreate}>
+                  <Plus size={13} />
+                  일괄 등록
+                </button>
+              )}
+              <button type="button" className="studio-btn is-icon" onClick={() => load(year, true)} disabled={loading} title="새로고침">
+                <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+              </button>
+            </>
+          ) : (
+            <>
+              {canEdit && (
+                <button
+                  type="button"
+                  className={`studio-btn is-sync-cta ${genesysPendingCount > 0 ? 'has-pending' : ''}`}
+                  disabled={genesysPendingCount === 0}
+                  onClick={() => genesysBridge?.openSync()}
+                  title={
+                    genesysPendingCount > 0
+                      ? `로컬 변경 ${genesysPendingCount}건을 Genesys CME CfgStatTable에 반영`
+                      : 'Genesys CME에 반영할 대기 변경사항이 없습니다'
+                  }
+                >
+                  <UploadCloud size={14} />
+                  Genesys 반영
+                  {genesysPendingCount > 0 && <span className="sync-cta-badge mono">{genesysPendingCount}</span>}
+                </button>
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  className="studio-btn is-sm is-primary"
+                  disabled={!genesysBridge || genesysBridge.profileCount === 0}
+                  onClick={() => genesysBridge?.openBulk()}
+                >
+                  <Plus size={13} />
+                  일괄 등록
+                </button>
+              )}
+              <button
+                type="button"
+                className="studio-btn is-icon"
+                onClick={() => genesysBridge?.refresh()}
+                disabled={Boolean(genesysBridge?.loading)}
+                title="새로고침"
+              >
+                <RefreshCw size={14} className={genesysBridge?.loading ? 'animate-spin' : ''} />
+              </button>
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* Tab 1: IVR (WISE Oracle MASTER_HOLIDAY) */}
+      <div
+        style={{
+          display: subTab === 'ivr' ? 'flex' : 'none',
+          flexDirection: 'column',
+          flex: 1,
+          minHeight: 0,
+          overflow: 'hidden',
+        }}
+      >
+      <div className="studio-toolbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <select
+            className="studio-select mono"
+            style={{ height: 28, fontSize: 12 }}
+            value={year}
+            onChange={(e) => setYear(e.target.value)}
+          >
             <option value="all">전체 연도</option>
             {years.map((y) => (
               <option key={y} value={y}>
@@ -293,38 +448,6 @@ export const HolidaysPage: React.FC = () => {
               </option>
             ))}
           </select>
-          {canEdit && data?.oracle_connected && (data.local_change_count ?? 0) > 0 && (
-            <button
-              type="button"
-              className="studio-btn is-sm"
-              style={{ borderColor: 'var(--primary)', color: 'var(--primary)' }}
-              onClick={() => setSyncModalOpen(true)}
-              title="로컬 변경사항을 Oracle MASTER_HOLIDAY에 일괄 반영"
-            >
-              <UploadCloud size={13} />
-              Oracle 반영 ({data.local_change_count})
-            </button>
-          )}
-          {canEdit && data?.oracle_connected && (
-            <button type="button" className="studio-btn is-sm is-primary" onClick={openBulkCreate}>
-              <Plus size={13} />
-              일괄 등록
-            </button>
-          )}
-          {data?.oracle_connected && rows.length > 0 && (
-            <button type="button" className="studio-btn is-sm" onClick={handleExportCsv} title="현재 매트릭스 CSV 내보내기">
-              <Download size={12} />
-              CSV
-            </button>
-          )}
-          <button type="button" className="studio-btn is-icon" onClick={() => load(year, true)} disabled={loading} title="새로고침">
-            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-          </button>
-        </div>
-      </header>
-
-      <div className="studio-toolbar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
             className="studio-btn is-sm"
@@ -341,7 +464,7 @@ export const HolidaysPage: React.FC = () => {
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <div style={{ position: 'relative' }}>
             <Search size={13} style={{ position: 'absolute', left: 9, top: 10, color: 'var(--muted)' }} />
             <input
@@ -353,8 +476,35 @@ export const HolidaysPage: React.FC = () => {
               onChange={(e) => setSiteQuery(e.target.value)}
             />
           </div>
+          {data?.oracle_connected && rows.length > 0 && (
+            <button type="button" className="studio-btn is-sm" onClick={handleExportCsv} title="현재 매트릭스 CSV 내보내기">
+              <Download size={12} />
+              CSV
+            </button>
+          )}
         </div>
       </div>
+
+      {/* High-visibility IVR Oracle Pending Staging Strip */}
+      {canEdit && data?.oracle_connected && ivrPendingCount > 0 && (
+        <div className="sync-pending-strip">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 700 }}>
+            <UploadCloud size={15} style={{ color: 'var(--primary)' }} />
+            <span>
+              미반영 IVR 휴일 변경사항 <strong className="mono">{ivrPendingCount}건</strong>이 로컬에 대기 중입니다.
+            </span>
+          </div>
+          <button
+            type="button"
+            className="studio-btn is-sync-cta has-pending"
+            onClick={() => setSyncModalOpen(true)}
+          >
+            <UploadCloud size={14} />
+            Oracle 반영
+            <span className="sync-cta-badge mono">{ivrPendingCount}</span>
+          </button>
+        </div>
+      )}
 
       <div className="studio-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {data && !data.oracle_connected ? (
@@ -817,6 +967,22 @@ export const HolidaysPage: React.FC = () => {
           load(year);
         }}
       />
+      </div>
+
+      {/* Tab 2: Genesys (CfgStatTable / CfgStatDay via TelOps PSDK) */}
+      {visitedGenesys && (
+        <div
+          style={{
+            display: subTab === 'genesys' ? 'flex' : 'none',
+            flexDirection: 'column',
+            flex: 1,
+            minHeight: 0,
+            overflow: 'hidden',
+          }}
+        >
+          <GenesysHolidaysTab onHeaderBridge={setGenesysBridge} />
+        </div>
+      )}
     </div>
   );
 };
