@@ -61,15 +61,16 @@ def _suggest_stat_table_name(center_name: str) -> str:
     if not cleaned:
         return ""
     up = cleaned.upper()
-    if up.startswith("SD_") or up.startswith("HOLIDAY_"):
+    if up.startswith("ST_") or up.startswith("SD_") or up.startswith("HOLIDAY_"):
         return cleaned
-    return f"SD_{cleaned}"
+    return f"ST_{cleaned}"
 
 
 def _is_test_stat_table(table_name: Optional[str]) -> bool:
     u = (table_name or "").strip().upper()
     return (
-        u in ("SD_TEST", "HOLIDAY_TEST")
+        u in ("ST_TEST", "SD_TEST", "HOLIDAY_TEST")
+        or u.startswith("ST_TEST_")
         or u.startswith("SD_TEST_")
         or u.startswith("HOLIDAY_TEST_")
         or u.startswith("TEST_")

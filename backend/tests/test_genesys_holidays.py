@@ -125,7 +125,7 @@ def test_auto_seed_ap_profiles_and_partial_retry(tmp_path: Path):
             assert body["telops_connected"] is True
             assert body["profile_count"] == 3  # 2 AP centers + HOLIDAY_TEST
             by_tbl = {p["genesys_stat_table_name"]: p for p in body["profiles"]}
-            assert by_tbl["SD_더본코리아"]["default_holiday_policy"] == "HOLIDAY_OFF"
+            assert by_tbl["ST_더본코리아"]["default_holiday_policy"] == "HOLIDAY_OFF"
             assert by_tbl["HOLIDAY_TEST"]["default_holiday_policy"] == "ALWAYS_OPEN"
             assert by_tbl["HOLIDAY_TEST"]["table_exists_in_cme"] is True
             assert len(body["dates"]) == 1 and body["dates"][0]["date"] == "20261225"
@@ -133,13 +133,13 @@ def test_auto_seed_ap_profiles_and_partial_retry(tmp_path: Path):
             # 2) Duplicate CfgStatTable returns 409
             r_dup = client.post(
                 "/api/holidays/genesys/profiles",
-                json={"center_name": "중복테스트", "genesys_stat_table_name": "SD_더본코리아"},
+                json={"center_name": "중복테스트", "genesys_stat_table_name": "ST_더본코리아"},
             )
             assert r_dup.status_code == 409
 
             # 3) Bulk stage holiday for both AP centers
-            p1 = by_tbl["SD_더본코리아"]["id"]
-            p2 = by_tbl["SD_서브웨이"]["id"]
+            p1 = by_tbl["ST_더본코리아"]["id"]
+            p2 = by_tbl["ST_서브웨이"]["id"]
             r_bulk = client.post(
                 "/api/holidays/genesys/local/bulk",
                 json={"holiday_date": "2026-09-24", "end_date": "2026-09-24", "holiday_desc": "추석연휴", "profile_ids": [p1, p2]},
@@ -168,8 +168,8 @@ def test_auto_seed_ap_profiles_and_partial_retry(tmp_path: Path):
                 "skipped": 0,
                 "failed": 1,
                 "results": [
-                    {"date": "20260924", "table_name": "SD_더본코리아", "action": "ADD", "status": "OK", "created_table": True, "stat_day_dbid": 201, "stat_day_name": "20260924_추석연휴", "message": "ok"},
-                    {"date": "20260924", "table_name": "SD_서브웨이", "action": "ADD", "status": "FAILED", "created_table": False, "stat_day_dbid": None, "stat_day_name": "", "message": "Config Server timeout"},
+                    {"date": "20260924", "table_name": "ST_더본코리아", "action": "ADD", "status": "OK", "created_table": True, "stat_day_dbid": 201, "stat_day_name": "20260924_추석연휴", "message": "ok"},
+                    {"date": "20260924", "table_name": "ST_서브웨이", "action": "ADD", "status": "FAILED", "created_table": False, "stat_day_dbid": None, "stat_day_name": "", "message": "Config Server timeout"},
                 ],
             }
             with patch("app.routers.genesys_holidays.telops_holiday_client.sync_holidays", return_value=partial_res):
@@ -197,7 +197,7 @@ def test_auto_seed_ap_profiles_and_partial_retry(tmp_path: Path):
                 "skipped": 0,
                 "failed": 0,
                 "results": [
-                    {"date": "20260924", "table_name": "SD_서브웨이", "action": "ADD", "status": "OK", "created_table": True, "stat_day_dbid": 201, "stat_day_name": "20260924_추석연휴", "message": "ok"},
+                    {"date": "20260924", "table_name": "ST_서브웨이", "action": "ADD", "status": "OK", "created_table": True, "stat_day_dbid": 201, "stat_day_name": "20260924_추석연휴", "message": "ok"},
                 ],
             }
             with patch("app.routers.genesys_holidays.telops_holiday_client.sync_holidays", return_value=retry_res):

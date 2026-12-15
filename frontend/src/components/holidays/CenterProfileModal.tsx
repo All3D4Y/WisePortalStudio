@@ -227,7 +227,7 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
       await api.createGenesysProfile({
         center_name: cname,
         telops_center_code: newTelOpsCode.trim() || null,
-        genesys_stat_table_name: newStatTable.trim() || `SD_${cname.replace(/\s+/g, '_')}`,
+        genesys_stat_table_name: newStatTable.trim() || `ST_${cname.replace(/\s+/g, '_')}`,
         default_holiday_policy: newPolicy,
         location: newLocation.trim(),
         note: newNote.trim(),
@@ -259,7 +259,7 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
     if (!found) return;
     setNewTelOpsCode(found.center_code);
     setNewCenterName(found.center_name);
-    setNewStatTable(`SD_${found.center_name.replace(/\s+/g, '_')}`);
+    setNewStatTable(`ST_${found.center_name.replace(/\s+/g, '_')}`);
     setNewLocation(found.location || '');
   };
 
@@ -398,8 +398,8 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                     onChange={(e) => {
                       const next = e.target.value;
                       setNewCenterName(next);
-                      if (!newStatTable || newStatTable.startsWith('SD_') || newStatTable.startsWith('HOLIDAY_')) {
-                        setNewStatTable(next.trim() ? `SD_${next.trim().replace(/\s+/g, '_')}` : '');
+                      if (!newStatTable || newStatTable.startsWith('ST_') || newStatTable.startsWith('SD_') || newStatTable.startsWith('HOLIDAY_')) {
+                        setNewStatTable(next.trim() ? `ST_${next.trim().replace(/\s+/g, '_')}` : '');
                       }
                     }}
                     required
@@ -414,7 +414,7 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                     list="cme-stat-table-datalist"
                     className="studio-input mono"
                     style={{ width: '100%' }}
-                    placeholder="SD_센터명"
+                    placeholder="ST_센터명"
                     value={newStatTable}
                     onChange={(e) => setNewStatTable(e.target.value)}
                   />
