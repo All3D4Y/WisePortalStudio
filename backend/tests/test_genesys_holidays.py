@@ -525,3 +525,125 @@ def test_discard_all_genesys_local_holidays(tmp_path: Path):
     finally:
         app.dependency_overrides.clear()
         db.close()
+
+
+def test_raw_stat_day_crud_and_test_mode_guards(tmp_path: Path):
+    _, Sess = _make_db(tmp_path)
+    db = Sess()
+    admin = _make_admin(db)
+    settings_rw = _make_settings(tmp_path, wise_read_only=False)
+    settings_ro = _make_settings(tmp_path, wise_read_only=True)
+    reset_runtime_test_mode_cache(False)
+
+    fake_list = {
+        "connected": True,
+        "noop": False,
+        "year": "all",
+        "total_count": 2,
+        "available_years": ["2027", "2026"],
+        "items": [
+            {
+                "dbid": 104,
+                "name": "SD_20270101_신정",
+                "date": "20270101",
+                "formatted_date": "2027-01-01",
+                "desc": "신정",
+                "state": "CFGEnabled",
+                "enabled": True,
+                "start_time": 0,
+                "end_time": 1439,
+                "is_day_of_week": False,
+                "studio_managed": True,
+                "linked_table_count": 1,
+                "linked_tables": ["HOLIDAY_TEST"],
+            },
+            {
+                "dbid": 205,
+                "name": "SD_20261225_성탄절",
+                "date": "20261225",
+                "formatted_date": "2026-12-25",
+                "desc": "성탄절",
+                "state": "CFGEnabled",
+                "enabled": True,
+                "start_time": 0,
+                "end_time": 1439,
+                "is_day_of_week": False,
+                "studio_managed": True,
+                "linked_table_count": 1,
+                "linked_tables": ["ST_더본코리아"],
+            },
+        ],
+        "message": "",
+    }
+    fake_created = {
+        "dbid": 301,
+        "name": "SD_20261003_개천절",
+        "date": "20261003",
+        "formatted_date": "2026-10-03",
+        "desc": "개천절",
+        "state": "CFGEnabled",
+        "enabled": True,
+        "start_time": 0,
+        "end_time": 1439,
+        "is_day_of_week": False,
+        "studio_managed": True,
+        "linked_table_count": 0,
+        "linked_tables": [],
+    }
+    fake_deleted = {
+        "ok": True,
+        "dbid": 104,
+        "name": "SD_20270101_신정",
+        "detached_tables": ["HOLIDAY_TEST"],
+        "message": "삭제 완료",
+    }
+
+    from app.auth.deps import get_current_user
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: admin
+    try:
+        client = TestClient(app)
+
+        # 1) Read-only blocks POST/PUT/DELETE via middleware (403)
+        with (
+            patch("app.routers.genesys_holidays.get_settings", return_value=settings_ro),
+            patch("app.main.get_settings", return_value=settings_ro),
+        ):
+            assert client.post("/api/holidays/genesys/stat-days", json={"date": "2026-10-03", "desc": "개천절"}).status_code == 403
+            assert client.delete("/api/holidays/genesys/stat-days/104?confirm_text=원본삭제").status_code == 403
+
+        with (
+            patch("app.routers.genesys_holidays.get_settings", return_value=settings_rw),
+            patch("app.main.get_settings", return_value=settings_rw),
+            patch("app.routers.genesys_holidays.telops_holiday_client.list_stat_days", return_value=fake_list),
+            patch("app.routers.genesys_holidays.telops_holiday_client.create_stat_day", return_value=fake_created),
+            patch("app.routers.genesys_holidays.telops_holiday_client.update_stat_day", return_value=fake_list["items"][0]),
+            patch("app.routers.genesys_holidays.telops_holiday_client.delete_stat_day", return_value=fake_deleted),
+        ):
+            # 2) List returns connected items + deploy mode metadata
+            r_list = client.get("/api/holidays/genesys/stat-days?year=all")
+            assert r_list.status_code == 200
+            assert r_list.json()["total_count"] == 2
+
+            # 3) Delete without confirm_text='원본삭제' -> 400
+            assert client.delete("/api/holidays/genesys/stat-days/104").status_code == 400
+            assert client.delete("/api/holidays/genesys/stat-days/104?confirm_text=삭제").status_code == 400
+
+            # 4) In test_mode=True: prod-linked DBID 205 is BLOCKED, HOLIDAY_TEST-linked DBID 104 is ALLOWED
+            set_deploy_test_mode(db, True, "admin")
+            assert client.post("/api/holidays/genesys/stat-days", json={"date": "2026-10-03", "desc": "개천절", "name": "SD_20261003_개천절"}).status_code == 403
+            assert client.put("/api/holidays/genesys/stat-days/205", json={"desc": "변경"}).status_code == 403
+            assert client.delete("/api/holidays/genesys/stat-days/205?confirm_text=원본삭제").status_code == 403
+            assert client.put("/api/holidays/genesys/stat-days/104", json={"desc": "신정테스트"}).status_code == 200
+            assert client.delete("/api/holidays/genesys/stat-days/104?confirm_text=원본삭제").status_code == 200
+
+            # 5) In test_mode=False: normal create & delete succeed
+            set_deploy_test_mode(db, False, "admin")
+            r_cr = client.post("/api/holidays/genesys/stat-days", json={"date": "2026-10-03", "desc": "개천절"})
+            assert r_cr.status_code == 200
+            assert r_cr.json()["name"] == "SD_20261003_개천절"
+    finally:
+        app.dependency_overrides.clear()
+        reset_runtime_test_mode_cache(None)
+        db.close()

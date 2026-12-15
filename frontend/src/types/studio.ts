@@ -903,3 +903,40 @@ export interface GenesysCleanupExecuteResponse {
   candidates: GenesysCleanupCandidateDto[];
   errors: string[];
 }
+
+export interface GenesysStatDayDetailDto {
+  dbid: number;
+  name: string;
+  date: string;
+  formatted_date: string;
+  desc: string;
+  state: string;
+  enabled: boolean;
+  start_time: number;
+  end_time: number;
+  is_day_of_week: boolean;
+  studio_managed: boolean;
+  linked_table_count: number;
+  linked_tables: string[];
+}
+
+export interface GenesysStatDayListResponse {
+  connected: boolean;
+  noop: boolean;
+  year: string;
+  total_count: number;
+  available_years: string[];
+  items: GenesysStatDayDetailDto[];
+  message: string;
+  deploy_mode?: string;
+  test_mode?: boolean;
+  read_only?: boolean;
+}
+
+export interface GenesysStatDayDeleteResponse {
+  ok: boolean;
+  dbid: number;
+  name: string;
+  detached_tables: string[];
+  message: string;
+}

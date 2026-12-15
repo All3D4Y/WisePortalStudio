@@ -162,6 +162,104 @@ class TelOpsHolidayClient:
             for t in raw
         ]
 
+    @staticmethod
+    def _norm_stat_day_detail(d: Dict[str, Any]) -> Dict[str, Any]:
+        linked = list(d.get("linkedTables") or [])
+        return {
+            "dbid": int(d.get("dbid") or 0),
+            "name": d.get("name") or "",
+            "date": d.get("date") or "",
+            "formatted_date": d.get("formattedDate") or "",
+            "desc": d.get("desc") or "",
+            "state": d.get("state") or "",
+            "enabled": bool(d.get("enabled", (d.get("state") or "") != "CFGDisabled")),
+            "start_time": int(d.get("startTime") or 0),
+            "end_time": int(d.get("endTime") or 0),
+            "is_day_of_week": bool(d.get("isDayOfWeek")),
+            "studio_managed": bool(d.get("studioManaged")),
+            "linked_table_count": int(d.get("linkedTableCount") if d.get("linkedTableCount") is not None else len(linked)),
+            "linked_tables": linked,
+        }
+
+    def list_stat_days(self, year: str = "all", actor: str = "wise-studio") -> Dict[str, Any]:
+        norm_year = (year or "all").strip()
+        if not self.is_configured:
+            return {
+                "connected": False,
+                "noop": True,
+                "year": norm_year,
+                "total_count": 0,
+                "available_years": [],
+                "items": [],
+                "message": "TELOPS_INTERNAL_BASE_URL 미설정 (NoOp 모드)",
+            }
+        q = urllib.parse.urlencode({"year": norm_year})
+        raw = self._request_json("GET", f"/api/internal/genesys/stat-days?{q}", actor=actor)
+        items = [self._norm_stat_day_detail(d) for d in (raw.get("items") or [])]
+        return {
+            "connected": bool(raw.get("connected")),
+            "noop": False,
+            "year": raw.get("year") or norm_year,
+            "total_count": int(raw.get("totalCount") if raw.get("totalCount") is not None else len(items)),
+            "available_years": list(raw.get("availableYears") or []),
+            "items": items,
+            "message": raw.get("message") or "",
+        }
+
+    def create_stat_day(
+        self,
+        date: str,
+        desc: str = "",
+        name: str = "",
+        enabled: bool = True,
+        actor: str = "wise-studio",
+    ) -> Dict[str, Any]:
+        if not self.is_configured:
+            raise TelOpsNotConfiguredError()
+        payload = {
+            "date": date,
+            "desc": desc or "",
+            "name": name or "",
+            "enabled": bool(enabled),
+        }
+        raw = self._request_json("POST", "/api/internal/genesys/stat-days", payload=payload, actor=actor, timeout=30)
+        return self._norm_stat_day_detail(raw)
+
+    def update_stat_day(
+        self,
+        dbid: int,
+        date: Optional[str] = None,
+        desc: Optional[str] = None,
+        name: Optional[str] = None,
+        enabled: Optional[bool] = None,
+        actor: str = "wise-studio",
+    ) -> Dict[str, Any]:
+        if not self.is_configured:
+            raise TelOpsNotConfiguredError()
+        payload: Dict[str, Any] = {}
+        if date is not None:
+            payload["date"] = date
+        if desc is not None:
+            payload["desc"] = desc
+        if name is not None:
+            payload["name"] = name
+        if enabled is not None:
+            payload["enabled"] = bool(enabled)
+        raw = self._request_json("PUT", f"/api/internal/genesys/stat-days/{int(dbid)}", payload=payload, actor=actor, timeout=30)
+        return self._norm_stat_day_detail(raw)
+
+    def delete_stat_day(self, dbid: int, actor: str = "wise-studio") -> Dict[str, Any]:
+        if not self.is_configured:
+            raise TelOpsNotConfiguredError()
+        raw = self._request_json("DELETE", f"/api/internal/genesys/stat-days/{int(dbid)}", actor=actor, timeout=30)
+        return {
+            "ok": bool(raw.get("ok")),
+            "dbid": int(raw.get("dbid") or dbid),
+            "name": raw.get("name") or "",
+            "detached_tables": list(raw.get("detachedTables") or []),
+            "message": raw.get("message") or "",
+        }
+
     def get_holidays(self, year: str = "all", actor: str = "wise-studio") -> Dict[str, Any]:
         norm_year = (year or "all").strip()
         if not self.is_configured:

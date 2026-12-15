@@ -77,6 +77,23 @@ def _is_test_stat_table(table_name: Optional[str]) -> bool:
     )
 
 
+def _is_test_stat_day_name(day_name: Optional[str]) -> bool:
+    u = (day_name or "").strip().upper()
+    return (
+        u in ("TEST", "SD_TEST", "HOLIDAY_TEST")
+        or u.startswith("TEST_")
+        or u.startswith("SD_TEST_")
+        or u.startswith("HOLIDAY_TEST_")
+    )
+
+
+def _is_stat_day_allowed_in_test_mode(day_item: Dict[str, Any]) -> bool:
+    linked = [str(t or "").strip() for t in (day_item.get("linked_tables") or []) if str(t or "").strip()]
+    if linked:
+        return all(_is_test_stat_table(t) for t in linked)
+    return _is_test_stat_day_name(day_item.get("name"))
+
+
 def _norm_center_token(raw: Optional[str]) -> str:
     s = re.sub(r"^\d+\.\s*", "", (raw or "").strip())
     return re.sub(r"[\s_\-()]+", "", s).lower()
@@ -348,6 +365,20 @@ class GenesysCleanupExecuteRequest(BaseModel):
     older_than_days: Optional[int] = Field(default=None, ge=1, le=3650)
     dry_run: bool = True
     confirm_text: str = Field(default="", max_length=64)
+
+
+class GenesysStatDayCreateRequest(BaseModel):
+    date: str = Field(..., min_length=8, max_length=12)
+    desc: str = Field(default="", max_length=256)
+    name: str = Field(default="", max_length=160)
+    enabled: bool = True
+
+
+class GenesysStatDayUpdateRequest(BaseModel):
+    date: Optional[str] = Field(default=None, min_length=8, max_length=12)
+    desc: Optional[str] = Field(default=None, max_length=256)
+    name: Optional[str] = Field(default=None, max_length=160)
+    enabled: Optional[bool] = None
 
 
 # -------------------- Matrix & Profiles --------------------
@@ -1380,4 +1411,166 @@ def execute_genesys_cleanup(
             ),
             client_ip=request.client.host if request.client else None,
         )
+    return res
+
+
+# -------------------- Raw CfgStatDay Master CRUD (View / Create / Edit / Delete) --------------------
+
+
+def _assert_stat_day_test_mode_target(dbid: int, actor: str, action_label: str) -> Dict[str, Any]:
+    """In deploy_test_mode=True, block edits/deletes on production-linked or non-test CfgStatDays."""
+    try:
+        listing = telops_holiday_client.list_stat_days(year="all", actor=actor)
+    except TelOpsClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    target = next((it for it in (listing.get("items") or []) if int(it.get("dbid") or 0) == int(dbid)), None)
+    if not target:
+        raise HTTPException(status_code=404, detail=f"CfgStatDay(DBID={dbid})를 찾을 수 없습니다.")
+    if not _is_stat_day_allowed_in_test_mode(target):
+        linked = target.get("linked_tables") or []
+        linked_str = f" (연결 테이블: {', '.join(linked[:4])})" if linked else ""
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"테스트 모드가 켜져 있어 운영 Stat Day('{target.get('name')}'{linked_str})의 {action_label}이(가) 차단되어 있습니다. "
+                "테스트 테이블(HOLIDAY_TEST) 전용 또는 TEST_/SD_TEST_ 이름만 허용되며, 운영 객체는 테스트 모드 OFF 후 진행하세요."
+            ),
+        )
+    return target
+
+
+@router.get("/stat-days")
+def list_genesys_stat_days(
+    year: Optional[str] = Query(default="all"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    eff = effective_deploy_state(get_settings(), db)
+    norm_year = (year or "all").strip() or "all"
+    try:
+        res = telops_holiday_client.list_stat_days(year=norm_year, actor=user.username)
+    except TelOpsClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {
+        **res,
+        "deploy_mode": eff["mode"],
+        "test_mode": eff["test_mode"],
+        "read_only": eff["read_only"],
+    }
+
+
+@router.post("/stat-days")
+def create_genesys_stat_day(
+    payload: GenesysStatDayCreateRequest,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    eff = effective_deploy_state(get_settings(), db)
+    if eff["read_only"]:
+        raise HTTPException(status_code=403, detail="WISE_READ_ONLY=true 상태에서는 Stat Day 원본을 생성할 수 없습니다.")
+    ymd = _normalize_yyyymmdd(payload.date)
+    raw_name = (payload.name or "").strip()
+    if eff["test_mode"] and not _is_test_stat_day_name(raw_name):
+        raise HTTPException(
+            status_code=403,
+            detail="테스트 모드 ON 상태에서는 이름이 'TEST_' 또는 'SD_TEST_'로 시작하는 Stat Day만 생성할 수 있습니다.",
+        )
+    try:
+        res = telops_holiday_client.create_stat_day(
+            date=ymd,
+            desc=(payload.desc or "").strip(),
+            name=raw_name,
+            enabled=bool(payload.enabled),
+            actor=user.username,
+        )
+    except TelOpsNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except TelOpsClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    write_audit_log(
+        db,
+        user=user,
+        action="GENESYS_STAT_DAY_CREATE",
+        target_type="genesys_stat_day",
+        target_id=str(res.get("dbid") or ""),
+        summary=f"Genesys StatDay 원본 생성: {res.get('name')} ({res.get('formatted_date') or ymd}, 메모={res.get('desc') or '-'})",
+        client_ip=request.client.host if request.client else None,
+    )
+    return res
+
+
+@router.put("/stat-days/{dbid}")
+def update_genesys_stat_day(
+    dbid: int,
+    payload: GenesysStatDayUpdateRequest,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    eff = effective_deploy_state(get_settings(), db)
+    if eff["read_only"]:
+        raise HTTPException(status_code=403, detail="WISE_READ_ONLY=true 상태에서는 Stat Day 원본을 수정할 수 없습니다.")
+    ymd: Optional[str] = _normalize_yyyymmdd(payload.date) if payload.date is not None else None
+    if eff["test_mode"]:
+        _assert_stat_day_test_mode_target(dbid, user.username, "수정")
+    try:
+        res = telops_holiday_client.update_stat_day(
+            dbid=dbid,
+            date=ymd,
+            desc=payload.desc.strip() if payload.desc is not None else None,
+            name=payload.name.strip() if payload.name is not None else None,
+            enabled=payload.enabled,
+            actor=user.username,
+        )
+    except TelOpsNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except TelOpsClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    write_audit_log(
+        db,
+        user=user,
+        action="GENESYS_STAT_DAY_UPDATE",
+        target_type="genesys_stat_day",
+        target_id=str(dbid),
+        summary=f"Genesys StatDay 원본 수정: {res.get('name')} ({res.get('formatted_date')}, 메모={res.get('desc') or '-'}, 상태={res.get('state')})",
+        client_ip=request.client.host if request.client else None,
+    )
+    return res
+
+
+@router.delete("/stat-days/{dbid}")
+def delete_genesys_stat_day(
+    dbid: int,
+    request: Request,
+    confirm_text: str = Query(default=""),
+    user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+):
+    eff = effective_deploy_state(get_settings(), db)
+    if eff["read_only"]:
+        raise HTTPException(status_code=403, detail="WISE_READ_ONLY=true 상태에서는 Stat Day 원본을 삭제할 수 없습니다.")
+    if (confirm_text or "").strip() != "원본삭제":
+        raise HTTPException(status_code=400, detail="확인을 위해 '원본삭제'를 정확히 입력하세요.")
+    if eff["test_mode"]:
+        _assert_stat_day_test_mode_target(dbid, user.username, "삭제")
+    try:
+        res = telops_holiday_client.delete_stat_day(dbid=dbid, actor=user.username)
+    except TelOpsNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except TelOpsClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    detached = res.get("detached_tables") or []
+    write_audit_log(
+        db,
+        user=user,
+        action="GENESYS_STAT_DAY_DELETE",
+        target_type="genesys_stat_day",
+        target_id=str(dbid),
+        summary=f"Genesys StatDay 원본 삭제: {res.get('name') or dbid} (숏컷 해제 테이블 {len(detached)}개: {', '.join(detached[:5]) or '-'})",
+        client_ip=request.client.host if request.client else None,
+    )
     return res

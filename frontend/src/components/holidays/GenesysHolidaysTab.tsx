@@ -5,6 +5,7 @@ import {
   Building2,
   CalendarDays,
   Clock,
+  Database,
   Eye,
   EyeOff,
   Lock,
@@ -23,6 +24,7 @@ import { useToast } from '../Toast';
 import { CenterProfileModal } from './CenterProfileModal';
 import { GenesysCleanupModal } from './GenesysCleanupModal';
 import { GenesysHolidaySyncModal } from './GenesysHolidaySyncModal';
+import { StatDayManagerModal } from './StatDayManagerModal';
 
 type SortOrder = 'desc' | 'asc';
 
@@ -92,6 +94,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
   const [cellModal, setCellModal] = useState<GenesysCellEditTarget | null>(null);
   const [bulkModal, setBulkModal] = useState<GenesysBulkTarget | null>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [statDayModalOpen, setStatDayModalOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -445,6 +448,15 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
           >
             <Building2 size={13} />
             센터 관리 ({data?.all_profile_count ?? activeProfiles.length})
+          </button>
+          <button
+            type="button"
+            className="studio-btn is-sm"
+            onClick={() => setStatDayModalOpen(true)}
+            title="Genesys CME Stat Day 원본 조회 · 생성 · 수정 · 영구 삭제"
+          >
+            <Database size={13} />
+            Stat Day 관리
           </button>
           <button
             type="button"
@@ -1083,6 +1095,15 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
         year={year}
         onClose={() => setSyncModalOpen(false)}
         onSynced={() => load(year, true)}
+      />
+
+      {/* Raw CfgStatDay Master Manager Modal */}
+      <StatDayManagerModal
+        open={statDayModalOpen}
+        isAdmin={isAdmin}
+        initialYear={year}
+        onClose={() => setStatDayModalOpen(false)}
+        onChanged={() => load(year, true)}
       />
 
       {/* Past CfgStatDay Cleanup Config & Manual Execute Modal */}

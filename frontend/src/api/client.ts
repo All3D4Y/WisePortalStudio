@@ -9,6 +9,9 @@ import {
   GenesysHolidayMatrixResponse,
   GenesysPreflightResponse,
   GenesysProfilesResponse,
+  GenesysStatDayDeleteResponse,
+  GenesysStatDayDetailDto,
+  GenesysStatDayListResponse,
   GenesysSyncExecuteResponse,
   HolidayMatrixResponse,
   HolidayPreflightResponse,
@@ -849,4 +852,24 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  genesysStatDays: (year = 'all') =>
+    request<GenesysStatDayListResponse>(`/api/holidays/genesys/stat-days?year=${encodeURIComponent(year)}`),
+  createGenesysStatDay: (payload: { date: string; desc?: string; name?: string; enabled?: boolean }) =>
+    request<GenesysStatDayDetailDto>('/api/holidays/genesys/stat-days', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateGenesysStatDay: (
+    dbid: number,
+    payload: { date?: string; desc?: string; name?: string; enabled?: boolean }
+  ) =>
+    request<GenesysStatDayDetailDto>(`/api/holidays/genesys/stat-days/${dbid}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteGenesysStatDay: (dbid: number, confirmText: string) =>
+    request<GenesysStatDayDeleteResponse>(
+      `/api/holidays/genesys/stat-days/${dbid}?confirm_text=${encodeURIComponent(confirmText)}`,
+      { method: 'DELETE' }
+    ),
 };
