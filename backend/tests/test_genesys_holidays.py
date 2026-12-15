@@ -125,7 +125,7 @@ def test_auto_seed_ap_profiles_and_partial_retry(tmp_path: Path):
             assert body["telops_connected"] is True
             assert body["profile_count"] == 3  # 2 AP centers + HOLIDAY_TEST
             by_tbl = {p["genesys_stat_table_name"]: p for p in body["profiles"]}
-            assert by_tbl["HOLIDAY_더본코리아"]["default_holiday_policy"] == "HOLIDAY_OFF"
+            assert by_tbl["SD_더본코리아"]["default_holiday_policy"] == "HOLIDAY_OFF"
             assert by_tbl["HOLIDAY_TEST"]["default_holiday_policy"] == "ALWAYS_OPEN"
             assert by_tbl["HOLIDAY_TEST"]["table_exists_in_cme"] is True
             assert len(body["dates"]) == 1 and body["dates"][0]["date"] == "20261225"
@@ -133,13 +133,13 @@ def test_auto_seed_ap_profiles_and_partial_retry(tmp_path: Path):
             # 2) Duplicate CfgStatTable returns 409
             r_dup = client.post(
                 "/api/holidays/genesys/profiles",
-                json={"center_name": "중복테스트", "genesys_stat_table_name": "HOLIDAY_더본코리아"},
+                json={"center_name": "중복테스트", "genesys_stat_table_name": "SD_더본코리아"},
             )
             assert r_dup.status_code == 409
 
             # 3) Bulk stage holiday for both AP centers
-            p1 = by_tbl["HOLIDAY_더본코리아"]["id"]
-            p2 = by_tbl["HOLIDAY_서브웨이"]["id"]
+            p1 = by_tbl["SD_더본코리아"]["id"]
+            p2 = by_tbl["SD_서브웨이"]["id"]
             r_bulk = client.post(
                 "/api/holidays/genesys/local/bulk",
                 json={"holiday_date": "2026-09-24", "end_date": "2026-09-24", "holiday_desc": "추석연휴", "profile_ids": [p1, p2]},
@@ -168,8 +168,8 @@ def test_auto_seed_ap_profiles_and_partial_retry(tmp_path: Path):
                 "skipped": 0,
                 "failed": 1,
                 "results": [
-                    {"date": "20260924", "table_name": "HOLIDAY_더본코리아", "action": "ADD", "status": "OK", "created_table": True, "stat_day_dbid": 201, "stat_day_name": "20260924_추석연휴", "message": "ok"},
-                    {"date": "20260924", "table_name": "HOLIDAY_서브웨이", "action": "ADD", "status": "FAILED", "created_table": False, "stat_day_dbid": None, "stat_day_name": "", "message": "Config Server timeout"},
+                    {"date": "20260924", "table_name": "SD_더본코리아", "action": "ADD", "status": "OK", "created_table": True, "stat_day_dbid": 201, "stat_day_name": "20260924_추석연휴", "message": "ok"},
+                    {"date": "20260924", "table_name": "SD_서브웨이", "action": "ADD", "status": "FAILED", "created_table": False, "stat_day_dbid": None, "stat_day_name": "", "message": "Config Server timeout"},
                 ],
             }
             with patch("app.routers.genesys_holidays.telops_holiday_client.sync_holidays", return_value=partial_res):
@@ -197,7 +197,7 @@ def test_auto_seed_ap_profiles_and_partial_retry(tmp_path: Path):
                 "skipped": 0,
                 "failed": 0,
                 "results": [
-                    {"date": "20260924", "table_name": "HOLIDAY_서브웨이", "action": "ADD", "status": "OK", "created_table": True, "stat_day_dbid": 201, "stat_day_name": "20260924_추석연휴", "message": "ok"},
+                    {"date": "20260924", "table_name": "SD_서브웨이", "action": "ADD", "status": "OK", "created_table": True, "stat_day_dbid": 201, "stat_day_name": "20260924_추석연휴", "message": "ok"},
                 ],
             }
             with patch("app.routers.genesys_holidays.telops_holiday_client.sync_holidays", return_value=retry_res):
@@ -403,6 +403,70 @@ def test_disabled_center_blocks_all_operations_and_ivr_overlap_bulk_disable(tmp_
             pf_changes = r_pf.json()["changes"]
             assert len(pf_changes) == 1
             assert pf_changes[0]["center_name"] == "LX하우시스_영업지점견적센터"
+    finally:
+        app.dependency_overrides.clear()
+        reset_runtime_test_mode_cache(None)
+        db.close()
+
+
+def test_ivr_site_disable_lock_and_oracle_preflight_exclusion(tmp_path: Path):
+    _, Sess = _make_db(tmp_path)
+    db = Sess()
+    admin = _make_admin(db)
+    settings = _make_settings(tmp_path)
+    reset_runtime_test_mode_cache(False)
+
+    fake_oracle = SimpleNamespace(
+        is_configured=True,
+        clear_cache=lambda: None,
+        get_holiday_years=lambda: ["2026"],
+        get_holidays=lambda year=None: (
+            [{"site_code": 1, "site_name": "1.GS리테일"}, {"site_code": 7, "site_name": "7.GS리테일 고객동의 IVR"}],
+            [],
+        ),
+    )
+
+    from app.auth.deps import get_current_user
+    from app.services.deploy_service import DeployService
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: admin
+    try:
+        with (
+            patch("app.routers.holidays.oracle_repo", fake_oracle),
+            patch("app.main.get_settings", return_value=settings),
+        ):
+            client = TestClient(app)
+
+            # Stage holiday on both sites
+            r_bulk = client.post(
+                "/api/holidays/local/bulk",
+                json={"holiday_date": "2026-12-25", "holiday_type": "2", "holiday_desc": "성탄절", "site_codes": [1, 7]},
+            )
+            assert r_bulk.status_code == 200
+            assert r_bulk.json()["applied_count"] == 2
+
+            # Disable site #7 -> clears staged override for #7 and blocks future edits
+            r_cfg = client.put("/api/holidays/sites/7/config", json={"is_active": False})
+            assert r_cfg.status_code == 200
+            assert r_cfg.json()["is_active"] is False
+            assert r_cfg.json()["cleared_pending_count"] == 1
+
+            # Matrix reports active=1, disabled=1
+            r_mat = client.get("/api/holidays/matrix?year=2026")
+            assert r_mat.status_code == 200
+            mat = r_mat.json()
+            assert mat["site_count"] == 1
+            assert mat["disabled_site_count"] == 1
+
+            # Disabled site #7 rejects cell edit & bulk
+            assert client.put("/api/holidays/local/cell", json={"site_code": 7, "holiday_date": "2026-10-03", "holiday_desc": "개천절"}).status_code == 400
+            assert client.post("/api/holidays/local/bulk", json={"holiday_date": "2026-10-03", "site_codes": [7]}).status_code == 400
+
+            # Oracle preflight excludes disabled site #7
+            ds_svc = DeployService(settings=settings, oracle=fake_oracle)
+            pf = ds_svc.preflight_holidays(db, "2026", admin)
+            assert [c["site_code"] for c in pf["changes"]] == [1]
     finally:
         app.dependency_overrides.clear()
         reset_runtime_test_mode_cache(None)

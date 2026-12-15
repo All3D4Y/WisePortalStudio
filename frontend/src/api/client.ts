@@ -580,6 +580,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateIvrSiteHolidayConfig: (
+    siteCode: number,
+    payload: { is_active?: boolean; default_holiday_policy?: 'HOLIDAY_OFF' | 'ALWAYS_OPEN'; note?: string }
+  ) =>
+    request<{
+      ok: boolean;
+      site_code: number;
+      is_active: boolean;
+      default_holiday_policy: 'HOLIDAY_OFF' | 'ALWAYS_OPEN';
+      note: string;
+      cleared_pending_count: number;
+    }>(`/api/holidays/sites/${siteCode}/config`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
 
   // Masters
   masterTable: (kind: string, search = '', refresh = false) =>

@@ -21,6 +21,7 @@ _M1_ALLOWED_MUTATION_PREFIXES = (
     "/api/tts",
     "/api/voices/local",
     "/api/holidays/local",
+    "/api/holidays/sites",
     "/api/holidays/genesys/local",
     "/api/holidays/genesys/profiles",
     "/api/holidays/genesys/sync/preflight",

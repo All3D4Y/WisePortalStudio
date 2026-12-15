@@ -60,14 +60,20 @@ def _suggest_stat_table_name(center_name: str) -> str:
     cleaned = re.sub(r"[\s/\\:*?\"<>|]+", "_", (center_name or "").strip()).strip("_")
     if not cleaned:
         return ""
-    if cleaned.upper().startswith("HOLIDAY_"):
+    up = cleaned.upper()
+    if up.startswith("SD_") or up.startswith("HOLIDAY_"):
         return cleaned
-    return f"HOLIDAY_{cleaned}"
+    return f"SD_{cleaned}"
 
 
 def _is_test_stat_table(table_name: Optional[str]) -> bool:
     u = (table_name or "").strip().upper()
-    return u == "HOLIDAY_TEST" or u.startswith("HOLIDAY_TEST_") or u.startswith("TEST_")
+    return (
+        u in ("SD_TEST", "HOLIDAY_TEST")
+        or u.startswith("SD_TEST_")
+        or u.startswith("HOLIDAY_TEST_")
+        or u.startswith("TEST_")
+    )
 
 
 def _norm_center_token(raw: Optional[str]) -> str:
@@ -168,7 +174,7 @@ def _profile_to_dict(
 
 
 def _seed_profiles_from_telops(db: Session, actor: str, only_if_empty: bool = False) -> Dict[str, Any]:
-    """Pull AP-registered centers (plus any existing CME HOLIDAY_* tables) from TelOps without overwriting user edits."""
+    """Pull all Config Manager (cm_customers) centers (plus any existing CME SpecialDayTables) from TelOps without overwriting user edits."""
     if only_if_empty:
         seeded = db.query(SystemSetting).filter(SystemSetting.key == _SEED_FLAG_KEY).first()
         if seeded or db.query(CenterHolidayProfile).count() > 0:
@@ -178,7 +184,7 @@ def _seed_profiles_from_telops(db: Session, actor: str, only_if_empty: bool = Fa
         return {"seeded": False, "added": 0, "skipped": 0, "noop": True}
 
     try:
-        ap_resp = telops_holiday_client.list_centers(ap_only=True, actor=actor)
+        ap_resp = telops_holiday_client.list_centers(ap_only=False, actor=actor)
     except TelOpsClientError:
         if only_if_empty:
             return {"seeded": False, "added": 0, "skipped": 0, "error": True}
@@ -218,7 +224,7 @@ def _seed_profiles_from_telops(db: Session, actor: str, only_if_empty: bool = Fa
             wise_site_code=None,
             genesys_stat_table_name=tbl_name,
             default_holiday_policy="HOLIDAY_OFF",
-            has_ap=bool(c.get("has_ap", True)),
+            has_ap=bool(c.get("has_ap", False)),
             ap_url=(c.get("ap_url") or "")[:320],
             location=(c.get("location") or "")[:120],
             sort_order=next_order,

@@ -2,9 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
+  Building2,
   CalendarDays,
   Database,
   Download,
+  Eye,
+  EyeOff,
+  Lock,
   Network,
   Plus,
   RefreshCw,
@@ -17,6 +21,7 @@ import {
 import { api } from '../api/client';
 import { HolidaySyncModal } from '../components/deploy/HolidaySyncModal';
 import { GenesysHeaderBridge, GenesysHolidaysTab } from '../components/holidays/GenesysHolidaysTab';
+import { IvrSiteConfigModal } from '../components/holidays/IvrSiteConfigModal';
 import { SegmentedTabs } from '../components/SegmentedTabs';
 import { TablePagination } from '../components/TablePagination';
 import { useToast } from '../components/Toast';
@@ -62,6 +67,7 @@ export const HolidaysPage: React.FC = () => {
 
   const [year, setYear] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
+  const [showDisabledSites, setShowDisabledSites] = useState(false);
   const [siteQuery, setSiteQuery] = useState('');
   const [pageSize, setPageSize] = useState<number>(50);
   const [page, setPage] = useState(1);
@@ -70,6 +76,7 @@ export const HolidaysPage: React.FC = () => {
 
   const [cellModal, setCellModal] = useState<CellEditTarget | null>(null);
   const [bulkModal, setBulkModal] = useState<BulkTarget | null>(null);
+  const [siteModalOpen, setSiteModalOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const tableWrapRef = useRef<HTMLDivElement>(null);
@@ -110,14 +117,20 @@ export const HolidaysPage: React.FC = () => {
     () => (data?.sites || []).filter((s) => s.site_code > 0),
     [data]
   );
+  const activeSites = useMemo(
+    () => realSites.filter((s) => s.is_active !== false),
+    [realSites]
+  );
+  const disabledSiteCount = realSites.length - activeSites.length;
 
   const visibleSites = useMemo(() => {
     const q = siteQuery.trim().toLowerCase();
-    if (!q) return realSites;
-    return realSites.filter(
-      (s) => s.site_name.toLowerCase().includes(q) || String(s.site_code).includes(q)
-    );
-  }, [realSites, siteQuery]);
+    return realSites.filter((s) => {
+      if (!showDisabledSites && s.is_active === false) return false;
+      if (!q) return true;
+      return s.site_name.toLowerCase().includes(q) || String(s.site_code).includes(q);
+    });
+  }, [realSites, siteQuery, showDisabledSites]);
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -264,7 +277,9 @@ export const HolidaysPage: React.FC = () => {
       endDate: initDate,
       holidayType: '2',
       desc: '',
-      selectedSites: realSites.map((s) => s.site_code),
+      selectedSites: activeSites
+        .filter((s) => s.default_holiday_policy !== 'ALWAYS_OPEN')
+        .map((s) => s.site_code),
     });
   };
 
@@ -291,7 +306,10 @@ export const HolidaysPage: React.FC = () => {
           <span style={{ fontWeight: 800, fontSize: 15.5, letterSpacing: '-0.02em' }}>휴일</span>
           {subTab === 'ivr' && data?.oracle_connected && (
             <span className="pill pill-chip mono">
-              {year === 'all' ? '전체' : `${year}년`} · {kpis.dates}일 · {realSites.length}사이트
+              {year === 'all' ? '전체' : `${year}년`} · {kpis.dates}일 ·{' '}
+              {disabledSiteCount > 0
+                ? `활성 ${activeSites.length} / ${realSites.length}사이트`
+                : `${realSites.length}사이트`}
             </span>
           )}
           {subTab === 'genesys' && genesysBridge && (
@@ -460,6 +478,17 @@ export const HolidaysPage: React.FC = () => {
             {sortOrder === 'desc' ? <ArrowDown size={12} /> : <ArrowUp size={12} />}
             {sortOrder === 'desc' ? '최신순' : '오래된순'}
           </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showDisabledSites}
+            className={`studio-btn is-sm ${showDisabledSites ? 'is-primary' : ''}`}
+            onClick={() => setShowDisabledSites((v) => !v)}
+            title="비활성화된 숨김 사이트를 조회 목록에 표시/숨김 (기본값: 미표시)"
+          >
+            {showDisabledSites ? <Eye size={12} /> : <EyeOff size={12} />}
+            숨김 센터 표시{disabledSiteCount > 0 ? ` (${disabledSiteCount})` : ''}
+          </button>
           {data?.oracle_connected && (
             <span className="pill pill-muted mono" style={{ fontSize: 10.5 }}>
               지정2 {kpis.type2} · 공휴1 {kpis.type1}
@@ -479,6 +508,17 @@ export const HolidaysPage: React.FC = () => {
               onChange={(e) => setSiteQuery(e.target.value)}
             />
           </div>
+          {data?.oracle_connected && (
+            <button
+              type="button"
+              className="studio-btn is-sm"
+              onClick={() => setSiteModalOpen(true)}
+              title="IVR 사이트 활성/비활성(숨김·잠금) 및 기본 정책 관리"
+            >
+              <Building2 size={13} />
+              센터 관리 ({realSites.length})
+            </button>
+          )}
           {data?.oracle_connected && rows.length > 0 && (
             <button type="button" className="studio-btn is-sm" onClick={handleExportCsv} title="현재 매트릭스 CSV 내보내기">
               <Download size={12} />
@@ -572,14 +612,44 @@ export const HolidaysPage: React.FC = () => {
                   >
                     설명
                   </th>
-                  {visibleSites.map((s) => (
-                    <th key={s.site_code} className="mono" title={s.site_name} style={{ textAlign: 'center', minWidth: 78 }}>
-                      <div>#{s.site_code}</div>
-                      <div style={{ fontWeight: 500, fontSize: 10, maxWidth: 74, overflow: 'hidden', textOverflow: 'ellipsis', margin: '0 auto' }}>
+                  {visibleSites.map((s) => {
+                    const locked = s.is_active === false;
+                    return (
+                    <th
+                      key={s.site_code}
+                      className="mono"
+                      title={
+                        locked
+                          ? `${s.site_name} [비활성화됨]\n휴일 등록·편집·Oracle 반영 중지 (센터 관리에서 활성화 가능)`
+                          : s.site_name
+                      }
+                      style={{
+                        textAlign: 'center',
+                        minWidth: 78,
+                        opacity: locked ? 0.5 : 1,
+                        background: locked ? 'var(--surface-alt)' : undefined,
+                      }}
+                    >
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        {locked && <Lock size={10} />}
+                        <span>#{s.site_code}</span>
+                      </div>
+                      <div
+                        style={{
+                          fontWeight: 500,
+                          fontSize: 10,
+                          maxWidth: 74,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          margin: '0 auto',
+                          textDecoration: locked ? 'line-through' : undefined,
+                        }}
+                      >
                         {s.site_name.replace(/^\d+\./, '')}
                       </div>
                     </th>
-                  ))}
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
@@ -617,11 +687,19 @@ export const HolidaysPage: React.FC = () => {
                       </td>
                       {visibleSites.map((s) => {
                         const cell = row.cells[String(s.site_code)];
+                        const locked = s.is_active === false;
                         return (
-                          <td key={s.site_code} style={{ textAlign: 'center' }}>
+                          <td
+                            key={s.site_code}
+                            style={{
+                              textAlign: 'center',
+                              opacity: locked ? 0.48 : 1,
+                              background: locked ? 'var(--surface-alt)' : undefined,
+                            }}
+                          >
                             <button
                               type="button"
-                              disabled={!canEdit}
+                              disabled={!canEdit || locked}
                               onClick={() =>
                                 setCellModal({
                                   siteCode: s.site_code,
@@ -637,23 +715,25 @@ export const HolidaysPage: React.FC = () => {
                                 background: 'none',
                                 border: 'none',
                                 padding: 0,
-                                cursor: canEdit ? 'pointer' : 'default',
+                                cursor: canEdit && !locked ? 'pointer' : 'not-allowed',
                               }}
                               title={
-                                cell
+                                locked
+                                  ? `${s.site_name} · 비활성화 상태 (편집·Oracle 반영 불가)`
+                                  : cell
                                   ? `${s.site_name} · ${cell.type_label}(${cell.holiday_type}) · ${cell.desc}${cell.is_local ? ' [로컬 수정]' : ''}`
                                   : `${s.site_name} · 휴일 추가`
                               }
                             >
                               {cell ? (
                                 <span
-                                  className={`pill ${cell.holiday_type === '1' ? 'pill-chip' : 'pill-ok'}`}
+                                  className={`pill ${locked ? 'pill-muted' : cell.holiday_type === '1' ? 'pill-chip' : 'pill-ok'}`}
                                   style={{
                                     fontSize: 10.5,
-                                    outline: cell.is_local ? '1.5px solid var(--primary)' : undefined,
+                                    outline: !locked && cell.is_local ? '1.5px solid var(--primary)' : undefined,
                                   }}
                                 >
-                                  {cell.type_label}
+                                  {locked ? '중지' : cell.type_label}
                                 </span>
                               ) : (
                                 <span
@@ -669,7 +749,7 @@ export const HolidaysPage: React.FC = () => {
                                     opacity: 0.55,
                                   }}
                                 >
-                                  -
+                                  {locked ? '—' : '-'}
                                 </span>
                               )}
                             </button>
@@ -872,14 +952,30 @@ export const HolidaysPage: React.FC = () => {
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
                     <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
-                      적용 센터 ({bulkModal.selectedSites.length} / {realSites.length})
+                      적용 센터 ({bulkModal.selectedSites.length} / 활성 {activeSites.length}
+                      {disabledSiteCount > 0 ? ` · 비활성 ${disabledSiteCount} 제외` : ''})
                     </label>
                     <div style={{ display: 'flex', gap: 5 }}>
                       <button
                         type="button"
                         className="studio-btn is-sm"
                         style={{ height: 22, fontSize: 10.5 }}
-                        onClick={() => setBulkModal({ ...bulkModal, selectedSites: realSites.map((s) => s.site_code) })}
+                        onClick={() =>
+                          setBulkModal({
+                            ...bulkModal,
+                            selectedSites: activeSites
+                              .filter((s) => s.default_holiday_policy !== 'ALWAYS_OPEN')
+                              .map((s) => s.site_code),
+                          })
+                        }
+                      >
+                        기본 정책
+                      </button>
+                      <button
+                        type="button"
+                        className="studio-btn is-sm"
+                        style={{ height: 22, fontSize: 10.5 }}
+                        onClick={() => setBulkModal({ ...bulkModal, selectedSites: activeSites.map((s) => s.site_code) })}
                       >
                         전체 선택
                       </button>
@@ -896,7 +992,7 @@ export const HolidaysPage: React.FC = () => {
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
                       gap: 5,
                       maxHeight: 175,
                       overflowY: 'auto',
@@ -906,8 +1002,9 @@ export const HolidaysPage: React.FC = () => {
                       border: '1px solid var(--border)',
                     }}
                   >
-                    {realSites.map((s) => {
+                    {activeSites.map((s) => {
                       const checked = bulkModal.selectedSites.includes(s.site_code);
+                      const isAlwaysOpen = s.default_holiday_policy === 'ALWAYS_OPEN';
                       return (
                         <label
                           key={s.site_code}
@@ -930,9 +1027,12 @@ export const HolidaysPage: React.FC = () => {
                               setBulkModal({ ...bulkModal, selectedSites: next });
                             }}
                           />
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
                             #{s.site_code} {s.site_name.replace(/^\d+\./, '')}
                           </span>
+                          {isAlwaysOpen && (
+                            <span style={{ fontSize: 9.5, color: 'var(--warn-fg)', flexShrink: 0 }}>무휴</span>
+                          )}
                         </label>
                       );
                     })}
@@ -960,6 +1060,14 @@ export const HolidaysPage: React.FC = () => {
           </div>
         );
       })()}
+
+      <IvrSiteConfigModal
+        open={siteModalOpen}
+        canEdit={canEdit}
+        sites={realSites}
+        onClose={() => setSiteModalOpen(false)}
+        onChanged={() => load(year)}
+      />
 
       <HolidaySyncModal
         open={syncModalOpen}

@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.auth.deps import get_current_user, require_roles
-from app.db.local_db import LocalHolidayOverride, User, get_db, utcnow
+from app.db.local_db import IvrSiteHolidayConfig, LocalHolidayOverride, User, get_db, iso_utc, utcnow
 from app.db.oracle_repo import oracle_repo
 from app.services.audit_service import write_audit_log
 
@@ -57,6 +57,21 @@ class LocalHolidayBulkRequest(BaseModel):
     site_codes: List[int] = Field(..., min_length=1)
 
 
+class IvrSiteConfigUpdateRequest(BaseModel):
+    is_active: Optional[bool] = None
+    default_holiday_policy: Optional[str] = None  # HOLIDAY_OFF | ALWAYS_OPEN
+    note: Optional[str] = Field(default=None, max_length=512)
+
+
+def _disabled_ivr_site_set(db: Session) -> set[int]:
+    return {
+        int(r.site_code)
+        for r in db.query(IvrSiteHolidayConfig)
+        .filter(IvrSiteHolidayConfig.is_active.is_(False))
+        .all()
+    }
+
+
 @router.get("/matrix")
 def holiday_matrix(
     year: Optional[str] = Query(default=None),
@@ -80,16 +95,28 @@ def holiday_matrix(
 
     sites_raw, rows = oracle_repo.get_holidays(year=None if is_all_years else target_year)
     available_years = list(oracle_repo.get_holiday_years() or [])
-    sites = [
-        {
-            "site_code": int(s.get("site_code", 0)),
-            "site_name": s.get("site_name") or f"Site {s.get('site_code')}",
-        }
-        for s in sites_raw
-        if int(s.get("site_code") or 0) > 0
-    ]
+    cfg_by_site = {
+        int(c.site_code): c for c in db.query(IvrSiteHolidayConfig).all()
+    }
+    sites = []
+    for s in sites_raw:
+        sc = int(s.get("site_code") or 0)
+        if sc <= 0:
+            continue
+        cfg = cfg_by_site.get(sc)
+        sites.append(
+            {
+                "site_code": sc,
+                "site_name": s.get("site_name") or f"Site {sc}",
+                "is_active": True if cfg is None else bool(cfg.is_active),
+                "default_holiday_policy": (cfg.default_holiday_policy if cfg else "HOLIDAY_OFF") or "HOLIDAY_OFF",
+                "note": (cfg.note if cfg else "") or "",
+            }
+        )
     site_codes = [s["site_code"] for s in sites]
     valid_site_set = set(site_codes)
+    active_site_set = {s["site_code"] for s in sites if s["is_active"]}
+    disabled_site_count = len(sites) - len(active_site_set)
 
     # Also surface any year present in local overrides
     local_all = db.query(LocalHolidayOverride).filter(LocalHolidayOverride.is_deleted.is_(False)).all()
@@ -135,7 +162,7 @@ def holiday_matrix(
     for ov in local_year_rows:
         d = (ov.holiday_date or "").strip()
         sc = int(ov.site_code)
-        if not d or sc <= 0 or (valid_site_set and sc not in valid_site_set):
+        if not d or sc <= 0 or (valid_site_set and sc not in valid_site_set) or sc not in active_site_set:
             continue
         if ov.is_deleted:
             if d in by_date and str(sc) in by_date[d]["cells"]:
@@ -182,11 +209,88 @@ def holiday_matrix(
         "oracle_connected": True,
         "year": target_year,
         "available_years": available_years,
-        "site_count": len(sites),
+        "site_count": len(active_site_set),
+        "all_site_count": len(sites),
+        "disabled_site_count": disabled_site_count,
         "date_count": len(dates_list),
         "local_change_count": local_change_count,
         "sites": sites,
         "dates": dates_list,
+    }
+
+
+@router.put("/sites/{site_code}/config")
+def update_ivr_site_config(
+    site_code: int,
+    payload: IvrSiteConfigUpdateRequest,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN", "EDITOR")),
+    db: Session = Depends(get_db),
+):
+    if site_code <= 0:
+        raise HTTPException(status_code=400, detail="유효하지 않은 사이트 코드입니다.")
+
+    row = db.query(IvrSiteHolidayConfig).filter(IvrSiteHolidayConfig.site_code == site_code).first()
+    was_active = True if row is None else bool(row.is_active)
+
+    if payload.default_holiday_policy is not None:
+        pol = payload.default_holiday_policy.strip().upper()
+        if pol not in ("HOLIDAY_OFF", "ALWAYS_OPEN"):
+            raise HTTPException(status_code=400, detail="기본 정책은 HOLIDAY_OFF 또는 ALWAYS_OPEN만 허용됩니다.")
+    else:
+        pol = None
+
+    if row is None:
+        row = IvrSiteHolidayConfig(
+            site_code=site_code,
+            is_active=True if payload.is_active is None else bool(payload.is_active),
+            default_holiday_policy=pol or "HOLIDAY_OFF",
+            note=(payload.note or "").strip()[:512],
+            updated_by=user.username,
+        )
+        db.add(row)
+    else:
+        if payload.is_active is not None:
+            row.is_active = bool(payload.is_active)
+        if pol is not None:
+            row.default_holiday_policy = pol
+        if payload.note is not None:
+            row.note = payload.note.strip()[:512]
+        row.updated_by = user.username
+        row.updated_at = utcnow()
+
+    cleared_pending = 0
+    if was_active and not row.is_active:
+        cleared_pending = (
+            db.query(LocalHolidayOverride)
+            .filter(LocalHolidayOverride.site_code == site_code)
+            .delete()
+        )
+    db.commit()
+    db.refresh(row)
+
+    write_audit_log(
+        db,
+        user=user,
+        action="HOLIDAY_SITE_CONFIG_UPDATE",
+        target_type="holiday_site",
+        target_id=str(site_code),
+        summary=(
+            f"IVR 휴일 사이트 #{site_code} 설정 변경: "
+            f"{'활성' if row.is_active else '비활성(기능중지)'} · 정책={row.default_holiday_policy}"
+            + (f" · 대기정리 {cleared_pending}건" if cleared_pending else "")
+        ),
+        client_ip=request.client.host if request.client else None,
+    )
+    return {
+        "ok": True,
+        "site_code": row.site_code,
+        "is_active": bool(row.is_active),
+        "default_holiday_policy": row.default_holiday_policy,
+        "note": row.note or "",
+        "cleared_pending_count": cleared_pending,
+        "updated_by": row.updated_by,
+        "updated_at": iso_utc(row.updated_at),
     }
 
 
@@ -197,6 +301,11 @@ def upsert_local_holiday_cell(
     user: User = Depends(require_roles("ADMIN", "EDITOR")),
     db: Session = Depends(get_db),
 ):
+    if payload.site_code in _disabled_ivr_site_set(db):
+        raise HTTPException(
+            status_code=400,
+            detail=f"사이트 #{payload.site_code} 은(는) 비활성화 상태여서 휴일을 등록/편집할 수 없습니다. 사이트 관리에서 활성화 후 진행하세요.",
+        )
     ymd = _normalize_yyyymmdd(payload.holiday_date)
     htype = _normalize_holiday_type(payload.holiday_type)
     desc = payload.holiday_desc.strip()
@@ -288,9 +397,10 @@ def bulk_upsert_local_holidays(
     target_dates = [(start_dt + timedelta(days=i)).strftime("%Y%m%d") for i in range(day_span)]
     htype = _normalize_holiday_type(payload.holiday_type)
     desc = payload.holiday_desc.strip()
-    unique_sites = sorted({int(sc) for sc in payload.site_codes if int(sc) > 0})
+    disabled_sites = _disabled_ivr_site_set(db)
+    unique_sites = sorted({int(sc) for sc in payload.site_codes if int(sc) > 0 and int(sc) not in disabled_sites})
     if not unique_sites:
-        raise HTTPException(status_code=400, detail="적용할 사이트를 1개 이상 선택하세요.")
+        raise HTTPException(status_code=400, detail="적용할 활성 사이트를 1개 이상 선택하세요. (비활성화된 사이트는 제외됩니다)")
 
     existing = {
         (int(r.site_code), str(r.holiday_date)): r

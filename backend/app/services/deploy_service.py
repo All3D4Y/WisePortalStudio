@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.db.local_db import (
     DeployHistory,
+    IvrSiteHolidayConfig,
     LocalHolidayOverride,
     LocalScenarioGroup,
     LocalScenarioRecord,
@@ -1389,9 +1390,17 @@ class DeployService:
                     "holiday_desc": (r.get("holiday_desc") or "").strip(),
                 }
 
+        disabled_sites = {
+            int(r.site_code)
+            for r in db.query(IvrSiteHolidayConfig)
+            .filter(IvrSiteHolidayConfig.is_active.is_(False))
+            .all()
+        }
         changes = []
         counts = {"INSERT": 0, "UPDATE": 0, "DELETE": 0}
         for ov in rows:
+            if int(ov.site_code) in disabled_sites:
+                continue
             key = (int(ov.site_code), str(ov.holiday_date).strip())
             existing = live_map.get(key)
             if ov.is_deleted:

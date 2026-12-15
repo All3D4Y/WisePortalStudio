@@ -267,6 +267,19 @@ class LocalHolidayOverride(Base):
     )
 
 
+class IvrSiteHolidayConfig(Base):
+    """Per-site enable/disable lock and default holiday policy for WISE IVR MASTER_HOLIDAY sites (local SQLite)."""
+
+    __tablename__ = "ivr_site_holiday_config"
+
+    site_code = Column(Integer, primary_key=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    default_holiday_policy = Column(String(24), nullable=False, default="HOLIDAY_OFF")  # HOLIDAY_OFF | ALWAYS_OPEN
+    note = Column(String(512), nullable=False, default="")
+    updated_by = Column(String(64), nullable=False, default="system")
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
 class CenterHolidayProfile(Base):
     """Unified center holiday profile bridging TelOps centers, WISE IVR sites, and Genesys CfgStatTables."""
 

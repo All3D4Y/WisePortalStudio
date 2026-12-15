@@ -368,14 +368,24 @@ export interface VoiceCatalogResponse {
   items: VoiceCatalogItem[];
 }
 
+export interface HolidayMatrixSite {
+  site_code: number;
+  site_name: string;
+  is_active?: boolean;
+  default_holiday_policy?: 'HOLIDAY_OFF' | 'ALWAYS_OPEN';
+  note?: string;
+}
+
 export interface HolidayMatrixResponse {
   oracle_connected: boolean;
   year: string;
   available_years?: string[];
   site_count?: number;
+  all_site_count?: number;
+  disabled_site_count?: number;
   date_count?: number;
   local_change_count?: number;
-  sites: Array<{ site_code: number; site_name: string }>;
+  sites: HolidayMatrixSite[];
   dates: Array<{
     date: string;
     formatted_date: string;

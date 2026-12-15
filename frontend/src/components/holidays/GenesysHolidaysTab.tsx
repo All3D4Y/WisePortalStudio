@@ -5,6 +5,8 @@ import {
   Building2,
   CalendarDays,
   Clock,
+  Eye,
+  EyeOff,
   Lock,
   Network,
   Search,
@@ -79,7 +81,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
   const [year, setYear] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [cmeOnly, setCmeOnly] = useState(false);
-  const [hideDisabled, setHideDisabled] = useState(false);
+  const [showDisabled, setShowDisabled] = useState(false);
   const [centerQuery, setCenterQuery] = useState('');
   const [bulkFilter, setBulkFilter] = useState('');
   const [pageSize, setPageSize] = useState<number>(50);
@@ -134,7 +136,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
   const visibleProfiles = useMemo(() => {
     const q = centerQuery.trim().toLowerCase();
     return allProfiles.filter((p) => {
-      if (hideDisabled && !p.is_active) return false;
+      if (!showDisabled && !p.is_active) return false;
       if (cmeOnly && !p.table_exists_in_cme) return false;
       if (!q) return true;
       return (
@@ -143,7 +145,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
         (p.location || '').toLowerCase().includes(q)
       );
     });
-  }, [allProfiles, centerQuery, cmeOnly, hideDisabled]);
+  }, [allProfiles, centerQuery, cmeOnly, showDisabled]);
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -338,16 +340,13 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
 
   const bulkFilteredProfiles: CenterHolidayProfileDto[] = useMemo(() => {
     const q = bulkFilter.trim().toLowerCase();
-    const list = !q
-      ? allProfiles
-      : allProfiles.filter(
-          (p) =>
-            p.center_name.toLowerCase().includes(q) ||
-            (p.genesys_stat_table_name || '').toLowerCase().includes(q)
-        );
-    // Show active centers first, disabled centers dimmed at the bottom (never selectable)
-    return [...list].sort((a, b) => Number(b.is_active) - Number(a.is_active));
-  }, [allProfiles, bulkFilter]);
+    if (!q) return activeProfiles;
+    return activeProfiles.filter(
+      (p) =>
+        p.center_name.toLowerCase().includes(q) ||
+        (p.genesys_stat_table_name || '').toLowerCase().includes(q)
+    );
+  }, [activeProfiles, bulkFilter]);
 
   return (
     <>
@@ -383,17 +382,17 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
           >
             CME 연결 ({stats.cmeCount})
           </button>
-          {disabledCount > 0 && (
-            <button
-              type="button"
-              className={`studio-btn is-sm ${hideDisabled ? 'is-primary' : ''}`}
-              onClick={() => setHideDisabled((v) => !v)}
-              title="비활성화된 센터 열을 화면에서 접기/펼치기"
-            >
-              <Lock size={11} />
-              {hideDisabled ? `비활성 숨김 (${disabledCount})` : `비활성 (${disabledCount})`}
-            </button>
-          )}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showDisabled}
+            className={`studio-btn is-sm ${showDisabled ? 'is-primary' : ''}`}
+            onClick={() => setShowDisabled((v) => !v)}
+            title="비활성화된 숨김 센터를 조회 목록에 표시/숨김 (기본값: 미표시)"
+          >
+            {showDisabled ? <Eye size={12} /> : <EyeOff size={12} />}
+            숨김 센터 표시{disabledCount > 0 ? ` (${disabledCount})` : ''}
+          </button>
           <span className="pill pill-muted mono" style={{ fontSize: 10.5 }}>
             휴무형 {stats.offCount} · 연중무휴 {stats.openCount}
           </span>
