@@ -288,3 +288,122 @@ def test_internal_wise_holiday_api_guards(tmp_path: Path):
         app.dependency_overrides.clear()
         reset_runtime_test_mode_cache(None)
         db.close()
+
+
+def test_disabled_center_blocks_all_operations_and_ivr_overlap_bulk_disable(tmp_path: Path):
+    _, Sess = _make_db(tmp_path)
+    db = Sess()
+    admin = _make_admin(db)
+    settings = _make_settings(tmp_path)
+    reset_runtime_test_mode_cache(False)
+
+    p_ivr = CenterHolidayProfile(
+        center_name="GS네트웍스",
+        genesys_stat_table_name="HOLIDAY_GS네트웍스",
+        default_holiday_policy="HOLIDAY_OFF",
+        has_ap=True,
+        is_active=True,
+    )
+    p_non_ivr = CenterHolidayProfile(
+        center_name="LX하우시스_영업지점견적센터",
+        genesys_stat_table_name="HOLIDAY_LX하우시스_영업지점견적센터",
+        default_holiday_policy="HOLIDAY_OFF",
+        has_ap=True,
+        is_active=True,
+    )
+    db.add_all([p_ivr, p_non_ivr])
+    db.commit()
+    db.refresh(p_ivr)
+    db.refresh(p_non_ivr)
+
+    fake_oracle = SimpleNamespace(
+        is_configured=True,
+        get_holidays=lambda year=None: (
+            [
+                {"site_code": 4, "site_name": "4.GS네트웍스"},
+                {"site_code": 8, "site_name": "8.LX하우시스SCM_AJ오토파킹"},
+            ],
+            [],
+        ),
+    )
+    fake_holidays = {
+        "connected": True,
+        "noop": False,
+        "year": "all",
+        "available_years": ["2026"],
+        "tables": [],
+        "all_stat_days": [],
+        "stat_table_names": [],
+        "message": "",
+    }
+
+    from app.auth.deps import get_current_user
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: admin
+    try:
+        with (
+            patch("app.routers.genesys_holidays.get_settings", return_value=settings),
+            patch("app.main.get_settings", return_value=settings),
+            patch("app.routers.genesys_holidays.oracle_repo", fake_oracle),
+            patch.object(TelOpsHolidayClient, "is_configured", True),
+            patch("app.routers.genesys_holidays.telops_holiday_client.get_holidays", return_value=fake_holidays),
+        ):
+            client = TestClient(app)
+
+            # Stage holiday on both before disabling
+            r_stage = client.post(
+                "/api/holidays/genesys/local/bulk",
+                json={"holiday_date": "2026-12-25", "holiday_desc": "성탄절", "profile_ids": [p_ivr.id, p_non_ivr.id]},
+            )
+            assert r_stage.status_code == 200
+            assert r_stage.json()["applied_count"] == 2
+
+            # Bulk-disable IVR overlapping centers -> disables GS네트웍스 and clears its pending staged row!
+            r_bulk_off = client.post(
+                "/api/holidays/genesys/profiles/bulk-active",
+                json={"target": "ivr_overlap", "is_active": False},
+            )
+            assert r_bulk_off.status_code == 200
+            assert r_bulk_off.json()["matched_count"] == 1
+            assert r_bulk_off.json()["updated_count"] == 1
+            assert r_bulk_off.json()["cleared_pending_count"] == 1
+
+            # Matrix still keeps GS네트웍스 visible (not removed), with is_active=False and ivr_overlap=True
+            r_mat = client.get("/api/holidays/genesys/matrix?year=all")
+            assert r_mat.status_code == 200
+            mat = r_mat.json()
+            assert mat["all_profile_count"] == 2
+            assert mat["profile_count"] == 1
+            assert mat["disabled_profile_count"] == 1
+            by_name = {p["center_name"]: p for p in mat["profiles"]}
+            assert by_name["GS네트웍스"]["is_active"] is False
+            assert by_name["GS네트웍스"]["ivr_overlap"] is True
+            assert by_name["GS네트웍스"]["ivr_site_code"] == 4
+            assert by_name["LX하우시스_영업지점견적센터"]["is_active"] is True
+            assert by_name["LX하우시스_영업지점견적센터"]["ivr_overlap"] is False
+
+            # Disabled center rejects individual cell edit (400)
+            r_cell = client.put(
+                "/api/holidays/genesys/local/cell",
+                json={"profile_id": p_ivr.id, "holiday_date": "2026-10-03", "holiday_desc": "개천절"},
+            )
+            assert r_cell.status_code == 400
+
+            # Disabled center alone rejects bulk register (400)
+            r_bulk_disabled = client.post(
+                "/api/holidays/genesys/local/bulk",
+                json={"holiday_date": "2026-10-03", "holiday_desc": "개천절", "profile_ids": [p_ivr.id]},
+            )
+            assert r_bulk_disabled.status_code == 400
+
+            # Preflight ONLY includes active center (LX하우시스_영업지점견적센터), never GS네트웍스
+            r_pf = client.post("/api/holidays/genesys/sync/preflight", json={"year": "2026"})
+            assert r_pf.status_code == 200
+            pf_changes = r_pf.json()["changes"]
+            assert len(pf_changes) == 1
+            assert pf_changes[0]["center_name"] == "LX하우시스_영업지점견적센터"
+    finally:
+        app.dependency_overrides.clear()
+        reset_runtime_test_mode_cache(None)
+        db.close()

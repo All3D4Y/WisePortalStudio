@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Building2, Check, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { Ban, Building2, Check, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { CenterHolidayProfileDto, GenesysProfilesResponse } from '../../types/studio';
 import { useToast } from '../Toast';
@@ -11,7 +11,7 @@ interface CenterProfileModalProps {
   onChanged?: () => void;
 }
 
-type FilterKind = 'all' | 'active' | 'inactive' | 'cme' | 'ap';
+type FilterKind = 'all' | 'active' | 'inactive' | 'ivr' | 'cme' | 'ap';
 
 export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
   open,
@@ -24,6 +24,7 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [syncingAp, setSyncingAp] = useState(false);
+  const [bulkTogglingIvr, setBulkTogglingIvr] = useState(false);
   const [search, setSearch] = useState('');
   const [filterKind, setFilterKind] = useState<FilterKind>('all');
 
@@ -71,16 +72,27 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
     return list.filter((p) => {
       if (filterKind === 'active' && !p.is_active) return false;
       if (filterKind === 'inactive' && p.is_active) return false;
+      if (filterKind === 'ivr' && !p.ivr_overlap) return false;
       if (filterKind === 'cme' && !p.table_exists_in_cme) return false;
       if (filterKind === 'ap' && !p.has_ap) return false;
       if (!q) return true;
       return (
         p.center_name.toLowerCase().includes(q) ||
         (p.genesys_stat_table_name || '').toLowerCase().includes(q) ||
-        (p.location || '').toLowerCase().includes(q)
+        (p.location || '').toLowerCase().includes(q) ||
+        (p.ivr_site_name || '').toLowerCase().includes(q)
       );
     });
   }, [data, search, filterKind]);
+
+  const activeIvrOverlapCount = useMemo(
+    () => (data?.profiles || []).filter((p) => p.ivr_overlap && p.is_active).length,
+    [data]
+  );
+  const totalIvrOverlapCount = useMemo(
+    () => (data?.profiles || []).filter((p) => p.ivr_overlap).length,
+    [data]
+  );
 
   // TelOps centers not yet added to profiles (for quick manual selection)
   const unaddedTelOpsCenters = useMemo(() => {
@@ -97,15 +109,47 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
 
   const handleToggleActive = async (p: CenterHolidayProfileDto) => {
     if (!canEdit) return;
+    const nextActive = !p.is_active;
     setBusyId(p.id);
     try {
-      await api.updateGenesysProfile(p.id, { is_active: !p.is_active });
+      await api.updateGenesysProfile(p.id, { is_active: nextActive });
+      toast.push(
+        'ok',
+        nextActive
+          ? `${p.center_name} 활성화됨 (Genesys 테이블 생성·휴일 반영 허용)`
+          : `${p.center_name} 비활성화됨 (Genesys 기능 전체 중지)`
+      );
       await load();
       onChanged?.();
     } catch (err) {
       toast.push('err', err instanceof Error ? err.message : '활성 상태 변경 실패');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleBulkDisableIvrOverlap = async () => {
+    if (!canEdit || activeIvrOverlapCount === 0) return;
+    if (
+      !window.confirm(
+        `IVR과 중복된 활성 센터 ${activeIvrOverlapCount}개를 일괄 비활성화할까요?\n목록에서 삭제되지 않으며, 테이블 생성·휴일 등록·Genesys 반영이 모두 중지됩니다.`
+      )
+    ) {
+      return;
+    }
+    setBulkTogglingIvr(true);
+    try {
+      const res = await api.bulkToggleGenesysProfilesActive({ target: 'ivr_overlap', is_active: false });
+      toast.push(
+        'ok',
+        `IVR 중복 센터 ${res.updated_count}개 비활성화 완료${res.cleared_pending_count > 0 ? ` (미반영 대기 ${res.cleared_pending_count}건 정리)` : ''}`
+      );
+      await load();
+      onChanged?.();
+    } catch (err) {
+      toast.push('err', err instanceof Error ? err.message : 'IVR 중복 일괄 비활성화 실패');
+    } finally {
+      setBulkTogglingIvr(false);
     }
   };
 
@@ -233,7 +277,8 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
             <span style={{ fontWeight: 800, fontSize: 14.5 }}>Genesys 휴일 센터 관리</span>
             {data && (
               <span className="pill pill-chip mono" style={{ fontSize: 11 }}>
-                전체 {data.profiles.length} · 활성 {data.profiles.filter((p) => p.is_active).length}
+                활성 {data.profiles.filter((p) => p.is_active).length} · 비활성 {data.profiles.filter((p) => !p.is_active).length}
+                {totalIvrOverlapCount > 0 ? ` · IVR중복 ${totalIvrOverlapCount}` : ''}
               </span>
             )}
           </div>
@@ -261,18 +306,32 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                 className="studio-select"
                 value={filterKind}
                 onChange={(e) => setFilterKind(e.target.value as FilterKind)}
-                style={{ width: 130 }}
+                style={{ width: 136 }}
               >
                 <option value="all">전체 보기</option>
                 <option value="active">활성 센터만</option>
                 <option value="inactive">비활성만</option>
+                <option value="ivr">IVR 중복 ({totalIvrOverlapCount})</option>
                 <option value="ap">상담AP 등록</option>
                 <option value="cme">CME 테이블 있음</option>
               </select>
             </div>
 
             {canEdit && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {activeIvrOverlapCount > 0 && (
+                  <button
+                    type="button"
+                    className="studio-btn is-sm"
+                    style={{ borderColor: 'var(--warn-border)', color: 'var(--warn-fg)', background: 'var(--warn-bg)' }}
+                    onClick={handleBulkDisableIvrOverlap}
+                    disabled={bulkTogglingIvr}
+                    title="WISE IVR과 겹치는 센터를 목록에 남겨둔 채 Genesys 기능 전체를 일괄 비활성화"
+                  >
+                    <Ban size={12} />
+                    IVR 중복 일괄 비활성화 ({activeIvrOverlapCount})
+                  </button>
+                )}
                 <button
                   type="button"
                   className="studio-btn is-sm"
@@ -428,11 +487,11 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
             <table className="studio-table">
               <thead>
                 <tr>
-                  <th style={{ width: 54, textAlign: 'center' }}>표시</th>
+                  <th style={{ width: 72, textAlign: 'center' }}>사용</th>
                   <th>센터명</th>
-                  <th style={{ width: 92 }}>구분</th>
-                  <th style={{ width: 230 }}>CME CfgStatTable</th>
-                  <th style={{ width: 124, textAlign: 'center' }}>기본 정책</th>
+                  <th style={{ width: 126 }}>구분</th>
+                  <th style={{ width: 220 }}>CME CfgStatTable</th>
+                  <th style={{ width: 112, textAlign: 'center' }}>기본 정책</th>
                   {canEdit && <th style={{ width: 48, textAlign: 'center' }}>삭제</th>}
                 </tr>
               </thead>
@@ -455,26 +514,79 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                     const tblDirty = draftVal.trim() !== (p.genesys_stat_table_name || '');
                     const busy = busyId === p.id;
                     return (
-                      <tr key={p.id} style={{ opacity: p.is_active ? 1 : 0.55 }}>
+                      <tr key={p.id} style={{ opacity: p.is_active ? 1 : 0.62, background: p.is_active ? undefined : 'var(--surface-alt)' }}>
                         <td style={{ textAlign: 'center' }}>
-                          <input
-                            type="checkbox"
-                            checked={p.is_active}
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={p.is_active}
                             disabled={!canEdit || busy}
-                            onChange={() => handleToggleActive(p)}
-                            title={p.is_active ? '매트릭스 표시 중' : '매트릭스에서 숨김'}
-                          />
+                            onClick={() => handleToggleActive(p)}
+                            title={
+                              p.is_active
+                                ? '활성 — 클릭 시 Genesys 기능 전체(테이블 생성·휴일 등록·반영) 비활성화'
+                                : '비활성 — 클릭 시 Genesys 기능 다시 활성화'
+                            }
+                            style={{
+                              position: 'relative',
+                              width: 38,
+                              height: 20,
+                              borderRadius: 999,
+                              border: 'none',
+                              padding: 0,
+                              verticalAlign: 'middle',
+                              cursor: canEdit && !busy ? 'pointer' : 'not-allowed',
+                              background: p.is_active ? 'var(--primary)' : 'var(--border-strong, var(--border))',
+                              transition: 'background 150ms ease',
+                            }}
+                          >
+                            <span
+                              style={{
+                                position: 'absolute',
+                                top: 2,
+                                left: p.is_active ? 20 : 2,
+                                width: 16,
+                                height: 16,
+                                borderRadius: '50%',
+                                background: '#ffffff',
+                                boxShadow: '0 1px 2px rgba(15,23,42,0.28)',
+                                transition: 'left 150ms ease',
+                              }}
+                            />
+                          </button>
                         </td>
                         <td>
-                          <div style={{ fontWeight: 700, fontSize: 12.5 }}>{p.center_name}</div>
-                          {(p.location || p.note) && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 700, fontSize: 12.5 }}>{p.center_name}</span>
+                            {!p.is_active && (
+                              <span className="pill pill-muted" style={{ fontSize: 9.5 }}>
+                                비활성
+                              </span>
+                            )}
+                          </div>
+                          {(p.location || p.ivr_site_name || p.note) && (
                             <div style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                              {[p.location, p.note].filter(Boolean).join(' · ')}
+                              {[
+                                p.location,
+                                p.ivr_site_name ? `IVR: ${p.ivr_site_name}` : '',
+                                p.note,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
                             </div>
                           )}
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {p.ivr_overlap && (
+                              <span
+                                className="pill pill-warn"
+                                style={{ fontSize: 10 }}
+                                title={`WISE IVR 중복 (#${p.ivr_site_code} ${p.ivr_site_name})`}
+                              >
+                                IVR중복
+                              </span>
+                            )}
                             {p.has_ap && (
                               <span className="pill pill-info" style={{ fontSize: 10 }}>
                                 AP
@@ -485,7 +597,7 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                                 CME
                               </span>
                             ) : (
-                              <span className="pill pill-muted" style={{ fontSize: 10 }} title="반영 시 자동 생성됨">
+                              <span className="pill pill-muted" style={{ fontSize: 10 }} title="활성 상태에서 반영 시 자동 생성됨">
                                 미생성
                               </span>
                             )}
@@ -499,7 +611,7 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                               className="studio-input mono"
                               style={{ height: 28, fontSize: 11.5, flex: 1, minWidth: 0 }}
                               value={draftVal}
-                              disabled={!canEdit || busy}
+                              disabled={!canEdit || busy || !p.is_active}
                               onChange={(e) => setTableDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))}
                               onBlur={() => tblDirty && handleSaveStatTable(p)}
                               onKeyDown={(e) => {
@@ -509,7 +621,7 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                                 }
                               }}
                             />
-                            {tblDirty && (
+                            {tblDirty && p.is_active && (
                               <button
                                 type="button"
                                 className="studio-btn is-sm is-primary"
@@ -524,20 +636,26 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                           </div>
                         </td>
                         <td style={{ textAlign: 'center' }}>
-                          <button
-                            type="button"
-                            disabled={!canEdit || busy}
-                            onClick={() => handleTogglePolicy(p)}
-                            style={{ background: 'none', border: 'none', padding: 0, cursor: canEdit ? 'pointer' : 'default' }}
-                            title="클릭하여 기본 휴일 정책 전환 (일괄 등록 기본 체크 여부)"
-                          >
-                            <span
-                              className={`pill ${p.default_holiday_policy === 'HOLIDAY_OFF' ? 'pill-ok' : 'pill-warn'}`}
-                              style={{ fontSize: 10.5 }}
+                          {p.is_active ? (
+                            <button
+                              type="button"
+                              disabled={!canEdit || busy}
+                              onClick={() => handleTogglePolicy(p)}
+                              style={{ background: 'none', border: 'none', padding: 0, cursor: canEdit ? 'pointer' : 'default' }}
+                              title="클릭하여 기본 휴일 정책 전환 (일괄 등록 기본 체크 여부)"
                             >
-                              {p.default_holiday_policy === 'HOLIDAY_OFF' ? '휴무형' : '연중무휴'}
+                              <span
+                                className={`pill ${p.default_holiday_policy === 'HOLIDAY_OFF' ? 'pill-ok' : 'pill-warn'}`}
+                                style={{ fontSize: 10.5 }}
+                              >
+                                {p.default_holiday_policy === 'HOLIDAY_OFF' ? '휴무형' : '연중무휴'}
+                              </span>
+                            </button>
+                          ) : (
+                            <span className="pill pill-muted" style={{ fontSize: 10 }} title="Genesys 연동 전체 중지">
+                              기능 중지
                             </span>
-                          </button>
+                          )}
                         </td>
                         {canEdit && (
                           <td style={{ textAlign: 'center' }}>
@@ -564,7 +682,7 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
 
         <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
           <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-            기본 정책: <strong>휴무형</strong>은 일괄 등록 시 자동 체크, <strong>연중무휴</strong>는 기본 해제됩니다.
+            <strong>비활성</strong> 센터는 목록에 유지되지만 테이블 생성·휴일 등록·Genesys 반영이 모두 중지됩니다.
           </span>
           <button type="button" className="studio-btn is-primary" onClick={onClose}>
             닫기

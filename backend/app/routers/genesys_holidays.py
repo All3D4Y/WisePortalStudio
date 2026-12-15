@@ -22,6 +22,7 @@ from app.db.local_db import (
     iso_utc,
     utcnow,
 )
+from app.db.oracle_repo import oracle_repo
 from app.services.audit_service import write_audit_log
 from app.services.runtime_mode import effective_deploy_state
 from app.services.telops_holiday_client import (
@@ -69,12 +70,79 @@ def _is_test_stat_table(table_name: Optional[str]) -> bool:
     return u == "HOLIDAY_TEST" or u.startswith("HOLIDAY_TEST_") or u.startswith("TEST_")
 
 
+def _norm_center_token(raw: Optional[str]) -> str:
+    s = re.sub(r"^\d+\.\s*", "", (raw or "").strip())
+    return re.sub(r"[\s_\-()]+", "", s).lower()
+
+
+def _load_wise_sites_safe() -> List[Dict[str, Any]]:
+    if not oracle_repo.is_configured:
+        return []
+    try:
+        sites_raw, _ = oracle_repo.get_holidays(year="2026")
+        return [
+            {
+                "site_code": int(s.get("site_code") or 0),
+                "site_name": str(s.get("site_name") or "").strip(),
+            }
+            for s in (sites_raw or [])
+            if int(s.get("site_code") or 0) > 0
+        ]
+    except Exception:
+        return []
+
+
+def _match_wise_ivr_site(
+    center_name: str,
+    explicit_site_code: Optional[int],
+    wise_sites: List[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    if not wise_sites:
+        return None
+    if explicit_site_code:
+        for s in wise_sites:
+            if s["site_code"] == int(explicit_site_code):
+                return s
+
+    cn = _norm_center_token(center_name)
+    if not cn or cn in ("테스트", "test") or "holidaytest" in cn:
+        return None
+
+    # Pass 1: exact normalized match or prefix/base split (e.g. 롯데GFR_AS -> 롯데GFR, 세종텔레콤_CCTV -> 세종텔레콤)
+    cn_base = _norm_center_token((center_name or "").split("_")[0])
+    for s in wise_sites:
+        sn = _norm_center_token(s["site_name"])
+        if not sn:
+            continue
+        if cn == sn or (cn_base and len(cn_base) >= 3 and cn_base == sn):
+            return s
+
+    # Pass 2: multi-site combined WISE names (split by '_' to avoid broad brand-prefix false positives
+    # such as LX하우시스_영업지점견적센터 matching 8.LX하우시스SCM_AJ오토파킹)
+    for s in wise_sites:
+        raw_sn = re.sub(r"^\d+\.\s*", "", s["site_name"].strip())
+        sn = _norm_center_token(raw_sn)
+        if not sn:
+            continue
+        sn_tokens = {_norm_center_token(tok) for tok in raw_sn.split("_") if _norm_center_token(tok)}
+        if (cn in sn_tokens) or (cn_base and len(cn_base) >= 3 and cn_base in sn_tokens):
+            return s
+        if len(cn) >= 4 and (cn in sn or sn in cn):
+            return s
+        # Special case: LX하우시스_창호SCM <-> 8.LX하우시스SCM_AJ오토파킹
+        if "하우시스" in cn and "scm" in cn and "하우시스" in sn and "scm" in sn:
+            return s
+    return None
+
+
 def _profile_to_dict(
     p: CenterHolidayProfile,
     live_tables_by_lower: Optional[Dict[str, Dict[str, Any]]] = None,
+    wise_sites: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     tbl = (p.genesys_stat_table_name or "").strip()
     live_info = (live_tables_by_lower or {}).get(tbl.lower()) if tbl else None
+    ivr_match = _match_wise_ivr_site(p.center_name, p.wise_site_code, wise_sites or [])
     return {
         "id": p.id,
         "center_name": p.center_name,
@@ -91,6 +159,9 @@ def _profile_to_dict(
         "table_exists_in_cme": bool(live_info),
         "stat_table_dbid": int(live_info["table_dbid"]) if live_info else None,
         "is_test_table": _is_test_stat_table(tbl),
+        "ivr_overlap": bool(ivr_match),
+        "ivr_site_code": ivr_match["site_code"] if ivr_match else None,
+        "ivr_site_name": ivr_match["site_name"] if ivr_match else None,
         "updated_by": p.updated_by,
         "updated_at": iso_utc(p.updated_at),
     }
@@ -229,6 +300,12 @@ class CenterProfileUpdateRequest(BaseModel):
     note: Optional[str] = Field(default=None, max_length=512)
 
 
+class CenterProfileBulkActiveRequest(BaseModel):
+    is_active: bool
+    profile_ids: Optional[List[int]] = None
+    target: Optional[str] = None  # "ivr_overlap" | None
+
+
 class GenesysLocalCellRequest(BaseModel):
     profile_id: int = Field(..., ge=1)
     holiday_date: str = Field(..., min_length=8, max_length=12)
@@ -289,6 +366,8 @@ def genesys_holiday_matrix(
         .all()
     )
     active_profiles = [p for p in all_profiles if p.is_active]
+    active_id_set = {p.id for p in active_profiles}
+    wise_sites = _load_wise_sites_safe()
 
     telops_error = ""
     if telops_holiday_client.is_configured:
@@ -325,11 +404,11 @@ def genesys_holiday_matrix(
         available_years.append(target_year)
     available_years.sort(reverse=True)
 
-    # Map live CME holidays into active profiles
+    # Map live CME holidays across all listed profiles (disabled ones remain visible read-only/locked)
     by_date: Dict[str, Dict[str, Any]] = {}
-    profile_by_id = {p.id: p for p in active_profiles}
+    profile_by_id = {p.id: p for p in all_profiles}
 
-    for p in active_profiles:
+    for p in all_profiles:
         tbl_name = (p.genesys_stat_table_name or "").strip()
         if not tbl_name:
             continue
@@ -357,14 +436,14 @@ def genesys_holiday_matrix(
                 "local_op": None,
             }
 
-    # Overlay local staged overrides
+    # Overlay local staged overrides ONLY for active profiles (disabled centers are completely locked)
     ov_q = db.query(LocalGenesysHolidayOverride)
     if not is_all_years:
         ov_q = ov_q.filter(LocalGenesysHolidayOverride.holiday_date.like(f"{target_year}%"))
     local_rows = ov_q.all()
     local_change_count = 0
     for ov in local_rows:
-        if ov.profile_id not in profile_by_id:
+        if ov.profile_id not in active_id_set:
             continue
         d = (ov.holiday_date or "").strip()
         if not d:
@@ -394,8 +473,14 @@ def genesys_holiday_matrix(
                 "local_op": "UPDATE" if prev_cell else "ADD",
             }
 
-    # Total pending local changes across all years (so CTA button badge is never hidden by year filter)
-    total_local_pending = db.query(LocalGenesysHolidayOverride).count()
+    # Total pending local changes across all years for ACTIVE profiles only
+    total_local_pending = (
+        db.query(LocalGenesysHolidayOverride)
+        .filter(LocalGenesysHolidayOverride.profile_id.in_(active_id_set))
+        .count()
+        if active_id_set
+        else 0
+    )
 
     dates_list: List[Dict[str, Any]] = []
     for d in sorted(by_date.keys(), reverse=True):
@@ -419,12 +504,13 @@ def genesys_holiday_matrix(
         "year": target_year,
         "available_years": available_years,
         "profile_count": len(active_profiles),
+        "disabled_profile_count": len(all_profiles) - len(active_profiles),
         "all_profile_count": len(all_profiles),
         "date_count": len(dates_list),
         "local_change_count": local_change_count,
         "total_local_pending": total_local_pending,
         "live_stat_tables": list(hol.get("stat_table_names") or []),
-        "profiles": [_profile_to_dict(p, live_tables_by_lower) for p in active_profiles],
+        "profiles": [_profile_to_dict(p, live_tables_by_lower, wise_sites) for p in all_profiles],
         "dates": dates_list,
         "message": telops_error or hol.get("message") or "",
     }
@@ -462,11 +548,12 @@ def list_center_profiles(
         except TelOpsClientError:
             live_stat_tables = []
 
+    wise_sites = _load_wise_sites_safe()
     return {
         "telops_connected": telops_connected,
         "noop_mode": not telops_holiday_client.is_configured,
         "total": len(all_profiles),
-        "profiles": [_profile_to_dict(p, live_tables_by_lower) for p in all_profiles],
+        "profiles": [_profile_to_dict(p, live_tables_by_lower, wise_sites) for p in all_profiles],
         "telops_centers": telops_centers,
         "live_stat_tables": live_stat_tables,
     }
@@ -577,12 +664,20 @@ def update_center_profile(
         prof.location = payload.location.strip()[:120]
     if payload.sort_order is not None:
         prof.sort_order = int(payload.sort_order)
+    was_active = bool(prof.is_active)
     if payload.is_active is not None:
         prof.is_active = bool(payload.is_active)
     if payload.note is not None:
         prof.note = payload.note.strip()[:512]
     prof.updated_by = user.username
     prof.updated_at = utcnow()
+    cleared_pending = 0
+    if was_active and not prof.is_active:
+        cleared_pending = (
+            db.query(LocalGenesysHolidayOverride)
+            .filter(LocalGenesysHolidayOverride.profile_id == prof.id)
+            .delete()
+        )
     db.commit()
     db.refresh(prof)
 
@@ -595,7 +690,71 @@ def update_center_profile(
         summary=f"Genesys 휴일 센터 수정: {prof.center_name} (Table={prof.genesys_stat_table_name or '-'}, 정책={prof.default_holiday_policy}, 활성={prof.is_active})",
         client_ip=request.client.host if request.client else None,
     )
-    return _profile_to_dict(prof)
+    out = _profile_to_dict(prof, wise_sites=_load_wise_sites_safe())
+    out["cleared_pending_count"] = cleared_pending
+    return out
+
+
+@router.post("/profiles/bulk-active")
+def bulk_toggle_center_profiles_active(
+    payload: CenterProfileBulkActiveRequest,
+    request: Request,
+    user: User = Depends(require_roles("ADMIN", "EDITOR")),
+    db: Session = Depends(get_db),
+):
+    """Bulk enable or disable Genesys holiday profiles (e.g., disable all IVR-overlapping centers in 1 click)."""
+    wise_sites = _load_wise_sites_safe()
+    all_profiles = db.query(CenterHolidayProfile).all()
+
+    targets: List[CenterHolidayProfile] = []
+    if (payload.target or "").strip().lower() == "ivr_overlap":
+        for p in all_profiles:
+            if _match_wise_ivr_site(p.center_name, p.wise_site_code, wise_sites):
+                targets.append(p)
+    elif payload.profile_ids:
+        id_set = {int(pid) for pid in payload.profile_ids if int(pid) > 0}
+        targets = [p for p in all_profiles if p.id in id_set]
+    else:
+        raise HTTPException(status_code=400, detail="대상 센터 목록 또는 target='ivr_overlap'을 지정하세요.")
+
+    updated_count = 0
+    cleared_pending = 0
+    disabled_ids: List[int] = []
+    for p in targets:
+        if bool(p.is_active) != bool(payload.is_active):
+            p.is_active = bool(payload.is_active)
+            p.updated_by = user.username
+            p.updated_at = utcnow()
+            updated_count += 1
+        if not payload.is_active:
+            disabled_ids.append(p.id)
+
+    if disabled_ids:
+        cleared_pending = (
+            db.query(LocalGenesysHolidayOverride)
+            .filter(LocalGenesysHolidayOverride.profile_id.in_(disabled_ids))
+            .delete(synchronize_session=False)
+        )
+    db.commit()
+
+    action_label = "일괄 활성화" if payload.is_active else "일괄 비활성화"
+    scope_label = "IVR 중복 센터" if (payload.target or "").strip().lower() == "ivr_overlap" else f"선택 {len(targets)}개 센터"
+    write_audit_log(
+        db,
+        user=user,
+        action="GENESYS_PROFILE_BULK_ACTIVE",
+        target_type="center_holiday_profile",
+        target_id=payload.target or "selected",
+        summary=f"Genesys 휴일 {scope_label} {action_label}: 변경 {updated_count}개 (미반영 대기 정리 {cleared_pending}건)",
+        client_ip=request.client.host if request.client else None,
+    )
+    return {
+        "ok": True,
+        "matched_count": len(targets),
+        "updated_count": updated_count,
+        "cleared_pending_count": cleared_pending,
+        "is_active": bool(payload.is_active),
+    }
 
 
 @router.delete("/profiles/{profile_id}")
@@ -661,6 +820,11 @@ def upsert_genesys_local_cell(
     prof = db.query(CenterHolidayProfile).filter(CenterHolidayProfile.id == payload.profile_id).first()
     if not prof:
         raise HTTPException(status_code=404, detail="센터 프로필을 찾을 수 없습니다.")
+    if not prof.is_active:
+        raise HTTPException(
+            status_code=400,
+            detail=f"'{prof.center_name}' 센터는 비활성화 상태여서 휴일을 등록/편집할 수 없습니다. 센터 관리에서 활성화 후 진행하세요.",
+        )
     ymd = _normalize_yyyymmdd(payload.holiday_date)
     desc = payload.holiday_desc.strip()
 
@@ -750,12 +914,15 @@ def bulk_upsert_genesys_local_holidays(
     unique_ids = sorted({int(pid) for pid in payload.profile_ids if int(pid) > 0})
     valid_profiles = (
         db.query(CenterHolidayProfile)
-        .filter(CenterHolidayProfile.id.in_(unique_ids))
+        .filter(
+            CenterHolidayProfile.id.in_(unique_ids),
+            CenterHolidayProfile.is_active.is_(True),
+        )
         .all()
     )
     valid_ids = [p.id for p in valid_profiles]
     if not valid_ids:
-        raise HTTPException(status_code=400, detail="적용할 센터를 1개 이상 선택하세요.")
+        raise HTTPException(status_code=400, detail="적용할 활성 센터를 1개 이상 선택하세요. (비활성화된 센터는 제외됩니다)")
 
     target_dates = [(start_dt + timedelta(days=i)).strftime("%Y%m%d") for i in range(day_span)]
     desc = payload.holiday_desc.strip()
@@ -851,7 +1018,7 @@ def _build_genesys_preflight(db: Session, year: Optional[str], user: User) -> Di
 
     for ov in rows:
         prof = profiles.get(ov.profile_id)
-        if not prof:
+        if not prof or not prof.is_active:
             continue
         tbl_name = (prof.genesys_stat_table_name or "").strip()
         if not tbl_name:

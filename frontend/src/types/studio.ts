@@ -736,6 +736,9 @@ export interface CenterHolidayProfileDto {
   table_exists_in_cme: boolean;
   stat_table_dbid: number | null;
   is_test_table: boolean;
+  ivr_overlap?: boolean;
+  ivr_site_code?: number | null;
+  ivr_site_name?: string | null;
   updated_by?: string;
   updated_at?: string | null;
 }
@@ -763,6 +766,7 @@ export interface GenesysHolidayMatrixResponse {
   year: string;
   available_years: string[];
   profile_count: number;
+  disabled_profile_count?: number;
   all_profile_count: number;
   date_count: number;
   local_change_count: number;

@@ -296,7 +296,10 @@ export const HolidaysPage: React.FC = () => {
           )}
           {subTab === 'genesys' && genesysBridge && (
             <span className="pill pill-chip mono">
-              {genesysBridge.year === 'all' ? '전체' : `${genesysBridge.year}년`} · {genesysBridge.dateCount}일 · {genesysBridge.profileCount}센터
+              {genesysBridge.year === 'all' ? '전체' : `${genesysBridge.year}년`} · {genesysBridge.dateCount}일 ·{' '}
+              {genesysBridge.disabledCount > 0
+                ? `활성 ${genesysBridge.profileCount} / ${genesysBridge.profileCount + genesysBridge.disabledCount}센터`
+                : `${genesysBridge.profileCount}센터`}
             </span>
           )}
         </div>

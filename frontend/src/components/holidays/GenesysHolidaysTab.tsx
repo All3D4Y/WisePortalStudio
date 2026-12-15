@@ -5,6 +5,7 @@ import {
   Building2,
   CalendarDays,
   Clock,
+  Lock,
   Network,
   Search,
   Sparkles,
@@ -54,6 +55,7 @@ export interface GenesysHeaderBridge {
   loading: boolean;
   connected: boolean;
   profileCount: number;
+  disabledCount: number;
   dateCount: number;
   pendingCount: number;
   hasRows: boolean;
@@ -77,6 +79,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
   const [year, setYear] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<SortOrder>('desc');
   const [cmeOnly, setCmeOnly] = useState(false);
+  const [hideDisabled, setHideDisabled] = useState(false);
   const [centerQuery, setCenterQuery] = useState('');
   const [bulkFilter, setBulkFilter] = useState('');
   const [pageSize, setPageSize] = useState<number>(50);
@@ -124,11 +127,14 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
     return [curY];
   }, [data]);
 
-  const activeProfiles = useMemo(() => data?.profiles || [], [data]);
+  const allProfiles = useMemo(() => data?.profiles || [], [data]);
+  const activeProfiles = useMemo(() => allProfiles.filter((p) => p.is_active), [allProfiles]);
+  const disabledCount = allProfiles.length - activeProfiles.length;
 
   const visibleProfiles = useMemo(() => {
     const q = centerQuery.trim().toLowerCase();
-    return activeProfiles.filter((p) => {
+    return allProfiles.filter((p) => {
+      if (hideDisabled && !p.is_active) return false;
       if (cmeOnly && !p.table_exists_in_cme) return false;
       if (!q) return true;
       return (
@@ -137,7 +143,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
         (p.location || '').toLowerCase().includes(q)
       );
     });
-  }, [activeProfiles, centerQuery, cmeOnly]);
+  }, [allProfiles, centerQuery, cmeOnly, hideDisabled]);
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -162,10 +168,12 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
     for (const p of activeProfiles) {
       if (p.default_holiday_policy === 'ALWAYS_OPEN') openCount += 1;
       else offCount += 1;
+    }
+    for (const p of allProfiles) {
       if (p.table_exists_in_cme) cmeCount += 1;
     }
     return { offCount, openCount, cmeCount };
-  }, [activeProfiles]);
+  }, [activeProfiles, allProfiles]);
 
   const pendingCount = data?.total_local_pending ?? data?.local_change_count ?? 0;
 
@@ -219,6 +227,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
       loading,
       connected: Boolean(data?.telops_connected),
       profileCount: activeProfiles.length,
+      disabledCount,
       dateCount: rows.length,
       pendingCount,
       hasRows: rows.length > 0,
@@ -235,6 +244,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
     loading,
     data?.telops_connected,
     activeProfiles.length,
+    disabledCount,
     rows.length,
     pendingCount,
     openBulkCreate,
@@ -328,13 +338,16 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
 
   const bulkFilteredProfiles: CenterHolidayProfileDto[] = useMemo(() => {
     const q = bulkFilter.trim().toLowerCase();
-    if (!q) return activeProfiles;
-    return activeProfiles.filter(
-      (p) =>
-        p.center_name.toLowerCase().includes(q) ||
-        (p.genesys_stat_table_name || '').toLowerCase().includes(q)
-    );
-  }, [activeProfiles, bulkFilter]);
+    const list = !q
+      ? allProfiles
+      : allProfiles.filter(
+          (p) =>
+            p.center_name.toLowerCase().includes(q) ||
+            (p.genesys_stat_table_name || '').toLowerCase().includes(q)
+        );
+    // Show active centers first, disabled centers dimmed at the bottom (never selectable)
+    return [...list].sort((a, b) => Number(b.is_active) - Number(a.is_active));
+  }, [allProfiles, bulkFilter]);
 
   return (
     <>
@@ -370,6 +383,17 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
           >
             CME 연결 ({stats.cmeCount})
           </button>
+          {disabledCount > 0 && (
+            <button
+              type="button"
+              className={`studio-btn is-sm ${hideDisabled ? 'is-primary' : ''}`}
+              onClick={() => setHideDisabled((v) => !v)}
+              title="비활성화된 센터 열을 화면에서 접기/펼치기"
+            >
+              <Lock size={11} />
+              {hideDisabled ? `비활성 숨김 (${disabledCount})` : `비활성 (${disabledCount})`}
+            </button>
+          )}
           <span className="pill pill-muted mono" style={{ fontSize: 10.5 }}>
             휴무형 {stats.offCount} · 연중무휴 {stats.openCount}
           </span>
@@ -506,11 +530,22 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                 >
                   설명
                 </th>
-                {visibleProfiles.map((p) => (
+                {visibleProfiles.map((p) => {
+                  const locked = !p.is_active;
+                  return (
                   <th
                     key={p.id}
-                    title={`${p.center_name}\nStatTable: ${p.genesys_stat_table_name || '미지정'} (${p.table_exists_in_cme ? 'CME 존재' : '반영 시 생성'})\n기본 정책: ${p.default_holiday_policy === 'ALWAYS_OPEN' ? '연중무휴' : '휴무형'}`}
-                    style={{ textAlign: 'center', minWidth: 94 }}
+                    title={
+                      locked
+                        ? `${p.center_name} [비활성화됨]\n테이블 생성·휴일 등록·Genesys 반영 전체 중지${p.ivr_site_name ? `\nIVR 중복: ${p.ivr_site_name}` : ''}\n센터 관리에서 활성화할 수 있습니다.`
+                        : `${p.center_name}\nStatTable: ${p.genesys_stat_table_name || '미지정'} (${p.table_exists_in_cme ? 'CME 존재' : '반영 시 생성'})\n기본 정책: ${p.default_holiday_policy === 'ALWAYS_OPEN' ? '연중무휴' : '휴무형'}${p.ivr_site_name ? `\nIVR 중복: ${p.ivr_site_name}` : ''}`
+                    }
+                    style={{
+                      textAlign: 'center',
+                      minWidth: 94,
+                      opacity: locked ? 0.52 : 1,
+                      background: locked ? 'var(--surface-alt)' : undefined,
+                    }}
                   >
                     <div
                       style={{
@@ -521,16 +556,20 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                         maxWidth: 88,
                       }}
                     >
-                      <span
-                        style={{
-                          width: 6,
-                          height: 6,
-                          borderRadius: '50%',
-                          flexShrink: 0,
-                          background: p.table_exists_in_cme ? 'var(--ok-fg)' : 'var(--muted)',
-                          opacity: p.table_exists_in_cme ? 1 : 0.4,
-                        }}
-                      />
+                      {locked ? (
+                        <Lock size={10} style={{ color: 'var(--muted)', flexShrink: 0 }} />
+                      ) : (
+                        <span
+                          style={{
+                            width: 6,
+                            height: 6,
+                            borderRadius: '50%',
+                            flexShrink: 0,
+                            background: p.table_exists_in_cme ? 'var(--ok-fg)' : 'var(--muted)',
+                            opacity: p.table_exists_in_cme ? 1 : 0.4,
+                          }}
+                        />
+                      )}
                       <span
                         style={{
                           fontWeight: 700,
@@ -538,6 +577,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
+                          textDecoration: locked ? 'line-through' : undefined,
                         }}
                       >
                         {p.center_name}
@@ -548,17 +588,30 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                       style={{
                         fontWeight: 500,
                         fontSize: 9.5,
-                        color: p.default_holiday_policy === 'ALWAYS_OPEN' ? 'var(--warn-fg)' : 'var(--muted)',
+                        color: locked
+                          ? 'var(--muted)'
+                          : p.default_holiday_policy === 'ALWAYS_OPEN'
+                          ? 'var(--warn-fg)'
+                          : 'var(--muted)',
                         maxWidth: 88,
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         margin: '1px auto 0',
                       }}
                     >
-                      {p.default_holiday_policy === 'ALWAYS_OPEN' ? '연중무휴' : p.table_exists_in_cme ? 'CME' : 'AP'}
+                      {locked
+                        ? p.ivr_overlap
+                          ? '비활성·IVR'
+                          : '비활성'
+                        : p.default_holiday_policy === 'ALWAYS_OPEN'
+                        ? '연중무휴'
+                        : p.table_exists_in_cme
+                        ? 'CME'
+                        : 'AP'}
                     </div>
                   </th>
-                ))}
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
@@ -596,11 +649,19 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                     </td>
                     {visibleProfiles.map((p) => {
                       const cell = row.cells[String(p.id)];
+                      const locked = !p.is_active;
                       return (
-                        <td key={p.id} style={{ textAlign: 'center' }}>
+                        <td
+                          key={p.id}
+                          style={{
+                            textAlign: 'center',
+                            opacity: locked ? 0.48 : 1,
+                            background: locked ? 'var(--surface-alt)' : undefined,
+                          }}
+                        >
                           <button
                             type="button"
-                            disabled={!canEdit}
+                            disabled={!canEdit || locked}
                             onClick={() =>
                               setCellModal({
                                 profileId: p.id,
@@ -616,23 +677,25 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                               background: 'none',
                               border: 'none',
                               padding: 0,
-                              cursor: canEdit ? 'pointer' : 'default',
+                              cursor: canEdit && !locked ? 'pointer' : 'not-allowed',
                             }}
                             title={
-                              cell
+                              locked
+                                ? `${p.center_name} · 비활성화 상태 (편집·반영 불가)`
+                                : cell
                                 ? `${p.center_name} (${p.genesys_stat_table_name || '-'})\n${cell.desc || '휴일'}${cell.is_local ? ' [로컬 대기]' : ' [CME 등록]'}`
                                 : `${p.center_name} · 휴일 추가`
                             }
                           >
                             {cell ? (
                               <span
-                                className="pill pill-ok"
+                                className={`pill ${locked ? 'pill-muted' : 'pill-ok'}`}
                                 style={{
                                   fontSize: 10.5,
-                                  outline: cell.is_local ? '1.5px solid var(--primary)' : undefined,
+                                  outline: !locked && cell.is_local ? '1.5px solid var(--primary)' : undefined,
                                 }}
                               >
-                                {cell.is_local ? '대기' : '등록'}
+                                {locked ? '중지' : cell.is_local ? '대기' : '등록'}
                               </span>
                             ) : (
                               <span
@@ -648,7 +711,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                                   opacity: 0.55,
                                 }}
                               >
-                                -
+                                {locked ? '—' : '-'}
                               </span>
                             )}
                           </button>
@@ -823,7 +886,8 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
                     <label style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)' }}>
-                      적용 센터 ({bulkModal.selectedProfileIds.length} / {activeProfiles.length})
+                      적용 센터 ({bulkModal.selectedProfileIds.length} / 활성 {activeProfiles.length}
+                      {disabledCount > 0 ? ` · 비활성 ${disabledCount} 제외` : ''})
                     </label>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                       <input
@@ -884,7 +948,8 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                     }}
                   >
                     {bulkFilteredProfiles.map((p) => {
-                      const checked = bulkModal.selectedProfileIds.includes(p.id);
+                      const locked = !p.is_active;
+                      const checked = !locked && bulkModal.selectedProfileIds.includes(p.id);
                       const isAlwaysOpen = p.default_holiday_policy === 'ALWAYS_OPEN';
                       return (
                         <label
@@ -894,30 +959,47 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                             alignItems: 'center',
                             gap: 5,
                             fontSize: 11.5,
-                            cursor: 'pointer',
+                            cursor: locked ? 'not-allowed' : 'pointer',
+                            opacity: locked ? 0.5 : 1,
                             overflow: 'hidden',
                             padding: '2px 4px',
                             borderRadius: 5,
                             background: checked ? 'color-mix(in srgb, var(--primary) 10%, transparent)' : 'transparent',
                           }}
-                          title={`${p.center_name} (${p.genesys_stat_table_name || '-'}) · ${isAlwaysOpen ? '기본 연중무휴' : '기본 휴무형'}`}
+                          title={
+                            locked
+                              ? `${p.center_name} · 비활성화됨 (일괄 등록 제외)`
+                              : `${p.center_name} (${p.genesys_stat_table_name || '-'}) · ${isAlwaysOpen ? '기본 연중무휴' : '기본 휴무형'}`
+                          }
                         >
                           <input
                             type="checkbox"
                             checked={checked}
+                            disabled={locked}
                             onChange={(e) => {
+                              if (locked) return;
                               const next = e.target.checked
                                 ? [...bulkModal.selectedProfileIds, p.id]
                                 : bulkModal.selectedProfileIds.filter((id) => id !== p.id);
                               setBulkModal({ ...bulkModal, selectedProfileIds: next });
                             }}
                           />
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
+                          <span
+                            style={{
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              flex: 1,
+                              textDecoration: locked ? 'line-through' : undefined,
+                            }}
+                          >
                             {p.center_name}
                           </span>
-                          {isAlwaysOpen && (
+                          {locked ? (
+                            <span style={{ fontSize: 9.5, color: 'var(--muted)', flexShrink: 0 }}>비활성</span>
+                          ) : isAlwaysOpen ? (
                             <span style={{ fontSize: 9.5, color: 'var(--warn-fg)', flexShrink: 0 }}>무휴</span>
-                          )}
+                          ) : null}
                         </label>
                       );
                     })}

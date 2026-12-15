@@ -752,6 +752,21 @@ export const api = {
     request<{ ok: boolean; seeded: boolean; added: number; skipped: number }>('/api/holidays/genesys/profiles/sync-ap', {
       method: 'POST',
     }),
+  bulkToggleGenesysProfilesActive: (payload: {
+    is_active: boolean;
+    profile_ids?: number[];
+    target?: 'ivr_overlap';
+  }) =>
+    request<{
+      ok: boolean;
+      matched_count: number;
+      updated_count: number;
+      cleared_pending_count: number;
+      is_active: boolean;
+    }>('/api/holidays/genesys/profiles/bulk-active', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   upsertGenesysHolidayCell: (payload: {
     profile_id: number;
     holiday_date: string;
