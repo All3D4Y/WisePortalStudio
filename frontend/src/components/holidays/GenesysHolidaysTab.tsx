@@ -419,7 +419,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
             type="button"
             className="studio-btn is-sm"
             onClick={() => setProfileModalOpen(true)}
-            title="상담AP 센터 불러오기 · 수동 센터 추가 · 기본 휴무/연중무휴 정책 관리"
+            title="선번장 센터 동기화 · 수동 센터 추가 · 기본 휴무/연중무휴 정책 관리"
           >
             <Building2 size={13} />
             센터 관리 ({data?.all_profile_count ?? activeProfiles.length})
@@ -582,23 +582,8 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                         {p.center_name}
                       </span>
                     </div>
-                    <div
-                      className="mono"
-                      style={{
-                        fontWeight: 500,
-                        fontSize: 9.5,
-                        color: locked
-                          ? 'var(--muted)'
-                          : p.default_holiday_policy === 'ALWAYS_OPEN'
-                          ? 'var(--warn-fg)'
-                          : 'var(--muted)',
-                        maxWidth: 88,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        margin: '1px auto 0',
-                      }}
-                    >
-                      {locked
+                    {(() => {
+                      const subLabel = locked
                         ? p.ivr_overlap
                           ? '비활성·IVR'
                           : '비활성'
@@ -606,8 +591,29 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
                         ? '연중무휴'
                         : p.table_exists_in_cme
                         ? 'CME'
-                        : 'AP'}
-                    </div>
+                        : '';
+                      if (!subLabel) return null;
+                      return (
+                        <div
+                          className="mono"
+                          style={{
+                            fontWeight: 500,
+                            fontSize: 9.5,
+                            color: locked
+                              ? 'var(--muted)'
+                              : p.default_holiday_policy === 'ALWAYS_OPEN'
+                              ? 'var(--warn-fg)'
+                              : 'var(--muted)',
+                            maxWidth: 88,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            margin: '1px auto 0',
+                          }}
+                        >
+                          {subLabel}
+                        </div>
+                      );
+                    })()}
                   </th>
                   );
                 })}

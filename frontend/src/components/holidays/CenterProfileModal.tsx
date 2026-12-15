@@ -11,7 +11,7 @@ interface CenterProfileModalProps {
   onChanged?: () => void;
 }
 
-type FilterKind = 'all' | 'active' | 'inactive' | 'ivr' | 'cme' | 'ap';
+type FilterKind = 'all' | 'active' | 'inactive' | 'ivr' | 'cme';
 
 export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
   open,
@@ -74,7 +74,6 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
       if (filterKind === 'inactive' && p.is_active) return false;
       if (filterKind === 'ivr' && !p.ivr_overlap) return false;
       if (filterKind === 'cme' && !p.table_exists_in_cme) return false;
-      if (filterKind === 'ap' && !p.has_ap) return false;
       if (!q) return true;
       return (
         p.center_name.toLowerCase().includes(q) ||
@@ -206,11 +205,11 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
     setSyncingAp(true);
     try {
       const res = await api.syncTelOpsApProfiles();
-      toast.push('ok', `Config 센터 동기화 완료 (신규 ${res.added}개 추가 · 기존 ${res.skipped}개 유지)`);
+      toast.push('ok', `선번장 센터 동기화 완료 (신규 ${res.added}개 추가 · 기존 ${res.skipped}개 유지)`);
       await load();
       onChanged?.();
     } catch (err) {
-      toast.push('err', err instanceof Error ? err.message : 'TelOps AP 센터 동기화 실패');
+      toast.push('err', err instanceof Error ? err.message : '선번장 센터 동기화 실패');
     } finally {
       setSyncingAp(false);
     }
@@ -312,7 +311,6 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                 <option value="active">활성 센터만</option>
                 <option value="inactive">비활성만</option>
                 <option value="ivr">IVR 중복 ({totalIvrOverlapCount})</option>
-                <option value="ap">상담AP 등록</option>
                 <option value="cme">CME 테이블 있음</option>
               </select>
             </div>
@@ -337,10 +335,10 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                   className="studio-btn is-sm"
                   onClick={handleSyncAp}
                   disabled={syncingAp || !data?.telops_connected}
-                  title="TelOps Config 마스터에서 새로 등록된 센터만 동기화 (기존 설정 유지)"
+                  title="TelOps 선번장(운영 중) · Config 폴더명 기준 센터 동기화 (기존 설정 유지)"
                 >
                   <RefreshCw size={12} className={syncingAp ? 'animate-spin' : ''} />
-                  Config 센터 동기화
+                  센터 동기화
                 </button>
                 <button
                   type="button"
@@ -382,7 +380,7 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                     <option value="">직접 입력</option>
                     {unaddedTelOpsCenters.map((c) => (
                       <option key={c.center_code} value={c.center_code}>
-                        {c.center_name} {c.has_ap ? '(AP)' : ''} {c.location ? `· ${c.location}` : ''}
+                        {c.center_name} {c.location ? `· ${c.location}` : ''}
                       </option>
                     ))}
                   </select>
@@ -585,11 +583,6 @@ export const CenterProfileModal: React.FC<CenterProfileModalProps> = ({
                                 title={`WISE IVR 중복 (#${p.ivr_site_code} ${p.ivr_site_name})`}
                               >
                                 IVR중복
-                              </span>
-                            )}
-                            {p.has_ap && (
-                              <span className="pill pill-info" style={{ fontSize: 10 }}>
-                                AP
                               </span>
                             )}
                             {p.table_exists_in_cme ? (

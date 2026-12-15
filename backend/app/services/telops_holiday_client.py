@@ -99,12 +99,13 @@ class TelOpsHolidayClient:
                 "message": "NoOp 모드 (TELOPS_INTERNAL_BASE_URL 미설정)",
             }
         try:
-            res = self._request_json("GET", "/api/internal/centers?ap_only=true", timeout=4)
+            res = self._request_json("GET", "/api/internal/centers?ap_only=false", timeout=4)
             return {
                 "configured": True,
                 "noop": False,
                 "reachable": True,
                 "base_url": self.base_url,
+                "center_count": int(res.get("totalCount") or 0),
                 "ap_center_count": int(res.get("apCount") or 0),
                 "message": "연결됨",
             }

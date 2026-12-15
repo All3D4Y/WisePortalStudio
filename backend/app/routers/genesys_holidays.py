@@ -804,10 +804,10 @@ def sync_ap_profiles_from_telops(
     write_audit_log(
         db,
         user=user,
-        action="GENESYS_PROFILE_SYNC_AP",
+        action="GENESYS_PROFILE_SYNC_CENTERS",
         target_type="center_holiday_profile",
-        target_id="telops-ap",
-        summary=f"TelOps 상담AP 센터 동기화: 신규 추가 {res.get('added', 0)}개 · 기존 유지 {res.get('skipped', 0)}개",
+        target_id="telops-dialplan",
+        summary=f"TelOps 선번장 센터 동기화: 신규 추가 {res.get('added', 0)}개 · 기존 유지 {res.get('skipped', 0)}개",
         client_ip=request.client.host if request.client else None,
     )
     return {"ok": True, **res}

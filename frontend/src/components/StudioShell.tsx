@@ -687,7 +687,7 @@ export const StudioShell: React.FC = () => {
                             style={{ fontSize: 10.5 }}
                           >
                             {status.telops.reachable
-                              ? `연결됨 · AP 센터 ${status.telops.ap_center_count ?? 0}개`
+                              ? `연결됨 · 센터 ${status.telops.center_count ?? status.telops.ap_center_count ?? 0}개`
                               : status.telops.noop
                               ? 'NoOp 모드 (미설정)'
                               : status.telops.message || '연결 실패'}

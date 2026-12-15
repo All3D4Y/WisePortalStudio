@@ -59,6 +59,7 @@ export interface SystemStatusDto {
     noop: boolean;
     reachable: boolean;
     base_url: string;
+    center_count?: number;
     ap_center_count?: number;
     message: string;
   };
