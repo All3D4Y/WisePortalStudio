@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Database, Lock, RefreshCw, UploadCloud, X } from 'lucide-react';
+import { Database, Lock, RefreshCw, Trash2, UploadCloud, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { HolidayPreflightResponse } from '../../types/studio';
 import { useToast } from '../Toast';
@@ -18,6 +18,7 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
   const [memo, setMemo] = useState('');
   const [confirmText, setConfirmText] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
 
   const effectiveYear = year && year.toLowerCase() !== 'all' ? year : undefined;
 
@@ -74,8 +75,30 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
     }
   };
 
+  const handleDiscardAll = async () => {
+    if (!preflight || preflight.total_changes <= 0) return;
+    if (
+      !window.confirm(
+        `Oracle에 반영되지 않은 IVR 로컬 변경점 ${preflight.total_changes}건을 모두 삭제할까요?\n(실제 Oracle DB 데이터는 변경되지 않습니다.)`
+      )
+    ) {
+      return;
+    }
+    setDiscarding(true);
+    try {
+      const res = await api.discardAllLocalHolidays(effectiveYear);
+      toast.push('ok', `IVR 미반영 변경점 ${res.deleted_count}건 삭제 완료`);
+      onSynced?.();
+      onClose();
+    } catch (err) {
+      toast.push('err', err instanceof Error ? err.message : '변경점 삭제 실패');
+    } finally {
+      setDiscarding(false);
+    }
+  };
+
   return (
-    <div className="modal-backdrop" onClick={() => !submitting && onClose()}>
+    <div className="modal-backdrop" onClick={() => !submitting && !discarding && onClose()}>
       <form
         className="modal-card"
         style={{ maxWidth: 660, maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}
@@ -195,18 +218,34 @@ export const HolidaySyncModal: React.FC<HolidaySyncModalProps> = ({ open, year, 
           ) : null}
         </div>
 
-        <div className="modal-footer">
-          <button type="button" className="studio-btn" disabled={submitting} onClick={() => !submitting && onClose()}>
-            닫기
-          </button>
-          <button
-            type="submit"
-            className="studio-btn is-sync-cta has-pending"
-            disabled={!preflight?.can_execute || confirmText.trim() !== requiredConfirm || submitting}
-          >
-            <UploadCloud size={14} />
-            {submitting ? 'Oracle 반영 중...' : `MASTER_HOLIDAY 반영 (${preflight?.total_changes ?? 0}건)`}
-          </button>
+        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+          <div>
+            {preflight && preflight.total_changes > 0 && (
+              <button
+                type="button"
+                className="studio-btn"
+                style={{ color: 'var(--err-fg)', borderColor: 'var(--err-border)' }}
+                disabled={submitting || discarding}
+                onClick={handleDiscardAll}
+              >
+                <Trash2 size={13} />
+                {discarding ? '삭제 중...' : '변경점 전체 삭제'}
+              </button>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button type="button" className="studio-btn" disabled={submitting || discarding} onClick={() => !submitting && !discarding && onClose()}>
+              닫기
+            </button>
+            <button
+              type="submit"
+              className="studio-btn is-sync-cta has-pending"
+              disabled={!preflight?.can_execute || confirmText.trim() !== requiredConfirm || submitting || discarding}
+            >
+              <UploadCloud size={14} />
+              {submitting ? 'Oracle 반영 중...' : `MASTER_HOLIDAY 반영 (${preflight?.total_changes ?? 0}건)`}
+            </button>
+          </div>
         </div>
       </form>
     </div>

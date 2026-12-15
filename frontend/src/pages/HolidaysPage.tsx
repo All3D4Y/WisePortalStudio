@@ -79,6 +79,7 @@ export const HolidaysPage: React.FC = () => {
   const [siteModalOpen, setSiteModalOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const tableWrapRef = useRef<HTMLDivElement>(null);
   const loadReqIdRef = useRef(0);
 
@@ -281,6 +282,28 @@ export const HolidaysPage: React.FC = () => {
         .filter((s) => s.default_holiday_policy !== 'ALWAYS_OPEN')
         .map((s) => s.site_code),
     });
+  };
+
+  const handleDiscardAllIvrPending = async () => {
+    if (ivrPendingCount <= 0) return;
+    if (
+      !window.confirm(
+        `Oracle에 반영되지 않은 IVR 로컬 변경점 ${ivrPendingCount}건을 모두 삭제할까요?\n(실제 Oracle DB 데이터는 변경되지 않습니다.)`
+      )
+    ) {
+      return;
+    }
+    setDiscarding(true);
+    try {
+      const res = await api.discardAllLocalHolidays(year);
+      toast.push('ok', `IVR 미반영 변경점 ${res.deleted_count}건 삭제 완료`);
+      window.dispatchEvent(new Event('wise-holidays-changed'));
+      await load(year);
+    } catch (err) {
+      toast.push('err', err instanceof Error ? err.message : '변경점 삭제 실패');
+    } finally {
+      setDiscarding(false);
+    }
   };
 
   const toggleSortOrder = () => {
@@ -537,15 +560,29 @@ export const HolidaysPage: React.FC = () => {
               미반영 IVR 휴일 변경사항 <strong className="mono">{ivrPendingCount}건</strong>이 로컬에 대기 중입니다.
             </span>
           </div>
-          <button
-            type="button"
-            className="studio-btn is-sync-cta has-pending"
-            onClick={() => setSyncModalOpen(true)}
-          >
-            <UploadCloud size={14} />
-            Oracle 반영
-            <span className="sync-cta-badge mono">{ivrPendingCount}</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="studio-btn is-sm"
+              style={{ color: 'var(--err-fg)', borderColor: 'var(--err-border)' }}
+              disabled={discarding}
+              onClick={handleDiscardAllIvrPending}
+              title="서버 반영 전 로컬 대기 변경점 전체 삭제"
+            >
+              <Trash2 size={13} />
+              {discarding ? '삭제 중...' : '변경점 전체 삭제'}
+            </button>
+            <button
+              type="button"
+              className="studio-btn is-sync-cta has-pending"
+              disabled={discarding}
+              onClick={() => setSyncModalOpen(true)}
+            >
+              <UploadCloud size={14} />
+              Oracle 반영
+              <span className="sync-cta-badge mono">{ivrPendingCount}</span>
+            </button>
+          </div>
         </div>
       )}
 

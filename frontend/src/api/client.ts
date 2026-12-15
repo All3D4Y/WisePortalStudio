@@ -595,6 +595,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  discardAllLocalHolidays: (year?: string) =>
+    request<{ ok: boolean; year: string; deleted_count: number }>(
+      `/api/holidays/local/pending${year && year.toLowerCase() !== 'all' ? `?year=${encodeURIComponent(year)}` : ''}`,
+      { method: 'DELETE' }
+    ),
 
   // Masters
   masterTable: (kind: string, search = '', refresh = false) =>
@@ -812,6 +817,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  discardAllGenesysLocalHolidays: (year?: string) =>
+    request<{ ok: boolean; year: string; deleted_count: number }>(
+      `/api/holidays/genesys/local/pending${year && year.toLowerCase() !== 'all' ? `?year=${encodeURIComponent(year)}` : ''}`,
+      { method: 'DELETE' }
+    ),
   preflightGenesysHolidaySync: (year?: string) =>
     request<GenesysPreflightResponse>('/api/holidays/genesys/sync/preflight', {
       method: 'POST',

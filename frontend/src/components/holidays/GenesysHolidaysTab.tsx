@@ -95,6 +95,7 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [cleanupModalOpen, setCleanupModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
 
   const tableWrapRef = useRef<HTMLDivElement>(null);
   const loadReqIdRef = useRef(0);
@@ -332,6 +333,27 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
     }
   };
 
+  const handleDiscardAllGenesysPending = async () => {
+    if (pendingCount <= 0) return;
+    if (
+      !window.confirm(
+        `Genesys CME에 반영되지 않은 로컬 변경점 ${pendingCount}건을 모두 삭제할까요?\n(실제 Genesys Config Server 데이터는 변경되지 않습니다.)`
+      )
+    ) {
+      return;
+    }
+    setDiscarding(true);
+    try {
+      const res = await api.discardAllGenesysLocalHolidays('all');
+      toast.push('ok', `Genesys 미반영 변경점 ${res.deleted_count}건 삭제 완료`);
+      await load(year);
+    } catch (err) {
+      toast.push('err', err instanceof Error ? err.message : '변경점 삭제 실패');
+    } finally {
+      setDiscarding(false);
+    }
+  };
+
   const toggleSortOrder = () => {
     setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'));
     setPage(1);
@@ -455,15 +477,29 @@ export const GenesysHolidaysTab: React.FC<GenesysHolidaysTabProps> = ({ onHeader
               미반영 Genesys 휴일 변경사항 <strong className="mono">{pendingCount}건</strong>이 로컬에 대기 중입니다.
             </span>
           </div>
-          <button
-            type="button"
-            className="studio-btn is-sync-cta has-pending"
-            onClick={() => setSyncModalOpen(true)}
-          >
-            <UploadCloud size={14} />
-            Genesys 반영
-            <span className="sync-cta-badge mono">{pendingCount}</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="studio-btn is-sm"
+              style={{ color: 'var(--err-fg)', borderColor: 'var(--err-border)' }}
+              disabled={discarding}
+              onClick={handleDiscardAllGenesysPending}
+              title="Genesys CME 반영 전 로컬 대기 변경점 전체 삭제"
+            >
+              <Trash2 size={13} />
+              {discarding ? '삭제 중...' : '변경점 전체 삭제'}
+            </button>
+            <button
+              type="button"
+              className="studio-btn is-sync-cta has-pending"
+              disabled={discarding}
+              onClick={() => setSyncModalOpen(true)}
+            >
+              <UploadCloud size={14} />
+              Genesys 반영
+              <span className="sync-cta-badge mono">{pendingCount}</span>
+            </button>
+          </div>
         </div>
       )}
 

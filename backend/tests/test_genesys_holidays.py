@@ -467,7 +467,61 @@ def test_ivr_site_disable_lock_and_oracle_preflight_exclusion(tmp_path: Path):
             ds_svc = DeployService(settings=settings, oracle=fake_oracle)
             pf = ds_svc.preflight_holidays(db, "2026", admin)
             assert [c["site_code"] for c in pf["changes"]] == [1]
+
+            # Discard all pending IVR local changes
+            r_disc = client.delete("/api/holidays/local/pending?year=2026")
+            assert r_disc.status_code == 200
+            assert r_disc.json()["deleted_count"] == 1
+            assert ds_svc.preflight_holidays(db, "2026", admin)["changes"] == []
     finally:
         app.dependency_overrides.clear()
         reset_runtime_test_mode_cache(None)
+        db.close()
+
+
+def test_discard_all_genesys_local_holidays(tmp_path: Path):
+    _, Sess = _make_db(tmp_path)
+    db = Sess()
+    admin = _make_admin(db)
+    settings = _make_settings(tmp_path)
+    p = CenterHolidayProfile(
+        center_name="더본코리아",
+        genesys_stat_table_name="ST_더본코리아",
+        default_holiday_policy="HOLIDAY_OFF",
+        is_active=True,
+    )
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+
+    from app.auth.deps import get_current_user
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: admin
+    try:
+        with patch("app.main.get_settings", return_value=settings):
+            client = TestClient(app)
+            client.post(
+                "/api/holidays/genesys/local/bulk",
+                json={"holiday_date": "2026-09-24", "end_date": "2026-09-26", "holiday_desc": "추석", "profile_ids": [p.id]},
+            )
+            client.put(
+                "/api/holidays/genesys/local/cell",
+                json={"profile_id": p.id, "holiday_date": "2027-01-01", "holiday_desc": "신정"},
+            )
+            assert db.query(LocalGenesysHolidayOverride).count() == 4
+
+            # Year-scoped discard (2026 only -> deletes 3, keeps 2027)
+            r1 = client.delete("/api/holidays/genesys/local/pending?year=2026")
+            assert r1.status_code == 200
+            assert r1.json()["deleted_count"] == 3
+            assert db.query(LocalGenesysHolidayOverride).count() == 1
+
+            # All-years discard -> deletes remaining 1
+            r2 = client.delete("/api/holidays/genesys/local/pending")
+            assert r2.status_code == 200
+            assert r2.json()["deleted_count"] == 1
+            assert db.query(LocalGenesysHolidayOverride).count() == 0
+    finally:
+        app.dependency_overrides.clear()
         db.close()

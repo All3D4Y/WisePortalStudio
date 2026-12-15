@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Lock, Network, RefreshCw, RotateCcw, UploadCloud, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Lock, Network, RefreshCw, RotateCcw, Trash2, UploadCloud, X } from 'lucide-react';
 import { api } from '../../api/client';
 import { GenesysPreflightResponse, GenesysSyncExecuteResponse } from '../../types/studio';
 import { useToast } from '../Toast';
@@ -24,6 +24,7 @@ export const GenesysHolidaySyncModal: React.FC<GenesysHolidaySyncModalProps> = (
   const [confirmText, setConfirmText] = useState('');
   const [autoCreateTables, setAutoCreateTables] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const [result, setResult] = useState<GenesysSyncExecuteResponse | null>(null);
 
   const effectiveYear = year && year.toLowerCase() !== 'all' ? year : undefined;
@@ -97,8 +98,31 @@ export const GenesysHolidaySyncModal: React.FC<GenesysHolidaySyncModalProps> = (
     await runExecute();
   };
 
+  const handleDiscardAll = async () => {
+    const cnt = result ? result.failed_change_keys.length : preflight?.total_changes ?? 0;
+    if (cnt <= 0) return;
+    if (
+      !window.confirm(
+        `Genesys CME에 미반영된 로컬 변경점 ${cnt}건을 모두 삭제할까요?\n(실제 Genesys Config Server 데이터는 변경되지 않습니다.)`
+      )
+    ) {
+      return;
+    }
+    setDiscarding(true);
+    try {
+      const res = await api.discardAllGenesysLocalHolidays(effectiveYear);
+      toast.push('ok', `Genesys 미반영 변경점 ${res.deleted_count}건 삭제 완료`);
+      onSynced?.();
+      onClose();
+    } catch (err) {
+      toast.push('err', err instanceof Error ? err.message : '변경점 삭제 실패');
+    } finally {
+      setDiscarding(false);
+    }
+  };
+
   return (
-    <div className="modal-backdrop" onClick={() => !submitting && onClose()}>
+    <div className="modal-backdrop" onClick={() => !submitting && !discarding && onClose()}>
       <form
         className="modal-card"
         style={{ maxWidth: 740, width: '92vw', maxHeight: '86vh', display: 'flex', flexDirection: 'column' }}
@@ -324,35 +348,51 @@ export const GenesysHolidaySyncModal: React.FC<GenesysHolidaySyncModalProps> = (
           ) : null}
         </div>
 
-        <div className="modal-footer">
-          <button type="button" className="studio-btn" disabled={submitting} onClick={() => !submitting && onClose()}>
-            닫기
-          </button>
-          {result && result.failed > 0 ? (
-            <button
-              type="button"
-              className="studio-btn is-sync-cta has-pending"
-              disabled={submitting || result.failed_change_keys.length === 0}
-              onClick={() => runExecute(result.failed_change_keys)}
-            >
-              <RotateCcw size={14} />
-              {submitting ? '재시도 중...' : `실패 항목만 재시도 (${result.failed_change_keys.length}건)`}
+        <div className="modal-footer" style={{ justifyContent: 'space-between' }}>
+          <div>
+            {((!result && preflight && preflight.total_changes > 0) || (result && result.failed > 0)) && (
+              <button
+                type="button"
+                className="studio-btn"
+                style={{ color: 'var(--err-fg)', borderColor: 'var(--err-border)' }}
+                disabled={submitting || discarding}
+                onClick={handleDiscardAll}
+              >
+                <Trash2 size={13} />
+                {discarding ? '삭제 중...' : '변경점 전체 삭제'}
+              </button>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button type="button" className="studio-btn" disabled={submitting || discarding} onClick={() => !submitting && !discarding && onClose()}>
+              닫기
             </button>
-          ) : result ? (
-            <button type="button" className="studio-btn is-primary" onClick={onClose}>
-              <CheckCircle2 size={14} />
-              완료
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className="studio-btn is-sync-cta has-pending"
-              disabled={!preflight?.can_execute || confirmText.trim() !== requiredConfirm || submitting}
-            >
-              <UploadCloud size={14} />
-              {submitting ? 'Genesys 반영 중...' : `Genesys CME 반영 (${preflight?.total_changes ?? 0}건)`}
-            </button>
-          )}
+            {result && result.failed > 0 ? (
+              <button
+                type="button"
+                className="studio-btn is-sync-cta has-pending"
+                disabled={submitting || discarding || result.failed_change_keys.length === 0}
+                onClick={() => runExecute(result.failed_change_keys)}
+              >
+                <RotateCcw size={14} />
+                {submitting ? '재시도 중...' : `실패 항목만 재시도 (${result.failed_change_keys.length}건)`}
+              </button>
+            ) : result ? (
+              <button type="button" className="studio-btn is-primary" onClick={onClose}>
+                <CheckCircle2 size={14} />
+                완료
+              </button>
+            ) : (
+              <button
+                type="submit"
+                className="studio-btn is-sync-cta has-pending"
+                disabled={!preflight?.can_execute || confirmText.trim() !== requiredConfirm || submitting || discarding}
+              >
+                <UploadCloud size={14} />
+                {submitting ? 'Genesys 반영 중...' : `Genesys CME 반영 (${preflight?.total_changes ?? 0}건)`}
+              </button>
+            )}
+          </div>
         </div>
       </form>
     </div>

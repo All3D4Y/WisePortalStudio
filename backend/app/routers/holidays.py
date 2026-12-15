@@ -453,3 +453,34 @@ def bulk_upsert_local_holidays(
         "total_cells": day_span * len(unique_sites),
         "site_codes": unique_sites,
     }
+
+
+@router.delete("/local/pending")
+def discard_all_local_holidays(
+    request: Request,
+    year: Optional[str] = Query(default=None),
+    user: User = Depends(require_roles("ADMIN", "EDITOR")),
+    db: Session = Depends(get_db),
+):
+    """Discard staged local IVR holiday changes before Oracle sync (zero Oracle writes)."""
+    norm_year = None if (not year or year.strip().lower() == "all") else year.strip()
+    q = db.query(LocalHolidayOverride)
+    if norm_year:
+        q = q.filter(LocalHolidayOverride.holiday_date.like(f"{norm_year}%"))
+    deleted_count = q.delete(synchronize_session=False)
+    db.commit()
+
+    write_audit_log(
+        db,
+        user=user,
+        action="HOLIDAY_LOCAL_DISCARD_ALL",
+        target_type="holiday",
+        target_id=f"pending:{norm_year or 'ALL'}",
+        summary=f"IVR 휴일 미반영 로컬 변경점 전체 취소 ({norm_year or '전체'}): {deleted_count}건 삭제",
+        client_ip=request.client.host if request.client else None,
+    )
+    return {
+        "ok": True,
+        "year": norm_year or "all",
+        "deleted_count": int(deleted_count),
+    }
